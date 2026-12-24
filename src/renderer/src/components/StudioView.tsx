@@ -7,6 +7,13 @@ import type {
 } from '@shared/contracts'
 import { Icon } from './Icon'
 import { StatusPill, type Tone } from './StatusPill'
+import {
+  getStudioCache,
+  patchStudioCache,
+  saveProjectThumbnailFromScreenshot,
+  subscribeStudioCache
+} from '../lib/studioCache'
+import '../styles/views-quiet-studio.css'
 
 interface StudioViewProps {
   project: Project | null
@@ -21,18 +28,15 @@ const EMPTY_CONSOLE =
 const MAX_CONSOLE_CHARS = 200_000
 const CONSOLE_STICK_THRESHOLD_PX = 24
 
-interface StudioViewCacheEntry {
-  selectedStudioId: string
-  consoleText: string
-  clearedBaseline: string | null
-  screenshot: StudioScreenshotResult | null
+interface StudioConsoleAux {
   rawConsole: string
   consoleUpdatedAt: string | null
 }
 
-// Preserve the Studio cockpit's live snapshot while the user switches to
-// another view and comes back, without persisting it across app launches.
-const studioViewCache = new Map<string, StudioViewCacheEntry>()
+// Console polling helpers that complement the shared studio cache while the
+// user switches views. The shared snapshot lives in studioCache so the top
+// bar, command palette, and Studio cockpit stay in sync.
+const studioConsoleAux = new Map<string, StudioConsoleAux>()
 
 const ROJO_STATE_LABELS: Record<RojoServerStatus['state'], string> = {
   stopped: 'Stopped',
@@ -101,17 +105,22 @@ function capConsoleText(text: string): string {
 export function StudioView({ project, onGoProjects }: StudioViewProps): React.JSX.Element {
   const projectId = project?.id ?? ''
   const projectExists = project?.exists ?? false
-  const initialCache = projectId ? studioViewCache.get(projectId) : undefined
-  const [status, setStatus] = useState<StudioCockpitStatus | null>(null)
+  const initialCache = projectId ? getStudioCache(projectId) : undefined
+  const initialAux = projectId ? studioConsoleAux.get(projectId) : undefined
+  const [status, setStatus] = useState<StudioCockpitStatus | null>(
+    initialCache?.status ?? null
+  )
   const [loading, setLoading] = useState(false)
   const [statusError, setStatusError] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [busyAction, setBusyAction] = useState<string | null>(null)
-  const [selectedStudioId, setSelectedStudioId] = useState(initialCache?.selectedStudioId ?? '')
+  const [selectedStudioId, setSelectedStudioId] = useState(
+    initialCache?.selectedStudioId ?? ''
+  )
   const [consoleText, setConsoleText] = useState(initialCache?.consoleText ?? '')
   const [consoleUpdatedAt, setConsoleUpdatedAt] = useState<string | null>(
-    initialCache?.consoleUpdatedAt ?? null
+    initialAux?.consoleUpdatedAt ?? null
   )
   const [consoleError, setConsoleError] = useState<string | null>(null)
   const [consoleRefreshing, setConsoleRefreshing] = useState(false)
@@ -132,14 +141,13 @@ export function StudioView({ project, onGoProjects }: StudioViewProps): React.JS
   const pendingRefreshRef = useRef(false)
   const consoleTextRef = useRef(consoleText)
   consoleTextRef.current = consoleText
-  const rawConsoleRef = useRef(initialCache?.rawConsole ?? '')
+  const rawConsoleRef = useRef(initialAux?.rawConsole ?? '')
   const clearedBaselineRef = useRef<string | null>(initialCache?.clearedBaseline ?? null)
   const consoleRequestSeqRef = useRef(0)
   const consoleInFlightRef = useRef(0)
   const pendingConsoleRefreshRef = useRef(false)
   const consoleRef = useRef<HTMLPreElement>(null)
   const stickToBottomRef = useRef(true)
-  const stateProjectIdRef = useRef(projectId)
 
   const activeStudio = status
     ? status.studios.find((studio) => studio.id === selectedStudioId) ??
@@ -166,21 +174,41 @@ export function StudioView({ project, onGoProjects }: StudioViewProps): React.JS
     }
   }, [])
 
-  // Cache the cockpit snapshot per project so switching views and coming back
-  // keeps the selected studio, console log, cleared baseline, and screenshot.
+  // Mirror Studio actions triggered from the top bar, command palette, or
+  // chat surfaces into the cockpit as soon as they update the shared cache.
   useEffect(() => {
-    if (!projectId || stateProjectIdRef.current !== projectId) {
+    if (!projectId) {
       return
     }
-    studioViewCache.set(projectId, {
-      selectedStudioId,
-      consoleText,
-      clearedBaseline: clearedBaselineRef.current,
-      screenshot,
-      rawConsole: rawConsoleRef.current,
-      consoleUpdatedAt
+    const id = projectId
+    return subscribeStudioCache((changedProjectId) => {
+      if (changedProjectId !== id || !mountedRef.current || projectIdRef.current !== id) {
+        return
+      }
+      const cache = getStudioCache(id)
+      setStatus((previous) => (previous === cache.status ? previous : cache.status))
+      const nextSelected = cache.selectedStudioId ?? ''
+      if (nextSelected !== selectedStudioIdRef.current) {
+        selectedStudioIdRef.current = nextSelected
+        setSelectedStudioId(nextSelected)
+        resetConsoleView()
+        setScreenshot(null)
+        studioConsoleAux.set(id, { rawConsole: '', consoleUpdatedAt: null })
+        patchStudioCache(id, { consoleText: '', clearedBaseline: null, screenshot: null })
+      }
+      if (cache.consoleText !== consoleTextRef.current) {
+        consoleTextRef.current = cache.consoleText
+        setConsoleText(cache.consoleText)
+        rawConsoleRef.current = cache.consoleText
+      }
+      if (cache.clearedBaseline !== clearedBaselineRef.current) {
+        clearedBaselineRef.current = cache.clearedBaseline
+      }
+      setScreenshot((previous) =>
+        previous === cache.screenshot ? previous : cache.screenshot
+      )
     })
-  }, [projectId, selectedStudioId, consoleText, screenshot, consoleUpdatedAt])
+  }, [projectId])
 
   // Keep the console pinned to the bottom while the user is already near it.
   useEffect(() => {
@@ -238,6 +266,14 @@ export function StudioView({ project, onGoProjects }: StudioViewProps): React.JS
     consoleTextRef.current = capped
     setConsoleText(capped)
     setConsoleUpdatedAt(capturedAt)
+    const id = projectIdRef.current
+    if (id) {
+      studioConsoleAux.set(id, { rawConsole: raw, consoleUpdatedAt: capturedAt })
+      patchStudioCache(id, {
+        consoleText: capped,
+        clearedBaseline: clearedBaselineRef.current
+      })
+    }
   }
 
   function applyStatus(next: StudioCockpitStatus): void {
@@ -246,15 +282,38 @@ export function StudioView({ project, onGoProjects }: StudioViewProps): React.JS
     const stillExists =
       currentSelected !== '' && next.studios.some((studio) => studio.id === currentSelected)
     const nextSelected = stillExists ? currentSelected : next.studios[0]?.id ?? ''
+    let resetConsole = false
     if (nextSelected !== currentSelected) {
       selectedStudioIdRef.current = nextSelected
       setSelectedStudioId(nextSelected)
       resetConsoleView()
       setScreenshot(null)
+      resetConsole = true
     }
     if (next.studios.length === 0) {
       resetConsoleView()
       setScreenshot(null)
+      resetConsole = true
+    }
+    const id = projectIdRef.current
+    if (id) {
+      const patch: {
+        status: StudioCockpitStatus
+        selectedStudioId: string | null
+        consoleText?: string
+        clearedBaseline?: string | null
+        screenshot?: StudioScreenshotResult | null
+      } = {
+        status: next,
+        selectedStudioId: nextSelected || null
+      }
+      if (resetConsole) {
+        studioConsoleAux.set(id, { rawConsole: '', consoleUpdatedAt: null })
+        patch.consoleText = ''
+        patch.clearedBaseline = null
+        patch.screenshot = null
+      }
+      patchStudioCache(id, patch)
     }
   }
 
@@ -314,9 +373,8 @@ export function StudioView({ project, onGoProjects }: StudioViewProps): React.JS
   }
 
   useEffect(() => {
-    stateProjectIdRef.current = projectId
-    const cached = projectId ? studioViewCache.get(projectId) : undefined
-    setStatus(null)
+    const cached = projectId ? getStudioCache(projectId) : undefined
+    const aux = projectId ? studioConsoleAux.get(projectId) : undefined
     setLoading(false)
     setStatusError(null)
     setActionError(null)
@@ -334,10 +392,11 @@ export function StudioView({ project, onGoProjects }: StudioViewProps): React.JS
     const cachedConsoleText = cached?.consoleText ?? ''
     consoleTextRef.current = cachedConsoleText
     setConsoleText(cachedConsoleText)
-    rawConsoleRef.current = cached?.rawConsole ?? ''
+    rawConsoleRef.current = aux?.rawConsole ?? ''
     clearedBaselineRef.current = cached?.clearedBaseline ?? null
-    setConsoleUpdatedAt(cached?.consoleUpdatedAt ?? null)
+    setConsoleUpdatedAt(aux?.consoleUpdatedAt ?? null)
     setScreenshot(cached?.screenshot ?? null)
+    setStatus(cached?.status ?? null)
     if (!projectId || !projectExists) {
       return
     }
@@ -566,6 +625,8 @@ export function StudioView({ project, onGoProjects }: StudioViewProps): React.JS
     }
     if (value) {
       setScreenshot(value)
+      saveProjectThumbnailFromScreenshot(targetProjectId, value.dataUrl)
+      patchStudioCache(targetProjectId, { screenshot: value })
       setNotice('Screenshot captured.')
     }
   }
@@ -600,13 +661,19 @@ export function StudioView({ project, onGoProjects }: StudioViewProps): React.JS
     consoleRequestSeqRef.current += 1
     consoleInFlightRef.current = 0
     pendingConsoleRefreshRef.current = false
-    clearedBaselineRef.current = rawConsoleRef.current || consoleTextRef.current
+    const clearedBaseline = rawConsoleRef.current || consoleTextRef.current
+    clearedBaselineRef.current = clearedBaseline
     consoleTextRef.current = ''
     stickToBottomRef.current = true
     setConsoleText('')
     setConsoleUpdatedAt(null)
     setConsoleError(null)
     setConsoleRefreshing(false)
+    const id = projectIdRef.current
+    if (id) {
+      studioConsoleAux.set(id, { rawConsole: rawConsoleRef.current, consoleUpdatedAt: null })
+      patchStudioCache(id, { consoleText: '', clearedBaseline })
+    }
   }
 
   function handleConsoleScroll(): void {
@@ -623,6 +690,16 @@ export function StudioView({ project, onGoProjects }: StudioViewProps): React.JS
     setSelectedStudioId(studioId)
     resetConsoleView()
     setScreenshot(null)
+    const id = projectIdRef.current
+    if (id) {
+      studioConsoleAux.set(id, { rawConsole: '', consoleUpdatedAt: null })
+      patchStudioCache(id, {
+        selectedStudioId: studioId,
+        consoleText: '',
+        clearedBaseline: null,
+        screenshot: null
+      })
+    }
   }
 
   let studioPillLabel = 'Studio closed'

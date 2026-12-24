@@ -326,7 +326,7 @@ export function ScaffoldWizard({ onClose, onCreated }: ScaffoldWizardProps) {
     >
       <section
         ref={dialogRef}
-        className="wizard"
+        className="wizard wizard--quiet"
         role="dialog"
         aria-modal="true"
         aria-labelledby={modalTitleId}
@@ -654,7 +654,7 @@ export function ScaffoldWizard({ onClose, onCreated }: ScaffoldWizardProps) {
                               : preflight?.rokit.message ?? 'Not found'}
                         </span>
                         {!preflightLoading ? (
-                          <StatusPill tone={rokitAvailable ? 'success' : 'warning'}>
+                          <StatusPill tone={rokitAvailable ? 'success' : 'warning'} dot>
                             {rokitAvailable ? 'Ready' : 'Missing'}
                           </StatusPill>
                         ) : null}
@@ -675,7 +675,7 @@ export function ScaffoldWizard({ onClose, onCreated }: ScaffoldWizardProps) {
                               : preflight?.git.message ?? 'Not found'}
                         </span>
                         {!preflightLoading ? (
-                          <StatusPill tone={gitAvailable ? 'success' : 'warning'}>
+                          <StatusPill tone={gitAvailable ? 'success' : 'warning'} dot>
                             {gitAvailable ? 'Ready' : 'Missing'}
                           </StatusPill>
                         ) : null}
@@ -688,7 +688,11 @@ export function ScaffoldWizard({ onClose, onCreated }: ScaffoldWizardProps) {
               <section className="wizard-section">
                 <h3>Git &amp; installation</h3>
                 <div className="wizard-checks">
-                  <label className={`wizard-check ${gitCheckboxDisabled ? 'is-disabled' : ''}`}>
+                  <label
+                    className={`wizard-check ${gitCheckboxDisabled ? 'is-disabled' : ''} ${
+                      gitInit && gitAvailable ? 'is-checked' : ''
+                    }`}
+                  >
                     <input
                       type="checkbox"
                       checked={gitInit && gitAvailable}
@@ -704,7 +708,9 @@ export function ScaffoldWizard({ onClose, onCreated }: ScaffoldWizardProps) {
                     </span>
                   </label>
                   <label
-                    className={`wizard-check ${toolchainCheckboxDisabled ? 'is-disabled' : ''}`}
+                    className={`wizard-check ${toolchainCheckboxDisabled ? 'is-disabled' : ''} ${
+                      installToolchain && rokitAvailable ? 'is-checked' : ''
+                    }`}
                   >
                     <input
                       type="checkbox"

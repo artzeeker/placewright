@@ -1,7 +1,10 @@
+import { useEffect, useState } from 'react'
 import type { AgentDetection, Project } from '@shared/contracts'
 import { Icon } from './Icon'
 import { StatusPill } from './StatusPill'
 import { agentStatusLabel, agentStatusTone, formatRelativeTime } from '../lib/format'
+import { getProjectThumbnail, getStudioCache, subscribeStudioCache } from '../lib/studioCache'
+import '../styles/views-quiet-studio.css'
 
 interface ProjectsViewProps {
   projects: Project[]
@@ -34,9 +37,14 @@ export function ProjectsView({
 }: ProjectsViewProps) {
   const activeProject = projects.find((project) => project.id === activeProjectId) ?? null
   const adding = busyAction === 'add'
+  const [, setStudioRevision] = useState(0)
+
+  // Studio captures and Rojo lifecycle updates land in the shared studio cache;
+  // refresh the lightweight card thumbnails and live dots when that happens.
+  useEffect(() => subscribeStudioCache(() => setStudioRevision((revision) => revision + 1)), [])
 
   return (
-    <div className="view">
+    <div className="view projects-view">
       <header className="page-header">
         <div>
           <p className="eyebrow">Workspace</p>
@@ -68,12 +76,12 @@ export function ProjectsView({
       </header>
 
       {projects.length === 0 ? (
-        <section className="empty-state">
+        <section className="empty-state projects-empty">
           <div className="empty-state__art" aria-hidden="true">
             <div className="empty-state__tile empty-state__tile--back" />
             <div className="empty-state__tile empty-state__tile--mid" />
             <div className="empty-state__tile empty-state__tile--front">
-              <Icon name="folderPlus" size={30} />
+              <Icon name="folderPlus" size={26} />
             </div>
           </div>
           <p className="eyebrow">No projects yet</p>
@@ -115,6 +123,10 @@ export function ProjectsView({
               const removing = busyAction === `remove:${project.id}`
               const revealing = busyAction === `reveal:${project.id}`
               const relocating = busyAction === `relocate:${project.id}`
+              const cache = getStudioCache(project.id)
+              const thumbnail =
+                getProjectThumbnail(project.id) ?? cache.screenshot?.dataUrl ?? null
+              const rojoRunning = cache.status?.rojo?.state === 'running'
 
               return (
                 <article
@@ -122,15 +134,40 @@ export function ProjectsView({
                   className={`project-card ${isActive ? 'is-active' : ''}`}
                   data-testid="project-card"
                 >
-                  <div className="project-card__icon" aria-hidden="true">
-                    <Icon name="folder" size={21} />
+                  <div className="project-card__thumb">
+                    {thumbnail ? (
+                      <img
+                        className="project-card__thumb-img"
+                        src={thumbnail}
+                        alt={`${project.name} Studio screenshot`}
+                        draggable={false}
+                      />
+                    ) : (
+                      <div className="project-card__wire" aria-hidden="true" />
+                    )}
+                    <span className="project-card__thumb-tag">
+                      {thumbnail ? (
+                        'Last Studio shot'
+                      ) : (
+                        <>
+                          {rojoRunning ? (
+                            <span
+                              className="status-dot status-dot--success project-card__rojo-dot"
+                              aria-hidden="true"
+                            />
+                          ) : null}
+                          {project.isGitRepo ? 'Git' : 'Local folder'}
+                        </>
+                      )}
+                    </span>
                   </div>
+
                   <div className="project-card__body">
                     <div className="project-card__heading">
                       <h3 title={project.name}>{project.name}</h3>
                       {isActive ? <StatusPill tone="accent">Active</StatusPill> : null}
                       {!project.exists ? <StatusPill tone="danger">Folder missing</StatusPill> : null}
-                      <StatusPill tone={project.isGitRepo ? 'success' : 'neutral'}>
+                      <StatusPill tone="neutral">
                         {project.isGitRepo ? 'Git repository' : 'No Git'}
                       </StatusPill>
                     </div>
@@ -142,14 +179,25 @@ export function ProjectsView({
                       {formatRelativeTime(project.lastOpenedAt)}
                     </p>
                   </div>
+
                   <div className="project-card__actions">
                     <button
                       type="button"
-                      className="btn btn--small btn--primary-soft"
+                      className="btn btn--small btn--primary project-card__open"
                       onClick={() => onOpen(project)}
                       disabled={!project.exists || busyAction !== null}
                     >
                       {opening ? 'Opening…' : 'Open'}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn--small btn--secondary project-card__reveal"
+                      title="Show folder in Explorer"
+                      onClick={() => onReveal(project)}
+                      disabled={!project.exists || busyAction !== null}
+                    >
+                      <Icon name={revealing ? 'refresh' : 'external'} size={14} />
+                      {revealing ? 'Revealing…' : 'Reveal'}
                     </button>
                     {onRelocateProject && !project.exists ? (
                       <button
@@ -172,28 +220,18 @@ export function ProjectsView({
                         onClick={() => onRelocateProject(project)}
                         disabled={busyAction !== null}
                       >
-                        <Icon name={relocating ? 'refresh' : 'folder'} size={17} />
+                        <Icon name={relocating ? 'refresh' : 'folder'} size={15} />
                       </button>
                     ) : null}
                     <button
                       type="button"
-                      className="icon-btn"
-                      title="Show folder in Explorer"
-                      aria-label={`Show ${project.name} in Explorer`}
-                      onClick={() => onReveal(project)}
-                      disabled={!project.exists || busyAction !== null}
-                    >
-                      <Icon name={revealing ? 'refresh' : 'external'} size={17} />
-                    </button>
-                    <button
-                      type="button"
-                      className="icon-btn icon-btn--danger"
+                      className="btn btn--ghost btn--small project-card__remove"
                       title="Remove from workspace (files stay on disk)"
-                      aria-label={`Remove ${project.name} from workspace`}
                       onClick={() => onRemove(project)}
                       disabled={busyAction !== null}
                     >
-                      <Icon name={removing ? 'refresh' : 'trash'} size={17} />
+                      <Icon name={removing ? 'refresh' : 'trash'} size={14} />
+                      {removing ? 'Removing…' : 'Remove'}
                     </button>
                   </div>
                 </article>
@@ -243,7 +281,7 @@ export function ProjectsView({
                     disabled={!activeProject.exists || busyAction !== null}
                   >
                     <Icon name="external" size={16} />
-                    Show folder
+                    Reveal
                   </button>
                 </div>
               </section>
