@@ -1,4 +1,13 @@
-import { lstat, mkdir, readdir, rm, rmdir, writeFile } from 'node:fs/promises'
+import {
+  lstat,
+  mkdir,
+  readdir,
+  realpath,
+  rm,
+  rmdir,
+  stat,
+  writeFile
+} from 'node:fs/promises'
 import path from 'node:path'
 import type {
   ScaffoldCreateRequest,
@@ -128,14 +137,23 @@ export class ScaffoldService {
     if (!rawParentDir) {
       throw new Error('Parent folder is required.')
     }
+    if (rawParentDir.includes('\0')) {
+      throw new Error('Parent folder is invalid.')
+    }
     const parentDir = path.resolve(rawParentDir)
-    let parentInfo
+    let parentRealDir: string
     try {
-      parentInfo = await lstat(parentDir)
+      parentRealDir = await realpath(parentDir)
     } catch {
       throw new Error(`Parent folder was not found: ${parentDir}`)
     }
-    if (parentInfo.isSymbolicLink() || !parentInfo.isDirectory()) {
+    let parentInfo
+    try {
+      parentInfo = await stat(parentRealDir)
+    } catch {
+      throw new Error(`Parent folder was not found: ${parentDir}`)
+    }
+    if (!parentInfo.isDirectory()) {
       throw new Error(`Parent path is not a folder: ${parentDir}`)
     }
 
@@ -190,8 +208,9 @@ export class ScaffoldService {
       appVersion: this.deps.appVersion ?? '0.0.0'
     })
 
-    const createdDir = !targetExists
+    let createdDir = false
     const createdFiles: string[] = []
+    const createdDirs: string[] = []
 
     const rollback = async (): Promise<void> => {
       try {
@@ -205,24 +224,14 @@ export class ScaffoldService {
         for (const file of createdFiles) {
           await rm(file, { force: true }).catch(() => undefined)
         }
-        const parentDirSet = new Set<string>()
-        for (const file of createdFiles) {
-          let directory = path.dirname(file)
-          while (directory !== targetPath) {
-            const relative = path.relative(targetPath, directory)
-            if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) {
-              break
-            }
-            parentDirSet.add(directory)
-            const next = path.dirname(directory)
-            if (next === directory) break
-            directory = next
-          }
-        }
-        const parentDirs = [...parentDirSet].sort(
+        const createdDirsDeepestFirst = [...new Set(createdDirs)].sort(
           (left, right) => right.length - left.length
         )
-        for (const directory of parentDirs) {
+        for (const directory of createdDirsDeepestFirst) {
+          const relative = path.relative(targetPath, directory)
+          if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) {
+            continue
+          }
           await rmdir(directory).catch(() => undefined)
         }
       } catch (error) {
@@ -234,8 +243,20 @@ export class ScaffoldService {
     }
 
     try {
-      await mkdir(targetPath, { recursive: true })
-      await this.writeFiles(targetPath, plan.files, createdFiles)
+      if (!targetExists) {
+        try {
+          await mkdir(targetPath)
+        } catch (error) {
+          if (isErrno(error, 'EEXIST')) {
+            throw new Error(
+              `Target folder already exists at ${targetPath} and was created by another process. Choose a different project name or parent folder; existing files are never overwritten.`
+            )
+          }
+          throw error
+        }
+        createdDir = true
+      }
+      await this.writeFiles(targetPath, plan.files, createdFiles, createdDirs)
     } catch (error) {
       await rollback()
       throw new Error(`Could not create scaffold files: ${errorMessage(error)}`)
@@ -293,7 +314,8 @@ export class ScaffoldService {
   private async writeFiles(
     targetPath: string,
     files: ScaffoldFile[],
-    createdFiles: string[]
+    createdFiles: string[],
+    createdDirs: string[]
   ): Promise<void> {
     for (const file of files) {
       const fullPath = path.resolve(targetPath, ...file.relativePath.split('/'))
@@ -301,9 +323,56 @@ export class ScaffoldService {
       if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) {
         throw new Error(`Refusing to write outside the project folder: ${file.relativePath}`)
       }
-      await mkdir(path.dirname(fullPath), { recursive: true })
+      await this.ensureDirectories(targetPath, path.dirname(fullPath), createdDirs)
       await writeFile(fullPath, file.content, { encoding: 'utf8', flag: 'wx' })
       createdFiles.push(fullPath)
+    }
+  }
+
+  private async ensureDirectories(
+    targetPath: string,
+    directory: string,
+    createdDirs: string[]
+  ): Promise<void> {
+    const relative = path.relative(targetPath, directory)
+    if (!relative) {
+      return
+    }
+    if (relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
+      throw new Error(`Refusing to create folders outside the project folder: ${directory}`)
+    }
+
+    let current = targetPath
+    for (const segment of relative.split(path.sep)) {
+      if (!segment) {
+        continue
+      }
+      current = path.join(current, segment)
+      let info
+      try {
+        info = await lstat(current)
+      } catch (error) {
+        if (!isErrno(error, 'ENOENT')) {
+          throw error
+        }
+        try {
+          await mkdir(current)
+          createdDirs.push(current)
+        } catch (mkdirError) {
+          if (isErrno(mkdirError, 'EEXIST')) {
+            const raced = await lstat(current).catch(() => null)
+            if (!raced || raced.isSymbolicLink() || !raced.isDirectory()) {
+              throw new Error(`Path is not a folder: ${current}`)
+            }
+            continue
+          }
+          throw mkdirError
+        }
+        continue
+      }
+      if (info.isSymbolicLink() || !info.isDirectory()) {
+        throw new Error(`Path is not a folder: ${current}`)
+      }
     }
   }
 }

@@ -105,4 +105,30 @@ describe('SettingsService', () => {
       activeProjectId: 'abc'
     })
   })
+
+  it('rejects invalid, UNC, relative, and oversized launcher paths', () => {
+    const invalidPaths = [
+      'bad\0path',
+      'C:\\tools\\a\0b',
+      '\\\\server\\share\\dsh.cmd',
+      '//server/share/dsh.cmd',
+      'tools/dsh.cmd',
+      'dsh.cmd',
+      'x'.repeat(4097)
+    ]
+
+    for (const invalid of invalidPaths) {
+      expect(() =>
+        service.setAgentOverridePath(AGENT_IDS.deepseekHarness, invalid)
+      ).toThrow()
+    }
+    expect(service.getAgentOverridePath(AGENT_IDS.deepseekHarness)).toBe('')
+
+    const valid =
+      process.platform === 'win32' ? 'C:\\tools\\dsh.cmd' : '/usr/local/bin/dsh'
+    expect(
+      service.setAgentOverridePath(AGENT_IDS.deepseekHarness, `  ${valid}  `)
+        .agentOverridePaths[AGENT_IDS.deepseekHarness]
+    ).toBe(valid)
+  })
 })

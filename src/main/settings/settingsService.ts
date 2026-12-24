@@ -1,3 +1,4 @@
+import path from 'node:path'
 import {
   AGENT_IDS,
   isAgentId,
@@ -15,6 +16,21 @@ export const SETTING_KEYS = {
 
 function overrideKey(agentId: AgentId): string {
   return `${SETTING_KEYS.overridePrefix}${agentId}`
+}
+
+function validateLauncherPath(cleaned: string): void {
+  if (cleaned.includes('\0')) {
+    throw new Error('Launcher path contains invalid characters.')
+  }
+  if (cleaned.length > 4096) {
+    throw new Error('Launcher path is too long.')
+  }
+  if (/^(\\\\|\/\/)/.test(cleaned)) {
+    throw new Error('Network (UNC) launcher paths are not supported.')
+  }
+  if (!path.isAbsolute(cleaned) && !path.win32.isAbsolute(cleaned)) {
+    throw new Error('Launcher path must be an absolute path.')
+  }
 }
 
 export class SettingsService {
@@ -57,6 +73,7 @@ export class SettingsService {
     }
     const cleaned = launcherPath.trim()
     if (cleaned) {
+      validateLauncherPath(cleaned)
       this.repository.set(overrideKey(agentId), cleaned)
     } else {
       this.repository.delete(overrideKey(agentId))

@@ -18,6 +18,14 @@ function hasExited(child: ChildProcess): boolean {
   return child.exitCode !== null || child.signalCode !== null
 }
 
+function isStdinClosed(child: ChildProcess): boolean {
+  const stdin = child.stdin
+  if (!stdin) {
+    return true
+  }
+  return stdin.destroyed || stdin.writableEnded || !stdin.writable
+}
+
 function waitForExit(child: ChildProcess, timeoutMs: number): Promise<boolean> {
   if (hasExited(child)) {
     return Promise.resolve(true)
@@ -43,13 +51,27 @@ function waitForExit(child: ChildProcess, timeoutMs: number): Promise<boolean> {
 
 function runTaskkill(pid: number): Promise<void> {
   return new Promise((resolve) => {
+    let settled = false
+    let timer: NodeJS.Timeout | undefined
+    const done = (): void => {
+      if (settled) {
+        return
+      }
+      settled = true
+      if (timer) {
+        clearTimeout(timer)
+      }
+      resolve()
+    }
     const killer = spawn('taskkill', ['/PID', String(pid), '/T', '/F'], {
       stdio: 'ignore',
       windowsHide: true
     })
-    killer.once('error', () => resolve())
-    killer.once('close', () => resolve())
-    setTimeout(resolve, 5000)
+    killer.once('error', done)
+    killer.once('close', done)
+    killer.unref?.()
+    timer = setTimeout(done, 5000)
+    timer.unref?.()
   })
 }
 
@@ -110,12 +132,24 @@ export class ProcessSupervisor {
     const { child } = entry
     if (!hasExited(child)) {
       if (process.platform === 'win32') {
-        if (child.pid) {
-          await runTaskkill(child.pid)
-        } else {
-          child.kill()
+        let exited = false
+        if (graceMs > 0 && isStdinClosed(child)) {
+          exited = await waitForExit(child, Math.min(graceMs, 300))
         }
-        await waitForExit(child, 1500)
+        if (!exited) {
+          if (child.pid) {
+            await runTaskkill(child.pid)
+          } else {
+            child.kill()
+          }
+          exited = await waitForExit(child, 1500)
+        }
+        if (!exited && !hasExited(child)) {
+          // Keep the entry so callers can observe that the process is still
+          // running instead of silently pretending it exited cleanly.
+          entry.info.running = true
+          return
+        }
       } else {
         child.kill('SIGTERM')
         const exited = await waitForExit(child, graceMs)

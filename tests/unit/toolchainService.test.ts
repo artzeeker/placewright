@@ -334,4 +334,67 @@ describe('ToolchainService', () => {
     expect(outcome.guidance.join(' ')).toMatch(/install Rokit/i)
     expect(calls).toHaveLength(0)
   })
+
+  it('finds Rokit and shims in ROKIT_HOME/bin first and prepends the shim directory to PATH', async () => {
+    const rokitHome = path.join(tempRoot, 'custom-rokit')
+    const rokitHomeBin = path.join(rokitHome, 'bin')
+    const homeRokitBin = path.join(env.USERPROFILE as string, '.rokit', 'bin')
+    for (const tool of ['rokit', 'rojo', 'wally', 'selene', 'stylua', 'lune']) {
+      touch(path.join(rokitHomeBin, `${tool}.exe`))
+    }
+    // Lower-priority decoys must not win over ROKIT_HOME/bin.
+    touch(path.join(homeRokitBin, 'rokit.exe'))
+    touch(path.join(homeRokitBin, 'rojo.exe'))
+
+    const recorded: Array<{
+      command: string
+      args: string[]
+      env?: NodeJS.ProcessEnv
+    }> = []
+    const runner: ToolCommandRunner = async (command, args, options) => {
+      recorded.push({ command, args, env: options.env })
+      const base = path.basename(command).toLowerCase()
+      if (base.startsWith('rokit')) {
+        return args[0] === '--version' ? ok('rokit 1.2.0') : ok('installed')
+      }
+      if (base.startsWith('rojo') && args[0] === 'build') {
+        const outputIndex = args.indexOf('-o')
+        if (outputIndex >= 0 && args[outputIndex + 1]) {
+          writeFileSync(args[outputIndex + 1], '<roblox/>')
+        }
+        return ok('built')
+      }
+      return ok(`${base} 1.0.0`)
+    }
+    const customEnv = { ...env, ROKIT_HOME: rokitHome }
+
+    const preflight = await service(runner, customEnv).preflight()
+    expect(preflight.rokit.path).toBe(path.resolve(rokitHomeBin, 'rokit.exe'))
+
+    const outcome = await service(runner, customEnv).install(projectDir, manifest)
+    expect(outcome).toEqual({
+      attempted: true,
+      toolsInstalled: true,
+      buildVerified: true,
+      error: null,
+      guidance: []
+    })
+    expect(recorded.length).toBeGreaterThan(0)
+    for (const call of recorded) {
+      if (path.basename(call.command).toLowerCase().startsWith('git')) {
+        continue
+      }
+      expect(path.dirname(call.command)).toBe(path.resolve(rokitHomeBin))
+    }
+    const buildCall = recorded.find(
+      (call) =>
+        path.basename(call.command).toLowerCase() === 'rojo.exe' &&
+        call.args[0] === 'build'
+    )
+    expect(buildCall).toBeTruthy()
+    const pathKey =
+      Object.keys(buildCall?.env ?? {}).find((key) => key.toLowerCase() === 'path') ??
+      'PATH'
+    expect(buildCall?.env?.[pathKey]?.startsWith(path.resolve(rokitHomeBin))).toBe(true)
+  })
 })

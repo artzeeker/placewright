@@ -89,4 +89,32 @@ describe('AgentService', () => {
       ])
     ).toBeNull()
   })
+
+  it('degrades a throwing provider to an error detection without failing the others', async () => {
+    const detectors: Record<string, AgentDetectorLike> = {
+      [AGENT_IDS.deepseekHarness]: {
+        detect: async () => {
+          throw new Error('detector exploded')
+        }
+      },
+      [AGENT_IDS.omp]: {
+        detect: async () => detection(AGENT_IDS.omp, 'omp')
+      }
+    }
+    const service = new AgentService({ detectors })
+
+    const result = await service.detectAll({})
+
+    expect(result).toHaveLength(2)
+    expect(result[0]).toMatchObject({
+      id: AGENT_IDS.deepseekHarness,
+      status: 'error',
+      message: expect.stringContaining('detector exploded')
+    })
+    expect(result[0].checkedAt).toBeTypeOf('string')
+    expect(result[1]).toMatchObject({
+      id: AGENT_IDS.omp,
+      status: 'ready'
+    })
+  })
 })

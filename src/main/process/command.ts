@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process'
+import path from 'node:path'
 
 export interface CommandInvocation {
   file: string
@@ -14,17 +15,41 @@ export interface CommandCaptureResult {
   error: Error | null
 }
 
-function quoteForCmd(argument: string): string {
+const MAX_CAPTURE_CHARS = 32768
+
+export function quoteForCmd(argument: string): string {
   if (argument === '') {
     return '""'
   }
-  if (/["\r\n]/.test(argument)) {
+  if (/[\0"\r\n%!]/.test(argument)) {
     throw new Error('Unsupported character in command argument.')
   }
-  if (/[\s&|<>^()%!]/.test(argument)) {
+  if (/\\$/.test(argument)) {
+    throw new Error('Unsupported trailing backslash in command argument.')
+  }
+  if (/[\s&|<>^()=,;]/.test(argument)) {
     return `"${argument}"`
   }
   return argument
+}
+
+function resolveCmdExe(): string {
+  const fallback = path.join(
+    process.env.SystemRoot || 'C:\\Windows',
+    'System32',
+    'cmd.exe'
+  )
+  for (const candidate of [process.env.ComSpec, process.env.COMSPEC]) {
+    if (
+      candidate &&
+      path.isAbsolute(candidate) &&
+      !/["%!\r\n\0]/.test(candidate) &&
+      /(?:^|[\\/])cmd(?:\.exe)?$/i.test(candidate)
+    ) {
+      return candidate
+    }
+  }
+  return fallback
 }
 
 /**
@@ -34,7 +59,7 @@ function quoteForCmd(argument: string): string {
  */
 export function buildCommandInvocation(commandPath: string, args: string[] = []): CommandInvocation {
   if (process.platform === 'win32' && /\.(cmd|bat)$/i.test(commandPath)) {
-    if (/["\r\n]/.test(commandPath)) {
+    if (/[\0%!"\r\n]/.test(commandPath)) {
       throw new Error('Unsupported character in command path.')
     }
 
@@ -44,7 +69,7 @@ export function buildCommandInvocation(commandPath: string, args: string[] = [])
         : `""${commandPath}""`
 
     return {
-      file: process.env.ComSpec || 'cmd.exe',
+      file: resolveCmdExe(),
       args: ['/d', '/s', '/c', commandLine],
       windowsVerbatimArguments: true,
       display: [commandPath, ...args].join(' ')
@@ -101,7 +126,38 @@ export function captureCommand(
     }
 
     const timer = setTimeout(() => {
-      child.kill()
+      if (process.platform === 'win32' && child.pid) {
+        try {
+          const killer = spawn(
+            'taskkill',
+            ['/PID', String(child.pid), '/T', '/F'],
+            {
+              stdio: 'ignore',
+              windowsHide: true
+            }
+          )
+          killer.once('error', () => {
+            try {
+              child.kill()
+            } catch {
+              // The child may already have exited.
+            }
+          })
+          killer.unref?.()
+        } catch {
+          try {
+            child.kill()
+          } catch {
+            // The child may already have exited.
+          }
+        }
+      } else {
+        try {
+          child.kill()
+        } catch {
+          // The child may already have exited.
+        }
+      }
       finish({
         code: null,
         stdout,
@@ -109,15 +165,16 @@ export function captureCommand(
         error: new Error(`Timed out after ${timeoutMs}ms.`)
       })
     }, timeoutMs)
+    timer.unref?.()
 
     child.stdout?.setEncoding('utf8')
     child.stdout?.on('data', (chunk: string) => {
-      stdout = `${stdout}${chunk}`.slice(-8192)
+      stdout = `${stdout}${chunk}`.slice(-MAX_CAPTURE_CHARS)
     })
 
     child.stderr?.setEncoding('utf8')
     child.stderr?.on('data', (chunk: string) => {
-      stderr = `${stderr}${chunk}`.slice(-8192)
+      stderr = `${stderr}${chunk}`.slice(-MAX_CAPTURE_CHARS)
     })
 
     child.once('error', (error) => {
