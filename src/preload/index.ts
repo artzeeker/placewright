@@ -8,9 +8,15 @@ import {
   type AgentDetection,
   type AcpProbeResult,
   type ChatEvent,
+  type ChatExportResult,
+  type FileChangedEvent,
   type FileNode,
+  type FileSearchResult,
   type FileWriteOptions,
+  type GitCloneInput,
+  type GitCloneResult,
   type GitBranchesResult,
+  type GitCommitOptions,
   type GitCommitDetail,
   type GitHubPublishInput,
   type GitHubPublishResult,
@@ -20,6 +26,7 @@ import {
   type GitHistory,
   type GitOperationResult,
   type GitRemotesResult,
+  type GitStashEntry,
   type GitStatusResult,
   type GitWorkingTreeDiff,
   type ProjectChangesEntry,
@@ -29,11 +36,14 @@ import {
   type StudioScreenshotResult,
   type ProjectFileTree,
   type SavedFile,
+  type SeleneLintResult,
+  type StyLuaFormatResult,
   type TextFileContent,
   type ChangesPart,
   type ChatSessionDetail,
   type ChatSessionSummary,
   type IpcResult,
+  type PermissionAuditEntry,
   type ScaffoldCreateResult,
   type ScaffoldPreflight
 } from '@shared/contracts'
@@ -65,7 +75,9 @@ const api: PlacewrightApi = {
     setActiveAgent: (agentId) =>
       invoke<Settings>(IPC_CHANNELS.settingsSetActiveAgent, agentId),
     pickAgentOverride: (agentId) =>
-      invoke<string | null>(IPC_CHANNELS.settingsPickAgentOverride, agentId)
+      invoke<string | null>(IPC_CHANNELS.settingsPickAgentOverride, agentId),
+    setDesktopNotifications: (enabled) =>
+      invoke<Settings>(IPC_CHANNELS.settingsSetDesktopNotifications, enabled)
   },
   agent: {
     list: () => invoke<AgentDetection[]>(IPC_CHANNELS.agentList),
@@ -105,7 +117,35 @@ const api: PlacewrightApi = {
         newRelativePath
       ),
     delete: (projectId, relativePath) =>
-      invoke<void>(IPC_CHANNELS.filesDelete, projectId, relativePath)
+      invoke<void>(IPC_CHANNELS.filesDelete, projectId, relativePath),
+    search: (projectId, query, caseSensitive?: boolean) =>
+      invoke<FileSearchResult>(
+        IPC_CHANNELS.filesSearch,
+        projectId,
+        query,
+        caseSensitive
+      ),
+    watch: (projectId) =>
+      invoke<void>(IPC_CHANNELS.filesWatch, projectId),
+    unwatch: () => invoke<void>(IPC_CHANNELS.filesUnwatch),
+    onChanged: (listener) => {
+      const wrapped = (_event: IpcRendererEvent, payload: FileChangedEvent): void => {
+        listener(payload)
+      }
+      ipcRenderer.on(IPC_CHANNELS.filesChanged, wrapped)
+      return () => {
+        ipcRenderer.removeListener(IPC_CHANNELS.filesChanged, wrapped)
+      }
+    },
+    formatStylua: (projectId, relativePath, content) =>
+      invoke<StyLuaFormatResult>(
+        IPC_CHANNELS.filesFormatStylua,
+        projectId,
+        relativePath,
+        content
+      ),
+    lintSelene: (projectId) =>
+      invoke<SeleneLintResult>(IPC_CHANNELS.filesLintSelene, projectId)
   },
   git: {
     status: (projectId) => invoke<GitStatusResult>(IPC_CHANNELS.gitStatus, projectId),
@@ -114,8 +154,13 @@ const api: PlacewrightApi = {
       invoke<GitStatusResult>(IPC_CHANNELS.gitStage, projectId, paths),
     unstage: (projectId, paths) =>
       invoke<GitStatusResult>(IPC_CHANNELS.gitUnstage, projectId, paths),
-    commit: (projectId, message) =>
-      invoke<GitStatusResult>(IPC_CHANNELS.gitCommit, projectId, message),
+    commit: (projectId, message, options?: GitCommitOptions) =>
+      invoke<GitStatusResult>(
+        IPC_CHANNELS.gitCommit,
+        projectId,
+        message,
+        options
+      ),
     history: (projectId, limit) =>
       invoke<GitHistory>(IPC_CHANNELS.gitHistory, projectId, limit),
     commitDetail: (projectId, hash) =>
@@ -180,7 +225,22 @@ const api: PlacewrightApi = {
     continueOperation: (projectId) =>
       invoke<GitStatusResult>(IPC_CHANNELS.gitContinueOperation, projectId),
     abortOperation: (projectId) =>
-      invoke<GitStatusResult>(IPC_CHANNELS.gitAbortOperation, projectId)
+      invoke<GitStatusResult>(IPC_CHANNELS.gitAbortOperation, projectId),
+    stashList: (projectId) =>
+      invoke<GitStashEntry[]>(IPC_CHANNELS.gitStashList, projectId),
+    stashPush: (projectId, message, includeUntracked) =>
+      invoke<GitStatusResult>(
+        IPC_CHANNELS.gitStashPush,
+        projectId,
+        message,
+        includeUntracked
+      ),
+    stashPop: (projectId, ref) =>
+      invoke<GitStatusResult>(IPC_CHANNELS.gitStashPop, projectId, ref),
+    stashDrop: (projectId, ref) =>
+      invoke<GitStashEntry[]>(IPC_CHANNELS.gitStashDrop, projectId, ref),
+    clone: (input: GitCloneInput) =>
+      invoke<GitCloneResult>(IPC_CHANNELS.gitClone, input)
   },
   studio: {
     status: (projectId, refresh) =>
@@ -254,6 +314,33 @@ const api: PlacewrightApi = {
       invoke<ChatSessionDetail>(IPC_CHANNELS.chatRestartSession, sessionId),
     getGuidance: (projectId) =>
       invoke<string | null>(IPC_CHANNELS.chatGetGuidance, projectId),
+    renameSession: (sessionId, title) =>
+      invoke<ChatSessionSummary>(
+        IPC_CHANNELS.chatRenameSession,
+        sessionId,
+        title
+      ),
+    setSessionPinned: (sessionId, pinned) =>
+      invoke<ChatSessionSummary>(
+        IPC_CHANNELS.chatSetSessionPinned,
+        sessionId,
+        pinned
+      ),
+    exportSession: (sessionId) =>
+      invoke<ChatExportResult>(IPC_CHANNELS.chatExportSession, sessionId),
+    listPermissionAudit: (projectId, limit) =>
+      invoke<PermissionAuditEntry[]>(
+        IPC_CHANNELS.chatListPermissionAudit,
+        projectId,
+        limit
+      ),
+    setConfigOption: (sessionId, configId, value) =>
+      invoke<ChatSessionDetail>(
+        IPC_CHANNELS.chatSetConfigOption,
+        sessionId,
+        configId,
+        value
+      ),
     onEvent: (listener) => {
       const wrapped = (_event: IpcRendererEvent, payload: ChatEvent): void => {
         listener(payload)

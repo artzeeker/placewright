@@ -44,7 +44,10 @@ function toSummary(detail: ChatSessionDetail): ChatSessionSummary {
     createdAt: detail.createdAt,
     updatedAt: detail.updatedAt,
     state: detail.state,
-    error: detail.error
+    error: detail.error,
+    pinned: detail.pinned,
+    usage: detail.usage,
+    configOptions: detail.configOptions
   }
 }
 

@@ -8,9 +8,13 @@ import {
   type AgentId,
   type AgentDetection,
   type AppInfo,
+  type ChatExportResult,
   type FileNode,
+  type FileSearchResult,
   type FileWriteOptions,
   type GitBranchesResult,
+  type GitCloneResult,
+  type GitCommitOptions,
   type GitCommitDetail,
   type GitHubPublishInput,
   type GitHubPublishResult,
@@ -20,15 +24,19 @@ import {
   type GitHistory,
   type GitOperationResult,
   type GitRemotesResult,
+  type GitStashEntry,
   type GitStatusResult,
   type GitWorkingTreeDiff,
+  type PermissionAuditEntry,
   type ProjectChangesEntry,
   type ProjectFileTree,
   type SavedFile,
+  type SeleneLintResult,
   type StudioCockpitStatus,
   type StudioConsoleResult,
   type StudioSaveScreenshotResult,
   type StudioScreenshotResult,
+  type StyLuaFormatResult,
   type TextFileContent,
   type ChangesPart,
   type ChatSessionDetail,
@@ -49,7 +57,9 @@ import type { ChatService } from '../chat/chatService'
 import type { ScaffoldService } from '../scaffold/scaffoldService'
 import { parseScaffoldCreateRequest } from '../scaffold/scaffoldService'
 import type { FilesService } from '../files/filesService'
+import type { ProjectFileWatcher } from '../files/fileWatcher'
 import type { GitService } from '../git/gitService'
+import type { ToolchainService } from '../scaffold/toolchainService'
 import type { StudioService } from '../studio/studioService'
 
 export interface IpcServices {
@@ -65,6 +75,8 @@ export interface IpcServices {
   filesService: FilesService
   gitService: GitService
   studioService: StudioService
+  toolchainService?: ToolchainService
+  fileWatcher?: ProjectFileWatcher
   setUnsavedChanges?: (dirty: boolean) => void
   isShuttingDown?: () => boolean
 }
@@ -80,6 +92,22 @@ const MAX_SCREENSHOT_BYTES = 25 * 1024 * 1024
 const MAX_SCREENSHOT_DATA_URL_CHARS = 40_000_000
 const SCREENSHOT_DATA_URL_PATTERN =
   /^data:(image\/(?:png|jpeg|webp|gif));base64,([A-Za-z0-9+/=\s]+)$/i
+
+function sanitizeExportFileName(rawTitle: unknown): string {
+  const fallback = `placewright-chat-${Date.now()}.md`
+  if (typeof rawTitle !== 'string') {
+    return fallback
+  }
+  const leaf = rawTitle.split(/[\\/]/).pop() ?? ''
+  const cleaned = leaf
+    .replace(/[\u0000-\u001f<>:"|?*]/g, '')
+    .replace(/[. ]+$/g, '')
+    .trim()
+  if (!cleaned || cleaned === '.' || cleaned === '..') {
+    return fallback
+  }
+  return `${cleaned.slice(0, 80)}.md`
+}
 
 const SCREENSHOT_FORMATS: Record<
   string,
@@ -304,6 +332,18 @@ export function registerIpcHandlers(services: IpcServices): void {
     return projects.some((project) => normalizeFolderPath(project.path) === target)
   }
 
+  const requireActiveProject = (projectId: unknown): Project => {
+    const id = requireString(projectId, 'Project id')
+    const project = services.projectService.findById(id)
+    if (!project) {
+      throw new Error('Project not found.')
+    }
+    if (!project.exists) {
+      throw new Error(`Project folder not found: ${project.path}`)
+    }
+    return project
+  }
+
   handle<AppInfo>(services, IPC_CHANNELS.appInfo, () => services.appInfo())
 
   handle<void>(
@@ -483,6 +523,18 @@ export function registerIpcHandlers(services: IpcServices): void {
     }
   )
 
+  handle<Settings>(
+    services,
+    IPC_CHANNELS.settingsSetDesktopNotifications,
+    (enabled) => {
+      if (typeof enabled !== 'boolean') {
+        throw new Error('Desktop notifications must be a boolean.')
+      }
+      return services.settingsService.setDesktopNotifications(enabled)
+    },
+    { mutating: true }
+  )
+
   handle<AgentDetection[]>(services, IPC_CHANNELS.agentList, () => {
     const settings = services.settingsService.getSettings()
     return services.agentService.detectAll(settings.agentOverridePaths)
@@ -616,6 +668,89 @@ export function registerIpcHandlers(services: IpcServices): void {
     { mutating: true }
   )
 
+  handle<FileSearchResult>(
+    services,
+    IPC_CHANNELS.filesSearch,
+    (projectId, query, caseSensitive) => {
+      const id = requireString(projectId, 'Project id')
+      if (typeof query !== 'string') {
+        throw new Error('Search query must be a string.')
+      }
+      if (
+        caseSensitive !== undefined &&
+        caseSensitive !== null &&
+        typeof caseSensitive !== 'boolean'
+      ) {
+        throw new Error('caseSensitive must be a boolean.')
+      }
+      return services.filesService.search(id, query, {
+        caseSensitive: caseSensitive === true
+      })
+    }
+  )
+
+  handle<void>(
+    services,
+    IPC_CHANNELS.filesWatch,
+    async (projectId) => {
+      const project = requireActiveProject(projectId)
+      if (!services.fileWatcher) {
+        throw new Error('File watcher is not available.')
+      }
+      await services.fileWatcher.watchProject(project.id, project.path)
+    }
+  )
+
+  handle<void>(services, IPC_CHANNELS.filesUnwatch, () => {
+    services.fileWatcher?.unwatch()
+  })
+
+  handle<StyLuaFormatResult>(
+    services,
+    IPC_CHANNELS.filesFormatStylua,
+    async (projectId, relativePath, content) => {
+      const project = requireActiveProject(projectId)
+      const filePath = requireString(relativePath, 'File path')
+      if (filePath.length > 4096 || filePath.includes('\0')) {
+        throw new Error('File path is invalid.')
+      }
+      if (typeof content !== 'string') {
+        throw new Error('File content must be a string.')
+      }
+      const resolvedRoot = path.resolve(project.path)
+      const resolvedFile = path.resolve(resolvedRoot, filePath)
+      const relative = path.relative(resolvedRoot, resolvedFile)
+      if (
+        relative === '' ||
+        relative === '..' ||
+        relative.startsWith(`..${path.sep}`) ||
+        path.isAbsolute(relative)
+      ) {
+        throw new Error('File path must stay inside the project folder.')
+      }
+      if (!services.toolchainService) {
+        throw new Error('Toolchain service is not available.')
+      }
+      return services.toolchainService.formatWithStyLua(
+        project.path,
+        filePath,
+        content
+      )
+    }
+  )
+
+  handle<SeleneLintResult>(
+    services,
+    IPC_CHANNELS.filesLintSelene,
+    (projectId) => {
+      const project = requireActiveProject(projectId)
+      if (!services.toolchainService) {
+        throw new Error('Toolchain service is not available.')
+      }
+      return services.toolchainService.lintWithSelene(project.path)
+    }
+  )
+
   handle<GitStatusResult>(services, IPC_CHANNELS.gitStatus, (projectId) => {
     return services.gitService.getStatus(requireString(projectId, 'Project id'))
   })
@@ -656,11 +791,24 @@ export function registerIpcHandlers(services: IpcServices): void {
   handle<GitStatusResult>(
     services,
     IPC_CHANNELS.gitCommit,
-    (projectId, message) => {
-      return services.gitService.commit(
-        requireString(projectId, 'Project id'),
-        message
-      )
+    (projectId, message, options) => {
+      const id = requireString(projectId, 'Project id')
+      if (options === undefined) {
+        return services.gitService.commit(id, message)
+      }
+      if (
+        options === null ||
+        typeof options !== 'object' ||
+        Array.isArray(options)
+      ) {
+        throw new Error('Commit options must be an object.')
+      }
+      const record = options as Record<string, unknown>
+      if (record.amend !== undefined && typeof record.amend !== 'boolean') {
+        throw new Error('amend must be a boolean.')
+      }
+      const parsed: GitCommitOptions = { amend: record.amend === true }
+      return services.gitService.commit(id, message, parsed)
     },
     { mutating: true }
   )
@@ -893,6 +1041,120 @@ export function registerIpcHandlers(services: IpcServices): void {
       return services.gitService.abortOperation(
         requireString(projectId, 'Project id')
       )
+    },
+    { mutating: true }
+  )
+
+  handle<GitStashEntry[]>(
+    services,
+    IPC_CHANNELS.gitStashList,
+    (projectId) => {
+      return services.gitService.listStashes(
+        requireString(projectId, 'Project id')
+      )
+    }
+  )
+
+  handle<GitStatusResult>(
+    services,
+    IPC_CHANNELS.gitStashPush,
+    (projectId, message, includeUntracked) => {
+      const id = requireString(projectId, 'Project id')
+      if (
+        message !== undefined &&
+        message !== null &&
+        typeof message !== 'string'
+      ) {
+        throw new Error('Stash message must be a string.')
+      }
+      if (
+        includeUntracked !== undefined &&
+        includeUntracked !== null &&
+        typeof includeUntracked !== 'boolean'
+      ) {
+        throw new Error('includeUntracked must be a boolean.')
+      }
+      const stashMessage =
+        typeof message === 'string' ? message : undefined
+      if (includeUntracked === undefined || includeUntracked === null) {
+        return stashMessage === undefined
+          ? services.gitService.stashPush(id)
+          : services.gitService.stashPush(id, stashMessage)
+      }
+      return services.gitService.stashPush(
+        id,
+        stashMessage,
+        includeUntracked
+      )
+    },
+    { mutating: true }
+  )
+
+  handle<GitStatusResult>(
+    services,
+    IPC_CHANNELS.gitStashPop,
+    (projectId, ref) => {
+      const id = requireString(projectId, 'Project id')
+      if (ref === undefined || ref === null) {
+        return services.gitService.stashPop(id)
+      }
+      if (typeof ref !== 'string') {
+        throw new Error('Stash reference must be a string.')
+      }
+      return services.gitService.stashPop(id, ref)
+    },
+    { mutating: true }
+  )
+
+  handle<GitStashEntry[]>(
+    services,
+    IPC_CHANNELS.gitStashDrop,
+    (projectId, ref) => {
+      const id = requireString(projectId, 'Project id')
+      const stashRef = requireString(ref, 'Stash reference')
+      return services.gitService.stashDrop(id, stashRef)
+    },
+    { mutating: true }
+  )
+
+  handle<GitCloneResult>(
+    services,
+    IPC_CHANNELS.gitClone,
+    async (input) => {
+      if (input === null || typeof input !== 'object' || Array.isArray(input)) {
+        throw new Error('Clone input must be an object.')
+      }
+      const record = input as Record<string, unknown>
+      const url = requireString(record.url, 'Repository URL')
+      const parentDir = requireString(record.parentDir, 'Parent folder')
+      if (!isFolderApproved(parentDir)) {
+        throw new Error(FOLDER_PICKER_REQUIRED_MESSAGE)
+      }
+      let folderName: string | undefined
+      const rawFolderName = record.folderName ?? record.name
+      if (rawFolderName !== undefined && rawFolderName !== null) {
+        if (typeof rawFolderName !== 'string') {
+          throw new Error('Folder name must be a string.')
+        }
+        folderName = rawFolderName
+      }
+      const cloned =
+        folderName === undefined
+          ? await services.gitService.cloneRepository(url, parentDir)
+          : await services.gitService.cloneRepository(
+              url,
+              parentDir,
+              folderName
+            )
+      approveFolder(cloned.targetPath)
+      const registered = services.projectService.register(cloned.targetPath)
+      const project = services.projectService.open(registered.id)
+      services.settingsService.setActiveProjectId(project.id)
+      services.logger.info('Cloned project registered', {
+        projectId: project.id,
+        path: project.path
+      })
+      return { project, output: cloned.output }
     },
     { mutating: true }
   )
@@ -1160,6 +1422,100 @@ export function registerIpcHandlers(services: IpcServices): void {
         requireString(projectId, 'Project id')
       )
     }
+  )
+
+  handle<ChatSessionSummary>(
+    services,
+    IPC_CHANNELS.chatRenameSession,
+    (sessionId, title) => {
+      const id = requireString(sessionId, 'Chat session id')
+      if (typeof title !== 'string') {
+        throw new Error('Chat title must be a string.')
+      }
+      return services.chatService.renameSession(id, title)
+    },
+    { mutating: true }
+  )
+
+  handle<ChatSessionSummary>(
+    services,
+    IPC_CHANNELS.chatSetSessionPinned,
+    (sessionId, pinned) => {
+      const id = requireString(sessionId, 'Chat session id')
+      if (typeof pinned !== 'boolean') {
+        throw new Error('pinned must be a boolean.')
+      }
+      return services.chatService.setSessionPinned(id, pinned)
+    },
+    { mutating: true }
+  )
+
+  handle<ChatExportResult>(
+    services,
+    IPC_CHANNELS.chatExportSession,
+    async (sessionId) => {
+      const id = requireString(sessionId, 'Chat session id')
+      const markdown = services.chatService.exportSessionMarkdown(id)
+      let title = 'placewright-chat'
+      try {
+        const detail = services.chatService.getSession(id)
+        if (detail && typeof detail.title === 'string' && detail.title.trim()) {
+          title = detail.title
+        }
+      } catch {
+        // Fall back to the generic default file name.
+      }
+      const options: Electron.SaveDialogOptions = {
+        title: 'Export chat',
+        defaultPath: sanitizeExportFileName(title),
+        filters: [{ name: 'Markdown', extensions: ['md'] }]
+      }
+      const parent = BrowserWindow.getFocusedWindow()
+      const result = parent
+        ? await dialog.showSaveDialog(parent, options)
+        : await dialog.showSaveDialog(options)
+      if (result.canceled || !result.filePath) {
+        return { saved: false, path: null }
+      }
+      await writeFile(result.filePath, markdown, 'utf8')
+      services.logger.info('Chat exported', {
+        sessionId: id,
+        path: result.filePath
+      })
+      return { saved: true, path: result.filePath }
+    },
+    { mutating: true }
+  )
+
+  handle<PermissionAuditEntry[]>(
+    services,
+    IPC_CHANNELS.chatListPermissionAudit,
+    (projectId, limit) => {
+      const id = requireString(projectId, 'Project id')
+      if (
+        limit !== undefined &&
+        limit !== null &&
+        (typeof limit !== 'number' || !Number.isFinite(limit))
+      ) {
+        throw new Error('Audit limit must be a number.')
+      }
+      if (limit === undefined || limit === null) {
+        return services.chatService.listPermissionAudit(id)
+      }
+      return services.chatService.listPermissionAudit(id, limit)
+    }
+  )
+
+  handle<ChatSessionDetail>(
+    services,
+    IPC_CHANNELS.chatSetConfigOption,
+    (sessionId, configId, value) => {
+      const id = requireString(sessionId, 'Chat session id')
+      const optionId = requireString(configId, 'Config option id')
+      const optionValue = requireString(value, 'Config option value')
+      return services.chatService.setConfigOption(id, optionId, optionValue)
+    },
+    { mutating: true }
   )
 
   handle<ScaffoldPreflight>(services, IPC_CHANNELS.scaffoldPreflight, () =>

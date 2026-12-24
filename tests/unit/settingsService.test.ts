@@ -36,7 +36,8 @@ describe('SettingsService', () => {
         [AGENT_IDS.deepseekHarness]: '',
         [AGENT_IDS.omp]: ''
       },
-      activeProjectId: ''
+      activeProjectId: '',
+      desktopNotifications: true
     })
   })
 
@@ -89,6 +90,24 @@ describe('SettingsService', () => {
     expect(service.setActiveProjectId('').activeProjectId).toBe('')
   })
 
+  it('defaults desktop notifications to true and persists disabling them', () => {
+    expect(service.getSettings().desktopNotifications).toBe(true)
+
+    const disabled = service.setDesktopNotifications(false)
+    expect(disabled.desktopNotifications).toBe(false)
+    expect(service.getSettings().desktopNotifications).toBe(false)
+
+    const reloaded = new SettingsService(
+      new SettingsRepository(database.connection)
+    )
+    expect(reloaded.getSettings().desktopNotifications).toBe(false)
+
+    expect(service.setDesktopNotifications(true).desktopNotifications).toBe(true)
+    expect(() => service.setDesktopNotifications('yes' as never)).toThrow(
+      /boolean/i
+    )
+  })
+
   it('persists settings in SQLite', () => {
     service.setAgentOverridePath(AGENT_IDS.deepseekHarness, 'C:\\custom\\dsh.cmd')
     service.setAgentOverridePath(AGENT_IDS.omp, 'C:\\custom\\omp.exe')
@@ -102,7 +121,8 @@ describe('SettingsService', () => {
         [AGENT_IDS.deepseekHarness]: 'C:\\custom\\dsh.cmd',
         [AGENT_IDS.omp]: 'C:\\custom\\omp.exe'
       },
-      activeProjectId: 'abc'
+      activeProjectId: 'abc',
+      desktopNotifications: true
     })
   })
 

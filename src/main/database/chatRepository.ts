@@ -1,5 +1,9 @@
 import type { DatabaseSync } from 'node:sqlite'
-import type { ChangesPart, TimelinePart } from '@shared/contracts'
+import type {
+  ChangesPart,
+  PermissionAuditEntry,
+  TimelinePart
+} from '@shared/contracts'
 
 export interface StoredChatSession {
   id: string
@@ -9,6 +13,7 @@ export interface StoredChatSession {
   acpSessionId: string | null
   createdAt: string
   updatedAt: string
+  pinned: boolean
 }
 
 export interface ProjectChangeRecord {
@@ -25,6 +30,21 @@ interface ChatSessionRow {
   acp_session_id: string | null
   created_at: string
   updated_at: string
+  pinned: number
+}
+
+interface PermissionAuditRow {
+  id: string
+  project_id: string
+  session_id: string
+  permission_id: string
+  tool_call_id: string
+  title: string
+  decision: string
+  scope: string
+  selected_option_id: string | null
+  selected_option_name: string | null
+  created_at: string
 }
 
 interface TimelinePartRow {
@@ -45,7 +65,24 @@ function fromSessionRow(row: ChatSessionRow): StoredChatSession {
     agentId: row.agent_id,
     acpSessionId: row.acp_session_id,
     createdAt: row.created_at,
-    updatedAt: row.updated_at
+    updatedAt: row.updated_at,
+    pinned: Number(row.pinned) === 1
+  }
+}
+
+function fromPermissionAuditRow(row: PermissionAuditRow): PermissionAuditEntry {
+  return {
+    id: row.id,
+    projectId: row.project_id,
+    sessionId: row.session_id,
+    permissionId: row.permission_id,
+    toolCallId: row.tool_call_id,
+    title: row.title,
+    decision: row.decision as PermissionAuditEntry['decision'],
+    scope: row.scope as PermissionAuditEntry['scope'],
+    selectedOptionId: row.selected_option_id,
+    selectedOptionName: row.selected_option_name,
+    createdAt: row.created_at
   }
 }
 
@@ -56,17 +93,17 @@ export class ChatRepository {
     const rows = projectId
       ? (this.db
           .prepare(
-            `SELECT id, project_id, title, agent_id, acp_session_id, created_at, updated_at
+            `SELECT id, project_id, title, agent_id, acp_session_id, created_at, updated_at, pinned
              FROM chat_sessions
              WHERE project_id = ?
-             ORDER BY updated_at DESC, created_at DESC`
+             ORDER BY pinned DESC, updated_at DESC, created_at DESC`
           )
           .all(projectId) as unknown as ChatSessionRow[])
       : (this.db
           .prepare(
-            `SELECT id, project_id, title, agent_id, acp_session_id, created_at, updated_at
+            `SELECT id, project_id, title, agent_id, acp_session_id, created_at, updated_at, pinned
              FROM chat_sessions
-             ORDER BY updated_at DESC, created_at DESC`
+             ORDER BY pinned DESC, updated_at DESC, created_at DESC`
           )
           .all() as unknown as ChatSessionRow[])
 
@@ -76,7 +113,7 @@ export class ChatRepository {
   findSession(id: string): StoredChatSession | null {
     const row = this.db
       .prepare(
-        `SELECT id, project_id, title, agent_id, acp_session_id, created_at, updated_at
+        `SELECT id, project_id, title, agent_id, acp_session_id, created_at, updated_at, pinned
          FROM chat_sessions WHERE id = ?`
       )
       .get(id) as unknown as ChatSessionRow | undefined
@@ -88,8 +125,8 @@ export class ChatRepository {
     this.db
       .prepare(
         `INSERT INTO chat_sessions
-           (id, project_id, title, agent_id, acp_session_id, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`
+           (id, project_id, title, agent_id, acp_session_id, created_at, updated_at, pinned)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         record.id,
@@ -98,7 +135,8 @@ export class ChatRepository {
         record.agentId,
         record.acpSessionId,
         record.createdAt,
-        record.updatedAt
+        record.updatedAt,
+        record.pinned ? 1 : 0
       )
     return record
   }
@@ -113,6 +151,59 @@ export class ChatRepository {
     this.db
       .prepare('UPDATE chat_sessions SET acp_session_id = ? WHERE id = ?')
       .run(acpSessionId, id)
+  }
+
+  updateSessionTitle(id: string, title: string): void {
+    this.db
+      .prepare('UPDATE chat_sessions SET title = ? WHERE id = ?')
+      .run(title, id)
+  }
+
+  setSessionPinned(id: string, pinned: boolean): void {
+    this.db
+      .prepare('UPDATE chat_sessions SET pinned = ? WHERE id = ?')
+      .run(pinned ? 1 : 0, id)
+  }
+
+  insertPermissionAudit(entry: PermissionAuditEntry): void {
+    this.db
+      .prepare(
+        `INSERT INTO permission_audit
+           (id, project_id, session_id, permission_id, tool_call_id, title,
+            decision, scope, selected_option_id, selected_option_name, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        entry.id,
+        entry.projectId,
+        entry.sessionId,
+        entry.permissionId,
+        entry.toolCallId,
+        entry.title,
+        entry.decision,
+        entry.scope,
+        entry.selectedOptionId,
+        entry.selectedOptionName,
+        entry.createdAt
+      )
+  }
+
+  listPermissionAudit(projectId: string, limit = 100): PermissionAuditEntry[] {
+    const safeLimit = Number.isFinite(limit)
+      ? Math.min(1000, Math.max(1, Math.trunc(limit)))
+      : 100
+    const rows = this.db
+      .prepare(
+        `SELECT id, project_id, session_id, permission_id, tool_call_id, title,
+                decision, scope, selected_option_id, selected_option_name, created_at
+         FROM permission_audit
+         WHERE project_id = ?
+         ORDER BY created_at DESC, rowid DESC
+         LIMIT ?`
+      )
+      .all(projectId, safeLimit) as unknown as PermissionAuditRow[]
+
+    return rows.map(fromPermissionAuditRow)
   }
 
   getNextSeq(sessionId: string): number {

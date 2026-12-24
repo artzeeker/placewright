@@ -4,9 +4,11 @@ directories:
   output: release
 files:
   - out/**/*
+  - build/icon.ico
   - package.json
 asar: true
 win:
+  icon: build/icon.ico
   target:
     - target: nsis
       arch:

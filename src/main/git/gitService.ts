@@ -3,6 +3,7 @@ import {
   open,
   readdir,
   realpath,
+  stat,
   unlink
 } from 'node:fs/promises'
 import path from 'node:path'
@@ -11,6 +12,7 @@ import {
   type GitBranchesResult,
   type GitBinaryStatus,
   type GitCommitDetail,
+  type GitCommitOptions,
   type GitCommitRef,
   type GitCommitSummary,
   type GitHubCliStatus,
@@ -25,6 +27,7 @@ import {
   type GitOperationState,
   type GitRemoteInfo,
   type GitRemotesResult,
+  type GitStashEntry,
   type GitStatus,
   type GitStatusResult,
   type Project
@@ -113,6 +116,83 @@ const CONTINUE_EDITOR_ENV: NodeJS.ProcessEnv = {
   GIT_EDITOR: 'true',
   GIT_SEQUENCE_EDITOR: 'true',
   GIT_MERGE_AUTOEDIT: 'no'
+}
+const STASH_REF_PATTERN = /^stash@\{\d+\}$/
+const WINDOWS_RESERVED_NAME_PATTERN = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\..*)?$/i
+const INVALID_FOLDER_NAME_CHARS = /[<>:"/\\|?*\u0000-\u001f]/
+
+function parseStashList(output: string): GitStashEntry[] {
+  const entries: GitStashEntry[] = []
+  for (const rawLine of output.replace(/\r\n/g, '\n').split('\n')) {
+    if (!rawLine.trim()) {
+      continue
+    }
+    const parts = rawLine.split('\x1f')
+    const ref = parts[0]?.trim() ?? ''
+    if (!ref) {
+      continue
+    }
+    const indexMatch = /^stash@\{(\d+)\}$/.exec(ref)
+    entries.push({
+      ref,
+      index: indexMatch ? Number(indexMatch[1]) : entries.length,
+      message: (parts[1] ?? '').trim(),
+      date: (parts[2] ?? '').trim()
+    })
+  }
+  return entries
+}
+
+function deriveCloneFolderName(url: string): string {
+  let candidate = ''
+  const isSchemeUrl = /^[a-z][a-z0-9+.-]*:\/\//i.test(url)
+  const isScpAddress =
+    !isSchemeUrl && /^[A-Za-z0-9._-]+@[A-Za-z0-9][A-Za-z0-9.-]*:[^\s]+$/.test(url)
+  if (isScpAddress) {
+    const afterColon = url.slice(url.indexOf(':') + 1)
+    candidate = afterColon.split(/[\\/]/).filter(Boolean).pop() ?? ''
+  } else {
+    try {
+      const parsed = new URL(url)
+      candidate = parsed.pathname.split(/[\\/]/).filter(Boolean).pop() ?? ''
+      if (candidate) {
+        try {
+          candidate = decodeURIComponent(candidate)
+        } catch {
+          // Keep the raw path segment when it is not valid percent-encoding.
+        }
+      }
+    } catch {
+      candidate = url.split(/[\\/]/).filter(Boolean).pop() ?? ''
+    }
+  }
+  return candidate.replace(/\.git$/i, '').replace(/[. ]+$/g, '')
+}
+
+function validateCloneFolderName(raw: string): string {
+  const name = raw.trim()
+  if (!name) {
+    throw new Error('Folder name is required.')
+  }
+  if (name.length > 128) {
+    throw new Error('Folder name is too long (max 128 characters).')
+  }
+  if (name === '.' || name === '..' || name.includes('..')) {
+    throw new Error('Folder name is invalid: path traversal is not allowed.')
+  }
+  if (name.includes('/') || name.includes('\\')) {
+    throw new Error('Folder name must not contain path separators.')
+  }
+  if (INVALID_FOLDER_NAME_CHARS.test(name)) {
+    throw new Error('Folder name contains characters that are not allowed.')
+  }
+  if (/[. ]$/.test(name)) {
+    throw new Error('Folder name cannot end with a period or space.')
+  }
+  if (WINDOWS_RESERVED_NAME_PATTERN.test(name)) {
+    throw new Error(`Folder name is reserved on Windows: ${name}`)
+  }
+  return name
 }
 
 function emptyStatus(overrides: Partial<GitStatus> = {}): GitStatus {
@@ -510,7 +590,11 @@ export class GitService {
     })
   }
 
-  async commit(projectId: string, rawMessage: unknown): Promise<GitStatusResult> {
+  async commit(
+    projectId: string,
+    rawMessage: unknown,
+    options: GitCommitOptions = {}
+  ): Promise<GitStatusResult> {
     const project = this.requireProject(projectId)
     return this.withProjectMutationLock(project.path, async () => {
       await this.requireRepo(projectId)
@@ -528,19 +612,23 @@ export class GitService {
         throw new Error('Commit message contains invalid characters.')
       }
 
+      const amend = options?.amend === true
       const before = await this.readStatus(project)
       if (before.conflictedCount > 0) {
         throw new Error('Resolve all conflicts and stage the resolved files before committing.')
       }
       const canCommitMerge =
         before.operation === 'merge' && before.conflictedCount === 0
-      if (before.stagedCount === 0 && !canCommitMerge) {
+      if (amend && !before.hasCommits) {
+        throw new Error('There are no commits to amend yet. Create a commit first.')
+      }
+      if (!amend && before.stagedCount === 0 && !canCommitMerge) {
         throw new Error('No staged changes to commit. Stage files first.')
       }
 
       const result = await this.runGit(
         project.path,
-        ['commit', '-F', '-'],
+        amend ? ['commit', '--amend', '-F', '-'] : ['commit', '-F', '-'],
         { input: `${message}\n`, timeoutMs: 60_000 }
       )
       if (result.timedOut || result.code !== 0) {
@@ -833,20 +921,7 @@ export class GitService {
     return this.withProjectMutationLock(project.path, async () => {
       await this.requireRepo(projectId)
       const name = await this.validateRemoteName(project.path, rawName)
-      const url = this.validateRemoteUrl(rawUrl)
-      if (/^https?:\/\//i.test(url)) {
-        let parsed: URL
-        try {
-          parsed = new URL(url)
-        } catch {
-          throw new Error('Remote URL is invalid.')
-        }
-        if (parsed.username || parsed.password) {
-          throw new Error(
-            'Remote URLs must not contain embedded usernames or passwords. Authenticate with Git Credential Manager or run "gh auth setup-git" instead of storing credentials in .git/config.'
-          )
-        }
-      }
+      const url = this.validateRemoteUrlForUse(rawUrl)
       const current = await this.readRawRemotes(project.path)
       if (current.some((remote) => remote.name === name)) {
         throw new Error(`Remote already exists: ${name}`)
@@ -1571,6 +1646,166 @@ export class GitService {
       }
       return this.statusResult(project)
     })
+  }
+
+  async listStashes(projectId: string): Promise<GitStashEntry[]> {
+    const project = await this.requireRepo(projectId)
+    const result = await this.runGit(project.path, [
+      'stash',
+      'list',
+      '--format=%gd%x1f%gs%x1f%aI'
+    ])
+    if (result.timedOut || result.code !== 0) {
+      throw new Error(formatGitFailure('list stashes', result))
+    }
+    return parseStashList(result.stdout)
+  }
+
+  async stashPush(
+    projectId: string,
+    message?: string,
+    includeUntracked?: boolean
+  ): Promise<GitStatusResult> {
+    const project = this.requireProject(projectId)
+    return this.withProjectMutationLock(project.path, async () => {
+      await this.requireRepo(projectId)
+      const args = ['stash', 'push']
+      if (includeUntracked === true) {
+        args.push('-u')
+      }
+      if (message !== undefined && message !== null) {
+        if (typeof message !== 'string') {
+          throw new Error('Stash message must be a string.')
+        }
+        const cleaned = message.replace(/\r\n/g, '\n').trim()
+        if (cleaned.length > 1000) {
+          throw new Error('Stash message is too long (max 1,000 characters).')
+        }
+        if (cleaned.includes('\0')) {
+          throw new Error('Stash message contains invalid characters.')
+        }
+        if (cleaned) {
+          args.push('-m', cleaned)
+        }
+      }
+      const result = await this.runGit(project.path, args, {
+        timeoutMs: 60_000
+      })
+      if (result.timedOut || result.code !== 0) {
+        throw new Error(formatGitFailure('stash', result))
+      }
+      return this.statusResult(project)
+    })
+  }
+
+  async stashPop(projectId: string, ref?: string): Promise<GitStatusResult> {
+    const project = this.requireProject(projectId)
+    return this.withProjectMutationLock(project.path, async () => {
+      await this.requireRepo(projectId)
+      const args = ['stash', 'pop']
+      if (ref !== undefined && ref !== null) {
+        args.push(this.validateStashRef(ref))
+      }
+      const result = await this.runGit(project.path, args, {
+        timeoutMs: 60_000
+      })
+      if (result.timedOut || result.code !== 0) {
+        throw new Error(formatGitFailure('pop stash', result))
+      }
+      return this.statusResult(project)
+    })
+  }
+
+  async stashDrop(projectId: string, ref: string): Promise<GitStashEntry[]> {
+    const project = this.requireProject(projectId)
+    return this.withProjectMutationLock(project.path, async () => {
+      await this.requireRepo(projectId)
+      const validated = this.validateStashRef(ref)
+      const result = await this.runGit(
+        project.path,
+        ['stash', 'drop', validated],
+        { timeoutMs: 30_000 }
+      )
+      if (result.timedOut || result.code !== 0) {
+        throw new Error(formatGitFailure('drop stash', result))
+      }
+      return this.listStashes(projectId)
+    })
+  }
+
+  async cloneRepository(
+    rawUrl: unknown,
+    parentDir: string,
+    rawFolderName?: string
+  ): Promise<{ targetPath: string; output: string }> {
+    const url = this.validateRemoteUrlForUse(rawUrl)
+    if (typeof parentDir !== 'string' || parentDir.trim() === '') {
+      throw new Error('Clone parent folder is required.')
+    }
+    const trimmedParent = parentDir.trim()
+    if (!path.isAbsolute(trimmedParent)) {
+      throw new Error('Clone parent folder must be an absolute path.')
+    }
+    const resolvedParent = path.resolve(trimmedParent)
+    let parentInfo
+    try {
+      parentInfo = await stat(resolvedParent)
+    } catch {
+      throw new Error(`Clone parent folder not found: ${resolvedParent}`)
+    }
+    if (!parentInfo.isDirectory()) {
+      throw new Error(`Clone parent path is not a directory: ${resolvedParent}`)
+    }
+
+    let folderName: string
+    if (rawFolderName !== undefined && rawFolderName !== null) {
+      if (typeof rawFolderName !== 'string') {
+        throw new Error('Folder name must be a string.')
+      }
+      folderName = validateCloneFolderName(rawFolderName)
+    } else {
+      folderName = validateCloneFolderName(deriveCloneFolderName(url) || 'repository')
+    }
+
+    const targetPath = path.join(resolvedParent, folderName)
+    if (path.dirname(targetPath) !== resolvedParent) {
+      throw new Error('Folder name is invalid.')
+    }
+
+    let targetExists = true
+    try {
+      await lstat(targetPath)
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') {
+        targetExists = false
+      } else {
+        throw new Error(
+          `Could not inspect target folder: ${
+            error instanceof Error ? error.message : String(error)
+          }`
+        )
+      }
+    }
+    if (targetExists) {
+      throw new Error(`Target folder already exists: ${targetPath}`)
+    }
+
+    const result = await this.runGit(
+      resolvedParent,
+      ['clone', '--', url, targetPath],
+      { timeoutMs: 120_000, maxOutputChars: 200_000 }
+    )
+    if (result.timedOut || result.code !== 0) {
+      throw new Error(formatGitFailure('clone', result))
+    }
+    return { targetPath, output: summarizeOutput(result) }
+  }
+
+  private validateStashRef(rawRef: unknown): string {
+    if (typeof rawRef !== 'string' || !STASH_REF_PATTERN.test(rawRef.trim())) {
+      throw new Error('Invalid stash reference. Use a ref like stash@{0}.')
+    }
+    return rawRef.trim()
   }
 
   private async withProjectMutationLock<T>(
@@ -2451,6 +2686,24 @@ export class GitService {
     throw new Error(
       'Remote URL must be an http(s), ssh, git, or file URL, an scp-style address, or an absolute path.'
     )
+  }
+
+  private validateRemoteUrlForUse(rawUrl: unknown): string {
+    const url = this.validateRemoteUrl(rawUrl)
+    if (/^https?:\/\//i.test(url)) {
+      let parsed: URL
+      try {
+        parsed = new URL(url)
+      } catch {
+        throw new Error('Remote URL is invalid.')
+      }
+      if (parsed.username || parsed.password) {
+        throw new Error(
+          'Remote URLs must not contain embedded usernames or passwords. Authenticate with Git Credential Manager or run "gh auth setup-git" instead of storing credentials in .git/config.'
+        )
+      }
+    }
+    return url
   }
 
   private async validateExistingRemote(cwd: string, rawRemote: unknown): Promise<string> {

@@ -109,7 +109,11 @@ describe('ChatService', () => {
   function createChatService(
     serviceEvents: ChatEvent[] = events,
     serviceAgents: AgentService = agents,
-    options: { cancelGraceMs?: number; shutdownTimeoutMs?: number } = {}
+    options: {
+      cancelGraceMs?: number
+      shutdownTimeoutMs?: number
+      onNotify?: (notification: { title: string; body: string }) => void
+    } = {}
   ): ChatService {
     return new ChatService({
       repository,
@@ -174,6 +178,64 @@ async function handlePrompt(message) {
     sendUpdate(sessionId, {
       sessionUpdate: 'agent_message_chunk',
       content: { type: 'text', text: 'Done.' }
+    })
+    sendResult(message.id, { stopReason: 'end_turn' })
+    return
+  }
+  if (text === 'plan') {
+    sendUpdate(sessionId, {
+      sessionUpdate: 'plan',
+      entries: [
+        { content: 'Inspect project', priority: 'high', status: 'in_progress' },
+        { content: 'Ship fix', priority: 'medium', status: 'pending' }
+      ]
+    })
+    sendUpdate(sessionId, {
+      sessionUpdate: 'plan',
+      entries: [
+        { content: 'Inspect project', priority: 'high', status: 'completed' },
+        { content: 'Ship fix', priority: 'medium', status: 'in_progress' },
+        { content: 'Verify build', priority: 'low', status: 'pending' }
+      ]
+    })
+    sendResult(message.id, { stopReason: 'end_turn' })
+    return
+  }
+  if (text === 'usage') {
+    sendUpdate(sessionId, {
+      sessionUpdate: 'usage_update',
+      used: 512,
+      size: 8192,
+      _meta: {
+        inputTokens: 120,
+        outputTokens: 34,
+        totalTokens: 154
+      }
+    })
+    sendUpdate(sessionId, {
+      sessionUpdate: 'config_option_update',
+      configOptions: [
+        {
+          id: 'model',
+          name: 'Model',
+          type: 'select',
+          category: 'model',
+          currentValue: 'deep',
+          options: [
+            { value: 'fast', name: 'Fast' },
+            { value: 'deep', name: 'Deep' }
+          ]
+        }
+      ]
+    })
+    sendResult(message.id, { stopReason: 'end_turn' })
+    return
+  }
+  if (text === 'usage-minimal') {
+    sendUpdate(sessionId, {
+      sessionUpdate: 'usage_update',
+      used: 200,
+      size: 4096
     })
     sendResult(message.id, { stopReason: 'end_turn' })
     return
@@ -270,6 +332,7 @@ async function handlePrompt(message) {
         },
         options: [
           { optionId: 'allow', name: 'Allow once', kind: 'allow_once' },
+          { optionId: 'allow-session', name: 'Allow for session', kind: 'allow_always' },
           { optionId: 'reject', name: 'Reject', kind: 'reject_once' }
         ]
       }
@@ -324,7 +387,41 @@ function handleMessage(message) {
     sessionCount += 1
     const sessionId = 'fresh-session-' + process.pid + '-' + sessionCount
     log('session/new:' + sessionId)
-    sendResult(message.id, { sessionId })
+    sendResult(message.id, {
+      sessionId,
+      configOptions: [
+        {
+          id: 'model',
+          name: 'Model',
+          type: 'select',
+          category: 'model',
+          currentValue: 'fast',
+          options: [
+            { value: 'fast', name: 'Fast' },
+            { value: 'deep', name: 'Deep' }
+          ]
+        }
+      ]
+    })
+    return
+  }
+  if (message.method === 'session/set_config_option') {
+    log('set_config_option:' + message.params.configId + ':' + message.params.value)
+    sendResult(message.id, {
+      configOptions: [
+        {
+          id: 'model',
+          name: 'Model',
+          type: 'select',
+          category: 'model',
+          currentValue: String(message.params.value),
+          options: [
+            { value: 'fast', name: 'Fast' },
+            { value: 'deep', name: 'Deep' }
+          ]
+        }
+      ]
+    })
     return
   }
   if (message.method === 'session/resume') {
@@ -448,12 +545,18 @@ process.stdin.on('data', (chunk) => {
 
   async function waitForPendingPermission(sessionId: string): Promise<PermissionPart> {
     await waitFor(() => {
-      const permission = partByKind(chatService.getSession(sessionId), 'permission') as
-        | PermissionPart
-        | undefined
-      return permission?.status === 'pending'
+      return chatService
+        .getSession(sessionId)
+        .parts.some(
+          (part) => part.kind === 'permission' && part.status === 'pending'
+        )
     }, 'pending permission request')
-    return partByKind(chatService.getSession(sessionId), 'permission') as PermissionPart
+    return chatService
+      .getSession(sessionId)
+      .parts.find(
+        (part): part is PermissionPart =>
+          part.kind === 'permission' && part.status === 'pending'
+      ) as PermissionPart
   }
 
   async function waitForAllowedTurn(sessionId: string): Promise<void> {
@@ -1317,6 +1420,452 @@ process.stdin.on('data', (chunk) => {
     await expect(chatService.readProjectGuidance('missing-project')).rejects.toThrow(
       /project not found/i
     )
+  })
+
+  it('tracks initial session config options, usage updates, and setConfigOption', async () => {
+    const logPath = path.join(tempRoot, 'config-agent.log')
+    const launcherPath = writeCustomAgent('config-agent', { logPath })
+    settingsService.setAgentOverridePath(AGENT_IDS.deepseekHarness, launcherPath)
+
+    const session = createSession()
+    expect(session.configOptions).toEqual([])
+    expect(session.usage).toBeNull()
+    expect(session.pinned).toBe(false)
+
+    const updated = await chatService.setConfigOption(session.id, 'model', 'deep')
+    expect(updated.configOptions).toEqual([
+      {
+        id: 'model',
+        name: 'Model',
+        category: 'model',
+        currentValue: 'deep',
+        options: [
+          { value: 'fast', name: 'Fast' },
+          { value: 'deep', name: 'Deep' }
+        ]
+      }
+    ])
+    expect(readFileSync(logPath, 'utf8')).toContain('set_config_option:model:deep')
+    expect(
+      events.some(
+        (event) =>
+          event.type === 'session_updated' &&
+          event.session.configOptions[0]?.currentValue === 'deep'
+      )
+    ).toBe(true)
+
+    const fast = await chatService.setConfigOption(session.id, 'model', 'fast')
+    expect(fast.configOptions[0]?.currentValue).toBe('fast')
+    await expect(
+      chatService.setConfigOption(session.id, '   ', 'fast')
+    ).rejects.toThrow(/config option id/i)
+    await expect(
+      chatService.setConfigOption(session.id, 'model', '   ')
+    ).rejects.toThrow(/config option value/i)
+    await expect(
+      chatService.setConfigOption('missing-session', 'model', 'fast')
+    ).rejects.toThrow(/previous app session/i)
+
+    await chatService.sendMessage(session.id, 'usage')
+    await waitFor(() => {
+      const detail = chatService.getSession(session.id)
+      return (
+        detail.state === 'ready' &&
+        detail.usage !== null &&
+        detail.configOptions[0]?.currentValue === 'deep'
+      )
+    }, 'usage and config option updates')
+
+    const detail = chatService.getSession(session.id)
+    expect(detail.usage).toEqual({
+      inputTokens: 120,
+      outputTokens: 34,
+      totalTokens: 154,
+      contextUsed: 512,
+      contextSize: 8192
+    })
+    expect(detail.configOptions).toEqual([
+      {
+        id: 'model',
+        name: 'Model',
+        category: 'model',
+        currentValue: 'deep',
+        options: [
+          { value: 'fast', name: 'Fast' },
+          { value: 'deep', name: 'Deep' }
+        ]
+      }
+    ])
+    expect(
+      events.some(
+        (event) =>
+          event.type === 'session_updated' &&
+          event.session.usage?.contextUsed === 512
+      )
+    ).toBe(true)
+
+    await chatService.sendMessage(session.id, 'usage-minimal')
+    await waitFor(() => {
+      const current = chatService.getSession(session.id)
+      return current.state === 'ready' && current.usage?.contextUsed === 200
+    }, 'minimal usage update')
+    expect(chatService.getSession(session.id).usage).toEqual({
+      inputTokens: 120,
+      outputTokens: 34,
+      totalTokens: 154,
+      contextUsed: 200,
+      contextSize: 4096
+    })
+
+    await chatService.closeSession(session.id)
+    const detached = chatService.getSession(session.id)
+    expect(detached.usage).toBeNull()
+    expect(detached.configOptions).toEqual([])
+  })
+
+  it('upserts a single plan part from ACP plan updates and persists it', async () => {
+    const launcherPath = writeCustomAgent('plan-agent')
+    settingsService.setAgentOverridePath(AGENT_IDS.deepseekHarness, launcherPath)
+    const session = createSession()
+
+    await chatService.sendMessage(session.id, 'plan')
+    await waitFor(() => {
+      const detail = chatService.getSession(session.id)
+      return (
+        detail.state === 'ready' &&
+        partByKind(detail, 'plan') !== undefined
+      )
+    }, 'plan update')
+
+    const detail = chatService.getSession(session.id)
+    expect(detail.parts.filter((part) => part.kind === 'plan')).toHaveLength(1)
+    expect(partByKind(detail, 'plan')?.entries).toEqual([
+      {
+        content: 'Inspect project',
+        priority: 'high',
+        status: 'completed'
+      },
+      {
+        content: 'Ship fix',
+        priority: 'medium',
+        status: 'in_progress'
+      },
+      {
+        content: 'Verify build',
+        priority: 'low',
+        status: 'pending'
+      }
+    ])
+    const persisted = repository
+      .listParts(session.id)
+      .filter((part) => part.kind === 'plan')
+    expect(persisted).toHaveLength(1)
+    expect(
+      events.some(
+        (event) => event.type === 'part_created' && event.part.kind === 'plan'
+      )
+    ).toBe(true)
+    expect(
+      events.some(
+        (event) => event.type === 'part_updated' && event.part.kind === 'plan'
+      )
+    ).toBe(true)
+  })
+
+  it('renames and pins sessions with validation, events, and persistence', async () => {
+    const first = createSession()
+    const second = createSession()
+    events.length = 0
+
+    const renamed = chatService.renameSession(first.id, '  Release checklist  ')
+    expect(renamed.title).toBe('Release checklist')
+    expect(repository.findSession(first.id)?.title).toBe('Release checklist')
+    expect(
+      events.some(
+        (event) =>
+          event.type === 'session_updated' &&
+          event.session.id === first.id &&
+          event.session.title === 'Release checklist'
+      )
+    ).toBe(true)
+
+    expect(() => chatService.renameSession(first.id, '   ')).toThrow(/empty/i)
+    expect(() => chatService.renameSession(first.id, 'x'.repeat(121))).toThrow(
+      /too long/i
+    )
+    expect(() => chatService.renameSession('missing-session', 'x')).toThrow(
+      /not found/i
+    )
+    expect(() =>
+      chatService.renameSession(first.id, 42 as never)
+    ).toThrow(/string/i)
+
+    expect(() =>
+      chatService.setSessionPinned(first.id, 'yes' as never)
+    ).toThrow(/boolean/i)
+    events.length = 0
+    const pinned = chatService.setSessionPinned(second.id, true)
+    expect(pinned.pinned).toBe(true)
+    expect(repository.findSession(second.id)?.pinned).toBe(true)
+    expect(chatService.getSession(second.id).pinned).toBe(true)
+    expect(chatService.listSessions(projectId).map((item) => item.id)).toEqual([
+      second.id,
+      first.id
+    ])
+    expect(
+      events.some(
+        (event) =>
+          event.type === 'session_updated' &&
+          event.session.id === second.id &&
+          event.session.pinned
+      )
+    ).toBe(true)
+
+    await chatService.closeSession(second.id)
+    const detachedRenamed = chatService.renameSession(second.id, 'Detached rename')
+    expect(detachedRenamed.state).toBe('detached')
+    expect(detachedRenamed.title).toBe('Detached rename')
+    expect(repository.findSession(second.id)?.title).toBe('Detached rename')
+
+    const detachedPin = chatService.setSessionPinned(second.id, false)
+    expect(detachedPin.pinned).toBe(false)
+    expect(repository.findSession(second.id)?.pinned).toBe(false)
+    expect(
+      chatService.listSessions(projectId).find((item) => item.id === second.id)
+        ?.pinned
+    ).toBe(false)
+    expect(() => chatService.setSessionPinned('missing', true)).toThrow(
+      /not found/i
+    )
+  })
+
+  it('exports a redacted Markdown transcript with messages, tools, permissions, plan, and changes', async () => {
+    const launcherPath = writeCustomAgent('export-agent')
+    settingsService.setAgentOverridePath(AGENT_IDS.deepseekHarness, launcherPath)
+    const session = createSession()
+
+    await chatService.sendMessage(session.id, 'simple')
+    await waitFor(() => {
+      const detail = chatService.getSession(session.id)
+      return (
+        detail.state === 'ready' &&
+        detail.parts.some((part) => part.kind === 'agent_message')
+      )
+    }, 'simple turn')
+    await chatService.renameSession(session.id, 'Release notes')
+
+    await chatService.sendMessage(session.id, 'secret-tool-permission')
+    const pending = await waitForPendingPermission(session.id)
+    chatService.respondPermission(pending.permissionId, 'allow')
+    await waitFor(() => {
+      const detail = chatService.getSession(session.id)
+      return (
+        detail.state === 'ready' &&
+        detail.parts.some(
+          (part) => part.kind === 'tool_call' && part.status === 'completed'
+        )
+      )
+    }, 'tool turn')
+
+    await chatService.sendMessage(session.id, 'plan')
+    await waitFor(() => {
+      const detail = chatService.getSession(session.id)
+      return (
+        detail.state === 'ready' &&
+        detail.parts.some((part) => part.kind === 'plan')
+      )
+    }, 'plan turn')
+
+    await chatService.sendMessage(session.id, 'edit-secret')
+    await waitFor(() => {
+      const detail = chatService.getSession(session.id)
+      return (
+        detail.state === 'ready' &&
+        detail.parts.some((part) => part.kind === 'changes')
+      )
+    }, 'changes turn')
+
+    const markdown = chatService.exportSessionMarkdown(session.id)
+    expect(markdown).toContain('# Release notes')
+    expect(markdown).toContain('- **Project:** project')
+    expect(markdown).toContain('DeepSeek Harness')
+    expect(markdown).toContain('- **Created:**')
+    expect(markdown).toContain('- **Updated:**')
+    expect(markdown).toContain('simple')
+    expect(markdown).toContain('Done.')
+    expect(markdown).toContain('### Tool call: Secret tool')
+    expect(markdown).toContain('### Permission: Secret tool')
+    expect(markdown).toContain('- **Decision:** allow')
+    expect(markdown).toContain('Allow once')
+    expect(markdown).toContain('## Plan')
+    expect(markdown).toContain(
+      '- [x] Inspect project _(completed, high)_'
+    )
+    expect(markdown).toContain(
+      '- [ ] Verify build _(pending, low)_'
+    )
+    expect(markdown).toContain('### File changes (1)')
+    expect(markdown).toContain('secret.txt')
+    for (const secret of [
+      'secret-token',
+      'input-secret-token',
+      'output-secret-token',
+      'content-secret-token',
+      'final-secret-token',
+      'permission-secret-token',
+      'diff-secret-token',
+      'abcdefghijklmnop'
+    ]) {
+      expect(markdown).not.toContain(secret)
+    }
+    expect(markdown).toContain('[redacted]')
+    expect(markdown.endsWith('\n')).toBe(true)
+
+    await chatService.closeSession(session.id)
+    expect(chatService.exportSessionMarkdown(session.id)).toContain(
+      '# Release notes'
+    )
+    expect(() => chatService.exportSessionMarkdown('missing-session')).toThrow(
+      /not found/i
+    )
+  })
+
+  it('records permission audit decisions with exact scopes and lists them per project', async () => {
+    const launcherPath = writeCustomAgent('audit-agent')
+    settingsService.setAgentOverridePath(AGENT_IDS.deepseekHarness, launcherPath)
+    const session = createSession()
+
+    await chatService.sendMessage(session.id, 'secret-tool-permission')
+    let pending = await waitForPendingPermission(session.id)
+    chatService.respondPermission(pending.permissionId, 'allow')
+    await waitFor(() => {
+      const detail = chatService.getSession(session.id)
+      return (
+        detail.state === 'ready' &&
+        detail.parts.some(
+          (part) => part.kind === 'tool_call' && part.status === 'completed'
+        )
+      )
+    }, 'allowed permission turn')
+
+    await chatService.sendMessage(session.id, 'secret-tool-permission')
+    pending = await waitForPendingPermission(session.id)
+    chatService.respondPermission(pending.permissionId, 'reject')
+    await waitFor(() => {
+      const detail = chatService.getSession(session.id)
+      return (
+        detail.state === 'ready' &&
+        detail.parts.filter((part) => part.kind === 'permission').length === 2
+      )
+    }, 'rejected permission turn')
+
+    await chatService.sendMessage(session.id, 'secret-tool-permission')
+    pending = await waitForPendingPermission(session.id)
+    chatService.respondPermission(pending.permissionId, null)
+    await waitFor(() => {
+      const detail = chatService.getSession(session.id)
+      return (
+        detail.state === 'ready' &&
+        detail.parts.some(
+          (part) => part.kind === 'permission' && part.status === 'cancelled'
+        )
+      )
+    }, 'cancelled permission turn')
+
+    await chatService.sendMessage(session.id, 'secret-tool-permission')
+    pending = await waitForPendingPermission(session.id)
+    chatService.respondPermission(pending.permissionId, 'allow-session')
+    await waitFor(() => {
+      const detail = chatService.getSession(session.id)
+      const permissions = detail.parts.filter(
+        (part): part is PermissionPart => part.kind === 'permission'
+      )
+      return (
+        detail.state === 'ready' &&
+        permissions.length === 4 &&
+        permissions[3].status === 'resolved'
+      )
+    }, 'allow always permission turn')
+
+    const audit = chatService.listPermissionAudit(projectId)
+    expect(audit).toHaveLength(4)
+    expect(audit[0]).toMatchObject({
+      projectId,
+      sessionId: session.id,
+      toolCallId: 'tool-secret',
+      title: 'Secret tool',
+      decision: 'allow',
+      scope: 'allow_always',
+      selectedOptionId: 'allow-session',
+      selectedOptionName: 'Allow for session'
+    })
+    expect(audit[1]).toMatchObject({
+      decision: 'cancelled',
+      scope: 'cancelled',
+      selectedOptionId: null,
+      selectedOptionName: null
+    })
+    expect(audit[2]).toMatchObject({
+      decision: 'reject',
+      scope: 'reject_once',
+      selectedOptionId: 'reject',
+      selectedOptionName: 'Reject'
+    })
+    expect(audit[3]).toMatchObject({
+      decision: 'allow',
+      scope: 'allow_once',
+      selectedOptionId: 'allow',
+      selectedOptionName: 'Allow once'
+    })
+    for (const entry of audit) {
+      expect(entry.permissionId.length).toBeGreaterThan(0)
+      expect(Number.isNaN(Date.parse(entry.createdAt))).toBe(false)
+    }
+    expect(chatService.listPermissionAudit(projectId, 2)).toHaveLength(2)
+    expect(chatService.listPermissionAudit('other-project')).toEqual([])
+    expect(() => chatService.listPermissionAudit('  ')).toThrow(/project id/i)
+  })
+
+  it('calls onNotify for permission requests and finished turns only when notifications are enabled', async () => {
+    const notifications: Array<{ title: string; body: string }> = []
+    chatService = createChatService(events, agents, {
+      onNotify: (notification) => notifications.push(notification)
+    })
+    const session = createSession()
+
+    await chatService.sendMessage(session.id, 'hello')
+    await waitForPendingPermission(session.id)
+    expect(notifications).toHaveLength(1)
+    expect(notifications[0].title).toMatch(/permission/i)
+    expect(notifications[0].body).toContain('Run test command')
+
+    const pending = await waitForPendingPermission(session.id)
+    chatService.respondPermission(pending.permissionId, 'allow')
+    await waitForAllowedTurn(session.id)
+    await waitFor(
+      () => notifications.some((entry) => /finished/i.test(entry.title)),
+      'turn finished notification'
+    )
+    expect(notifications).toHaveLength(2)
+    expect(notifications[1].body).toContain('hello')
+
+    settingsService.setDesktopNotifications(false)
+    notifications.length = 0
+    await chatService.sendMessage(session.id, 'hello again')
+    const nextPending = await waitForPendingPermission(session.id)
+    chatService.respondPermission(nextPending.permissionId, 'allow')
+    await waitFor(() => {
+      const detail = chatService.getSession(session.id)
+      const permissions = detail.parts.filter(
+        (part): part is PermissionPart => part.kind === 'permission'
+      )
+      return (
+        detail.state === 'ready' &&
+        permissions.length === 2 &&
+        permissions[1].status === 'resolved'
+      )
+    }, 'second notification-free turn')
+    expect(notifications).toEqual([])
   })
 
   it('rejects mutating calls once shutdown starts', async () => {

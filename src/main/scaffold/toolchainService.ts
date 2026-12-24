@@ -5,6 +5,9 @@ import path from 'node:path'
 import type {
   RbxSetupManifest,
   ScaffoldPreflight,
+  SeleneDiagnostic,
+  SeleneLintResult,
+  StyLuaFormatResult,
   ToolAvailability,
   ToolchainOutcome
 } from '@shared/contracts'
@@ -23,6 +26,8 @@ export interface ToolCommandOptions {
   cwd?: string
   env?: NodeJS.ProcessEnv
   timeoutMs?: number
+  input?: string
+  maxOutputChars?: number
 }
 
 export type ToolCommandRunner = (
@@ -46,6 +51,9 @@ export interface ScaffoldToolchain {
 const ROKIT_INSTALL_TIMEOUT_MS = 300_000
 const ROKIT_VERIFY_TIMEOUT_MS = 30_000
 const ROJO_BUILD_TIMEOUT_MS = 120_000
+const STYLUA_TIMEOUT_MS = 30_000
+const SELENE_TIMEOUT_MS = 60_000
+const DIAGNOSTIC_MAX_OUTPUT_CHARS = 4_000_000
 
 function getEnv(env: NodeJS.ProcessEnv, name: string): string | undefined {
   if (env[name] !== undefined) {
@@ -160,6 +168,121 @@ function uniqueStrings(values: string[]): string[] {
   return [...new Set(values.filter(Boolean))]
 }
 
+function toPositiveInteger(value: unknown, fallback: number): number {
+  return typeof value === 'number' && Number.isFinite(value)
+    ? Math.max(1, Math.trunc(value))
+    : fallback
+}
+
+function parseSeleneDiagnostic(value: unknown): SeleneDiagnostic | null {
+  if (!value || typeof value !== 'object') {
+    return null
+  }
+  const record = value as Record<string, unknown>
+  const primary =
+    record.primary_label && typeof record.primary_label === 'object'
+      ? (record.primary_label as Record<string, unknown>)
+      : null
+  const rawSpan =
+    primary?.span && typeof primary.span === 'object'
+      ? primary.span
+      : record.span && typeof record.span === 'object'
+        ? record.span
+        : null
+  if (!rawSpan) {
+    return null
+  }
+  const span = rawSpan as Record<string, unknown>
+  const line = toPositiveInteger(span.start, 1)
+  const column = toPositiveInteger(span.start_column, 1)
+  const endLine = toPositiveInteger(span.end, line)
+  const endColumn = toPositiveInteger(span.end_column, column)
+  const rawPath = primary?.filename ?? record.filename ?? record.path
+  const filePath =
+    typeof rawPath === 'string'
+      ? rawPath.replace(/\\/g, '/').replace(/^\.\/+/, '')
+      : ''
+  const rawCode = record.code
+  const code =
+    typeof rawCode === 'string'
+      ? rawCode
+      : rawCode === undefined || rawCode === null
+        ? ''
+        : String(rawCode)
+  const message = typeof record.message === 'string' ? record.message : ''
+  if (!message && !code) {
+    return null
+  }
+  const severity =
+    typeof record.severity === 'string' &&
+    record.severity.trim().toLowerCase() === 'error'
+      ? 'error'
+      : 'warning'
+  return {
+    path: filePath,
+    line,
+    column,
+    endLine,
+    endColumn,
+    severity,
+    code,
+    message
+  }
+}
+
+function parseSeleneDiagnostics(output: string): SeleneDiagnostic[] {
+  const diagnostics: SeleneDiagnostic[] = []
+  const pushValue = (value: unknown): void => {
+    const diagnostic = parseSeleneDiagnostic(value)
+    if (diagnostic) {
+      diagnostics.push(diagnostic)
+    }
+  }
+  const pushParsed = (parsed: unknown): void => {
+    if (Array.isArray(parsed)) {
+      for (const item of parsed) {
+        pushValue(item)
+      }
+      return
+    }
+    if (parsed && typeof parsed === 'object') {
+      const record = parsed as Record<string, unknown>
+      if (Array.isArray(record.diagnostics)) {
+        for (const item of record.diagnostics) {
+          pushValue(item)
+        }
+        return
+      }
+      pushValue(parsed)
+    }
+  }
+
+  const cleaned = stripAnsi(output)
+  for (const rawLine of cleaned.split(/\r?\n/)) {
+    const line = rawLine.trim()
+    if (!line || (line[0] !== '{' && line[0] !== '[')) {
+      continue
+    }
+    try {
+      pushParsed(JSON.parse(line))
+    } catch {
+      // Ignore non-JSON lines mixed into the diagnostics stream.
+    }
+  }
+
+  if (diagnostics.length === 0) {
+    const trimmed = cleaned.trim()
+    if (trimmed.startsWith('[') || trimmed.startsWith('{')) {
+      try {
+        pushParsed(JSON.parse(trimmed))
+      } catch {
+        // Output was not a single JSON document.
+      }
+    }
+  }
+  return diagnostics
+}
+
 export class ToolchainService implements ScaffoldToolchain {
   private readonly env: NodeJS.ProcessEnv
   private readonly platform: NodeJS.Platform
@@ -193,6 +316,104 @@ export class ToolchainService implements ScaffoldToolchain {
     if (!result.ok) {
       throw new Error(`Could not initialize Git: ${summarizeOutput(result)}`)
     }
+  }
+
+  async formatWithStyLua(
+    projectPath: string,
+    filePath: string,
+    content: string
+  ): Promise<StyLuaFormatResult> {
+    if (typeof projectPath !== 'string' || projectPath.trim() === '') {
+      throw new Error('Project folder path is required.')
+    }
+    if (typeof filePath !== 'string' || filePath.trim() === '') {
+      throw new Error('File path is required.')
+    }
+    if (filePath.includes('\0')) {
+      throw new Error('File path is invalid.')
+    }
+    if (typeof content !== 'string') {
+      throw new Error('File content must be a string.')
+    }
+
+    const resolvedProject = path.resolve(projectPath)
+    const located = this.findProjectTool(resolvedProject, 'stylua')
+    if (!located) {
+      throw new Error(
+        'StyLua was not found. Install it with Rokit (add JohnnyMorganz/StyLua to rokit.toml and run "rokit install"), or make sure stylua is on PATH.'
+      )
+    }
+
+    const maxOutputChars = Math.max(
+      DIAGNOSTIC_MAX_OUTPUT_CHARS,
+      Buffer.byteLength(content, 'utf8') * 2 + 1024
+    )
+    const result = await this.run(
+      located.path,
+      ['--stdin-filepath', filePath, '-'],
+      {
+        cwd: resolvedProject,
+        env: located.env,
+        timeoutMs: STYLUA_TIMEOUT_MS,
+        input: content,
+        maxOutputChars
+      }
+    )
+    if (!result.ok) {
+      throw new Error(
+        `StyLua could not format ${filePath}: ${summarizeOutput(result)}`
+      )
+    }
+    return {
+      formatted: result.stdout,
+      changed: result.stdout !== content
+    }
+  }
+
+  async lintWithSelene(projectPath: string): Promise<SeleneLintResult> {
+    if (typeof projectPath !== 'string' || projectPath.trim() === '') {
+      throw new Error('Project folder path is required.')
+    }
+    const resolvedProject = path.resolve(projectPath)
+    const located = this.findProjectTool(resolvedProject, 'selene')
+    if (!located) {
+      return {
+        available: false,
+        diagnostics: [],
+        message:
+          'Selene was not found. Install it with Rokit (add Kampfkarren/selene to rokit.toml and run "rokit install"), or make sure selene is on PATH.'
+      }
+    }
+
+    const result = await this.run(
+      located.path,
+      ['--display-style=json', '.'],
+      {
+        cwd: resolvedProject,
+        env: located.env,
+        timeoutMs: SELENE_TIMEOUT_MS,
+        maxOutputChars: DIAGNOSTIC_MAX_OUTPUT_CHARS
+      }
+    )
+    if (result.code === null) {
+      return {
+        available: false,
+        diagnostics: [],
+        message: `Selene could not be run: ${summarizeOutput(result)}`
+      }
+    }
+
+    const diagnostics = parseSeleneDiagnostics(
+      `${result.stdout}\n${result.stderr}`
+    )
+    if (result.code !== 0 && diagnostics.length === 0) {
+      return {
+        available: true,
+        diagnostics,
+        message: `Selene reported an error: ${summarizeOutput(result)}`
+      }
+    }
+    return { available: true, diagnostics, message: null }
   }
 
   async install(projectDir: string, manifest: RbxSetupManifest): Promise<ToolchainOutcome> {
@@ -453,6 +674,41 @@ export class ToolchainService implements ScaffoldToolchain {
     return findOnPath(this.env, tool, this.platform)
   }
 
+  private findProjectTool(
+    projectPath: string,
+    tool: string
+  ): { path: string; env: NodeJS.ProcessEnv } | null {
+    const names = executableNames(tool, this.platform)
+    const projectRoot = path.resolve(projectPath)
+    const rokitPath = this.findRokit()
+    const directories = uniqueStrings([
+      path.join(projectRoot, '.rokit', 'bin'),
+      ...rokitHomeBinDirectories(this.env),
+      ...(rokitPath ? [path.dirname(rokitPath)] : [])
+    ])
+
+    let found: string | null = null
+    for (const directory of directories) {
+      found = findInDirectory(directory, names)
+      if (found) {
+        break
+      }
+    }
+    if (!found) {
+      found = findOnPath(this.env, tool, this.platform)
+    }
+    if (!found) {
+      return null
+    }
+    return {
+      path: found,
+      env: this.withPathPrefix(this.env, [
+        path.dirname(found),
+        ...directories
+      ])
+    }
+  }
+
   private withPathPrefix(
     env: NodeJS.ProcessEnv,
     directories: string[]
@@ -530,7 +786,9 @@ const defaultRunner: ToolCommandRunner = async (commandPath, args, options) => {
   const result = await captureCommand(commandPath, args, {
     cwd: options.cwd,
     env: options.env,
-    timeoutMs: options.timeoutMs
+    timeoutMs: options.timeoutMs,
+    input: options.input,
+    maxOutputChars: options.maxOutputChars
   })
   return {
     ok: result.code === 0 && !result.error,

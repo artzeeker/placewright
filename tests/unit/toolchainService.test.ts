@@ -397,4 +397,181 @@ describe('ToolchainService', () => {
       'PATH'
     expect(buildCall?.env?.[pathKey]?.startsWith(path.resolve(rokitHomeBin))).toBe(true)
   })
+
+  it('formats Luau through StyLua stdin with --stdin-filepath', async () => {
+    const recorded: Array<{
+      command: string
+      args: string[]
+      cwd?: string
+      input?: string
+    }> = []
+    const runner: ToolCommandRunner = async (command, args, options) => {
+      recorded.push({
+        command,
+        args,
+        cwd: options.cwd,
+        input: options.input
+      })
+      if (path.basename(command).toLowerCase().startsWith('stylua')) {
+        return ok('local x = 1\n')
+      }
+      return fail(`Unexpected command: ${command}`)
+    }
+
+    const result = await service(runner).formatWithStyLua(
+      projectDir,
+      'src/init.luau',
+      'local  x=1\n'
+    )
+    expect(result).toEqual({ formatted: 'local x = 1\n', changed: true })
+    expect(recorded).toHaveLength(1)
+    expect(recorded[0].command).toBe(path.resolve(fakeBin, 'stylua.exe'))
+    expect(recorded[0].args).toEqual([
+      '--stdin-filepath',
+      'src/init.luau',
+      '-'
+    ])
+    expect(recorded[0].cwd).toBe(projectDir)
+    expect(recorded[0].input).toBe('local  x=1\n')
+
+    const unchangedRunner: ToolCommandRunner = async () => ok('local x = 1\n')
+    expect(
+      await service(unchangedRunner).formatWithStyLua(
+        projectDir,
+        'src/init.luau',
+        'local x = 1\n'
+      )
+    ).toEqual({ formatted: 'local x = 1\n', changed: false })
+
+    const failingRunner: ToolCommandRunner = async () =>
+      fail('error: expected identifier')
+    await expect(
+      service(failingRunner).formatWithStyLua(
+        projectDir,
+        'src/init.luau',
+        'local = 1'
+      )
+    ).rejects.toThrow(/StyLua could not format.*expected identifier/i)
+
+    const emptyEnv: NodeJS.ProcessEnv = {
+      PATH: '',
+      USERPROFILE: path.join(tempRoot, 'empty-home'),
+      LOCALAPPDATA: path.join(tempRoot, 'empty-local'),
+      ProgramFiles: path.join(tempRoot, 'empty-pf')
+    }
+    await expect(
+      service(runner, emptyEnv).formatWithStyLua(
+        projectDir,
+        'src/init.luau',
+        'local x = 1'
+      )
+    ).rejects.toThrow(/StyLua was not found.*Rokit/i)
+  })
+
+  it('lints a project with Selene JSON output and reports missing or failing Selene cleanly', async () => {
+    const recorded: Array<{ command: string; args: string[]; cwd?: string }> = []
+    const diagnosticLines = [
+      JSON.stringify({
+        severity: 'Warning',
+        code: 'unused_variable',
+        message: 'unused variable `x`',
+        primary_label: {
+          filename: 'src\\init.luau',
+          span: { start: 3, start_column: 7, end: 3, end_column: 8 }
+        }
+      }),
+      JSON.stringify({
+        severity: 'Error',
+        code: 'parse_error',
+        message: 'parse error',
+        primary_label: {
+          filename: 'src/bad.luau',
+          span: { start: 1, start_column: 1, end: 2, end_column: 5 }
+        }
+      })
+    ].join('\n')
+    const runner: ToolCommandRunner = async (command, args, options) => {
+      recorded.push({ command, args, cwd: options.cwd })
+      if (path.basename(command).toLowerCase().startsWith('selene')) {
+        return {
+          ok: false,
+          code: 1,
+          stdout: diagnosticLines,
+          stderr: '',
+          error: null
+        }
+      }
+      return fail(`Unexpected command: ${command}`)
+    }
+
+    const result = await service(runner).lintWithSelene(projectDir)
+    expect(result).toEqual({
+      available: true,
+      message: null,
+      diagnostics: [
+        {
+          path: 'src/init.luau',
+          line: 3,
+          column: 7,
+          endLine: 3,
+          endColumn: 8,
+          severity: 'warning',
+          code: 'unused_variable',
+          message: 'unused variable `x`'
+        },
+        {
+          path: 'src/bad.luau',
+          line: 1,
+          column: 1,
+          endLine: 2,
+          endColumn: 5,
+          severity: 'error',
+          code: 'parse_error',
+          message: 'parse error'
+        }
+      ]
+    })
+    expect(recorded).toHaveLength(1)
+    expect(recorded[0].command).toBe(path.resolve(fakeBin, 'selene.exe'))
+    expect(recorded[0].args).toEqual(['--display-style=json', '.'])
+    expect(recorded[0].cwd).toBe(projectDir)
+
+    const cleanRunner: ToolCommandRunner = async () => ok('')
+    expect(await service(cleanRunner).lintWithSelene(projectDir)).toEqual({
+      available: true,
+      diagnostics: [],
+      message: null
+    })
+
+    const brokenRunner: ToolCommandRunner = async () =>
+      fail('config error: invalid selene.toml')
+    const broken = await service(brokenRunner).lintWithSelene(projectDir)
+    expect(broken.available).toBe(true)
+    expect(broken.diagnostics).toEqual([])
+    expect(broken.message).toMatch(/invalid selene\.toml/i)
+
+    const spawnFailureRunner: ToolCommandRunner = async () => ({
+      ok: false,
+      code: null,
+      stdout: '',
+      stderr: '',
+      error: 'spawn selene ENOENT'
+    })
+    const spawnFailure = await service(spawnFailureRunner).lintWithSelene(projectDir)
+    expect(spawnFailure.available).toBe(false)
+    expect(spawnFailure.diagnostics).toEqual([])
+    expect(spawnFailure.message).toMatch(/Selene could not be run.*ENOENT/i)
+
+    const emptyEnv: NodeJS.ProcessEnv = {
+      PATH: '',
+      USERPROFILE: path.join(tempRoot, 'empty-home'),
+      LOCALAPPDATA: path.join(tempRoot, 'empty-local'),
+      ProgramFiles: path.join(tempRoot, 'empty-pf')
+    }
+    const missing = await service(runner, emptyEnv).lintWithSelene(projectDir)
+    expect(missing.available).toBe(false)
+    expect(missing.diagnostics).toEqual([])
+    expect(missing.message).toMatch(/Selene was not found.*Rokit/i)
+    expect(recorded).toHaveLength(1)
+  })
 })

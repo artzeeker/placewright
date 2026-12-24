@@ -1,7 +1,20 @@
-import { mkdirSync } from 'node:fs'
+import { existsSync, mkdirSync } from 'node:fs'
 import path from 'node:path'
-import { app, BrowserWindow, dialog, Menu, session, shell } from 'electron'
-import { IPC_CHANNELS, type AppInfo, type ChatEvent } from '@shared/contracts'
+import {
+  app,
+  BrowserWindow,
+  dialog,
+  Menu,
+  Notification,
+  session,
+  shell
+} from 'electron'
+import {
+  IPC_CHANNELS,
+  type AppInfo,
+  type ChatEvent,
+  type FileChangedEvent
+} from '@shared/contracts'
 import { AppDatabase } from './database/database'
 import { ProjectRepository } from './database/projectRepository'
 import { SettingsRepository } from './database/settingsRepository'
@@ -16,6 +29,7 @@ import { ChatService } from './chat/chatService'
 import { ToolchainService } from './scaffold/toolchainService'
 import { ScaffoldService } from './scaffold/scaffoldService'
 import { FilesService } from './files/filesService'
+import { ProjectFileWatcher } from './files/fileWatcher'
 import { GitService } from './git/gitService'
 import { StudioService } from './studio/studioService'
 
@@ -26,6 +40,7 @@ interface Runtime {
   chatService: ChatService
   studioService: StudioService
   gitService: GitService
+  fileWatcher: ProjectFileWatcher
   userDataPath: string
   databasePath: string
   logPath: string
@@ -125,15 +140,37 @@ function initializeRuntime(): Runtime {
           window.webContents.send(IPC_CHANNELS.chatEvent, event)
         }
       }
+    },
+    onNotify: ({ title, body }) => {
+      if (!mainWindow?.isFocused() && Notification.isSupported()) {
+        try {
+          new Notification({ title, body }).show()
+        } catch (error) {
+          logger.warn('Failed to show desktop notification', {
+            error: error instanceof Error ? error.message : String(error)
+          })
+        }
+      }
     }
   })
+  const toolchainService = new ToolchainService()
   const scaffoldService = new ScaffoldService({
-    toolchain: new ToolchainService(),
+    toolchain: toolchainService,
     logger,
     appVersion: app.getVersion()
   })
   const filesService = new FilesService(projectService)
   const gitService = new GitService({ projectService })
+  const fileWatcher = new ProjectFileWatcher({
+    logger,
+    onChange: (event: FileChangedEvent) => {
+      for (const window of BrowserWindow.getAllWindows()) {
+        if (!window.isDestroyed()) {
+          window.webContents.send(IPC_CHANNELS.filesChanged, event)
+        }
+      }
+    }
+  })
   const studioService = new StudioService({
     projectService,
     supervisor,
@@ -166,6 +203,8 @@ function initializeRuntime(): Runtime {
     filesService,
     gitService,
     studioService,
+    toolchainService,
+    fileWatcher,
     setUnsavedChanges: (dirty) => {
       hasUnsavedChanges = dirty
     },
@@ -187,6 +226,7 @@ function initializeRuntime(): Runtime {
     chatService,
     studioService,
     gitService,
+    fileWatcher,
     userDataPath,
     databasePath,
     logPath,
@@ -195,6 +235,7 @@ function initializeRuntime(): Runtime {
 }
 
 function createWindow(): void {
+  const iconPath = path.join(app.getAppPath(), 'build', 'icon.ico')
   const window = new BrowserWindow({
     width: 1240,
     height: 820,
@@ -203,6 +244,7 @@ function createWindow(): void {
     show: false,
     backgroundColor: '#0a0f15',
     title: 'Placewright',
+    ...(existsSync(iconPath) ? { icon: iconPath } : {}),
     webPreferences: {
       preload: path.join(__dirname, '../preload/index.js'),
       contextIsolation: true,
@@ -339,6 +381,12 @@ if (!hasSingleInstanceLock) {
 
     void (async () => {
       if (runtime) {
+        try {
+          runtime.fileWatcher.shutdown()
+        } catch (error) {
+          runtime.logger.error('Failed to stop file watcher', error)
+        }
+
         try {
           await runtime.chatService.shutdown()
         } catch (error) {

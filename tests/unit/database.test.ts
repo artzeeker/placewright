@@ -2,12 +2,18 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
+import { DatabaseSync } from 'node:sqlite'
 import { AppDatabase, MIGRATIONS } from '../../src/main/database/database'
 import {
   ChatRepository,
   type StoredChatSession
 } from '../../src/main/database/chatRepository'
-import type { ChangesPart, TimelinePart, UserMessagePart } from '@shared/contracts'
+import type {
+  ChangesPart,
+  PermissionAuditEntry,
+  TimelinePart,
+  UserMessagePart
+} from '@shared/contracts'
 
 let tempRoot: string | null = null
 let openDatabases: AppDatabase[] = []
@@ -77,6 +83,83 @@ describe('AppDatabase', () => {
       count: 0
     })
   })
+
+  it('includes migration v3 for chat pins and permission audit', () => {
+    const { db } = createDatabase('migration-v3.db')
+    const migration = MIGRATIONS.find((entry) => entry.version === 3)
+    expect(migration?.name).toBe('chat_pins_and_permission_audit')
+    expect(db.schemaVersion).toBe(3)
+
+    const columns = (
+      db.connection.prepare('PRAGMA table_info(chat_sessions)').all() as Array<{
+        name: string
+        dflt_value: string | null
+        notnull: number
+      }>
+    )
+    const pinned = columns.find((column) => column.name === 'pinned')
+    expect(pinned).toMatchObject({ name: 'pinned', notnull: 1, dflt_value: '0' })
+
+    const tables = (
+      db.connection
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
+        .all() as Array<{ name: string }>
+    ).map((row) => row.name)
+    expect(tables).toContain('permission_audit')
+
+    const indexes = (
+      db.connection
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'index' ORDER BY name")
+        .all() as Array<{ name: string }>
+    ).map((row) => row.name)
+    expect(indexes).toContain('idx_permission_audit_project_created')
+  })
+
+  it('upgrades an existing v2 database to v3 and defaults legacy sessions to unpinned', () => {
+    tempRoot ??= mkdtempSync(path.join(os.tmpdir(), 'placewright-db-test-'))
+    const filePath = path.join(tempRoot, 'upgrade-v2.db')
+    const raw = new DatabaseSync(filePath)
+    try {
+      for (const migration of MIGRATIONS.filter((entry) => entry.version <= 2)) {
+        raw.exec(migration.sql)
+      }
+      raw.exec('PRAGMA user_version = 2')
+      raw
+        .prepare(
+          'INSERT INTO projects (id, name, path, created_at) VALUES (?, ?, ?, ?)'
+        )
+        .run('legacy-project', 'Legacy', 'C:/projects/legacy', '2025-01-01T00:00:00.000Z')
+      raw
+        .prepare(
+          `INSERT INTO chat_sessions
+             (id, project_id, title, agent_id, acp_session_id, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`
+        )
+        .run(
+          'legacy-session',
+          'legacy-project',
+          'Legacy chat',
+          'deepseek-harness',
+          null,
+          '2025-01-01T00:00:00.000Z',
+          '2025-01-01T00:00:00.000Z'
+        )
+    } finally {
+      raw.close()
+    }
+
+    const upgraded = new AppDatabase(filePath)
+    openDatabases.push(upgraded)
+    expect(upgraded.schemaVersion).toBe(3)
+
+    const repository = new ChatRepository(upgraded.connection)
+    const session = repository.findSession('legacy-session')
+    expect(session).toMatchObject({
+      id: 'legacy-session',
+      pinned: false
+    })
+    expect(repository.listPermissionAudit('legacy-project')).toEqual([])
+  })
 })
 
 describe('ChatRepository', () => {
@@ -101,7 +184,8 @@ describe('ChatRepository', () => {
       agentId: 'deepseek-harness',
       acpSessionId: null,
       createdAt: now,
-      updatedAt: now
+      updatedAt: now,
+      pinned: false
     }
   }
 
@@ -190,5 +274,131 @@ describe('ChatRepository', () => {
 
     const activeTurnIds = repository.listActiveChangeTurnIds().sort()
     expect(activeTurnIds).toEqual(['turn-1', 'turn-2'])
+  })
+
+  it('sorts pinned sessions first, then by updated_at, and persists titles and pins', () => {
+    const { db } = createDatabase('pins.db')
+    const repository = new ChatRepository(db.connection)
+    seedProject(db, 'project-1', 'Project One')
+    repository.insertSession({
+      ...createSessionRecord('session-1', 'project-1', 'First'),
+      updatedAt: '2026-01-03T00:00:00.000Z'
+    })
+    repository.insertSession({
+      ...createSessionRecord('session-2', 'project-1', 'Second'),
+      updatedAt: '2026-01-02T00:00:00.000Z'
+    })
+    repository.insertSession({
+      ...createSessionRecord('session-3', 'project-1', 'Third'),
+      updatedAt: '2026-01-01T00:00:00.000Z'
+    })
+
+    expect(repository.listSessions('project-1').map((session) => session.id)).toEqual([
+      'session-1',
+      'session-2',
+      'session-3'
+    ])
+
+    repository.setSessionPinned('session-3', true)
+    expect(repository.findSession('session-3')?.pinned).toBe(true)
+    expect(repository.listSessions('project-1').map((session) => session.id)).toEqual([
+      'session-3',
+      'session-1',
+      'session-2'
+    ])
+
+    repository.updateSessionTitle('session-2', 'Renamed second')
+    expect(repository.findSession('session-2')?.title).toBe('Renamed second')
+
+    repository.setSessionPinned('session-3', false)
+    expect(repository.findSession('session-3')?.pinned).toBe(false)
+    expect(repository.listSessions('project-1').map((session) => session.id)).toEqual([
+      'session-1',
+      'session-2',
+      'session-3'
+    ])
+  })
+
+  it('records and lists permission audit entries per project with limits and cascade delete', () => {
+    const { db } = createDatabase('audit.db')
+    const repository = new ChatRepository(db.connection)
+    seedProject(db, 'project-1', 'Project One')
+    seedProject(db, 'project-2', 'Project Two')
+    repository.insertSession(createSessionRecord('session-1', 'project-1'))
+    repository.insertSession(createSessionRecord('session-2', 'project-2'))
+
+    const makeEntry = (
+      id: string,
+      projectId: string,
+      sessionId: string,
+      createdAt: string,
+      overrides: Partial<PermissionAuditEntry> = {}
+    ): PermissionAuditEntry => ({
+      id,
+      projectId,
+      sessionId,
+      permissionId: `permission-${id}`,
+      toolCallId: `tool-${id}`,
+      title: `Approve ${id}`,
+      decision: 'allow',
+      scope: 'allow_once',
+      selectedOptionId: 'allow',
+      selectedOptionName: 'Allow once',
+      createdAt,
+      ...overrides
+    })
+
+    repository.insertPermissionAudit(
+      makeEntry('audit-1', 'project-1', 'session-1', '2026-01-01T00:00:01.000Z')
+    )
+    repository.insertPermissionAudit(
+      makeEntry('audit-2', 'project-1', 'session-1', '2026-01-01T00:00:02.000Z', {
+        decision: 'reject',
+        scope: 'reject_always',
+        selectedOptionId: 'reject',
+        selectedOptionName: 'Reject always'
+      })
+    )
+    repository.insertPermissionAudit(
+      makeEntry('audit-3', 'project-1', 'session-1', '2026-01-01T00:00:03.000Z', {
+        decision: 'cancelled',
+        scope: 'cancelled',
+        selectedOptionId: null,
+        selectedOptionName: null
+      })
+    )
+    repository.insertPermissionAudit(
+      makeEntry('audit-4', 'project-2', 'session-2', '2026-01-01T00:00:04.000Z')
+    )
+
+    const projectEntries = repository.listPermissionAudit('project-1')
+    expect(projectEntries.map((entry) => entry.id)).toEqual([
+      'audit-3',
+      'audit-2',
+      'audit-1'
+    ])
+    expect(projectEntries[0]).toEqual({
+      id: 'audit-3',
+      projectId: 'project-1',
+      sessionId: 'session-1',
+      permissionId: 'permission-audit-3',
+      toolCallId: 'tool-audit-3',
+      title: 'Approve audit-3',
+      decision: 'cancelled',
+      scope: 'cancelled',
+      selectedOptionId: null,
+      selectedOptionName: null,
+      createdAt: '2026-01-01T00:00:03.000Z'
+    })
+    expect(repository.listPermissionAudit('project-1', 2).map((entry) => entry.id)).toEqual([
+      'audit-3',
+      'audit-2'
+    ])
+    expect(repository.listPermissionAudit('project-2').map((entry) => entry.id)).toEqual([
+      'audit-4'
+    ])
+
+    db.connection.prepare('DELETE FROM projects WHERE id = ?').run('project-1')
+    expect(repository.listPermissionAudit('project-1')).toEqual([])
   })
 })

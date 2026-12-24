@@ -15,6 +15,7 @@ import {
   type RequestPermissionRequest,
   type RequestPermissionResponse,
   type ResumeSessionResponse,
+  type SessionConfigOption,
   type SessionNotification
 } from '@agentclientprotocol/sdk'
 import { buildCommandInvocation } from '../process/command'
@@ -333,7 +334,7 @@ export class AcpClient {
         }
       : undefined
 
-    return connection.agent.request(
+    const response = await connection.agent.request(
       methods.agent.session.new,
       {
         cwd: absoluteCwd,
@@ -341,6 +342,7 @@ export class AcpClient {
       },
       requestOptions
     )
+    return { ...response, configOptions: response.configOptions ?? [] }
   }
 
   async loadSession(
@@ -362,7 +364,7 @@ export class AcpClient {
         }
       : undefined
 
-    return connection.agent.request(
+    const response = await connection.agent.request(
       methods.agent.session.load,
       {
         sessionId,
@@ -371,6 +373,7 @@ export class AcpClient {
       },
       requestOptions
     )
+    return { ...response, configOptions: response.configOptions ?? [] }
   }
 
   async resumeSession(
@@ -392,7 +395,7 @@ export class AcpClient {
         }
       : undefined
 
-    return connection.agent.request(
+    const response = await connection.agent.request(
       methods.agent.session.resume,
       {
         sessionId,
@@ -401,6 +404,37 @@ export class AcpClient {
       },
       requestOptions
     )
+    return { ...response, configOptions: response.configOptions ?? [] }
+  }
+
+  async setConfigOption(
+    sessionId: string,
+    configId: string,
+    value: string
+  ): Promise<SessionConfigOption[]> {
+    if (typeof sessionId !== 'string' || sessionId.trim() === '') {
+      throw new Error('Session id is required.')
+    }
+    if (typeof configId !== 'string' || configId.trim() === '') {
+      throw new Error('Config option id is required.')
+    }
+    if (typeof value !== 'string' || value.trim() === '') {
+      throw new Error('Config option value is required.')
+    }
+    const connection = this.requireConnection()
+    const result = await connection.agent.request(
+      methods.agent.session.setConfigOption,
+      {
+        sessionId,
+        configId,
+        value
+      },
+      {
+        cancellationSignal: AbortSignal.timeout(30_000),
+        stopWaitingOnCancel: true
+      }
+    )
+    return Array.isArray(result.configOptions) ? result.configOptions : []
   }
 
   async prompt(

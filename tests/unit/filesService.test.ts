@@ -382,4 +382,108 @@ describe('FilesService', () => {
     await expect(service.deletePath(projectId, 'src/missing.luau')).rejects.toThrow(/not found/i)
     await expect(service.deletePath(projectId, '.git/config')).rejects.toThrow(/not available/i)
   })
+
+  it('searches project text files case-insensitively with line, column, and preview data', async () => {
+    writeFileSync(
+      path.join(projectDir, 'src', 'find-me.luau'),
+      'local Needle = 1\nprint("needle", needle)\n'
+    )
+    mkdirSync(path.join(projectDir, 'build'), { recursive: true })
+    writeFileSync(path.join(projectDir, 'build', 'needle.txt'), 'needle\n')
+    writeFileSync(path.join(projectDir, 'src', 'binary.luau'), Buffer.from([0x00, 0x6e, 0x65, 0x65, 0x64, 0x6c, 0x65]))
+    writeFileSync(
+      path.join(projectDir, 'src', 'tiny-big.luau'),
+      `needle\n${'a'.repeat(2 * 1024 * 1024)}`
+    )
+
+    const outsideFile = path.join(tempRoot, 'outside-search.txt')
+    writeFileSync(outsideFile, 'needle\n')
+    try {
+      symlinkSync(outsideFile, path.join(projectDir, 'src', 'linked-search.luau'))
+    } catch {
+      // Symlinks may be unavailable on this host; the search still must not follow them.
+    }
+
+    const insensitive = await service.search(projectId, 'NEEDLE')
+    expect(insensitive.query).toBe('NEEDLE')
+    expect(insensitive.truncated).toBe(false)
+    expect(insensitive.matches).toEqual([
+      {
+        path: 'src/find-me.luau',
+        line: 1,
+        column: 7,
+        preview: 'local Needle = 1'
+      },
+      {
+        path: 'src/find-me.luau',
+        line: 2,
+        column: 8,
+        preview: 'print("needle", needle)'
+      },
+      {
+        path: 'src/find-me.luau',
+        line: 2,
+        column: 17,
+        preview: 'print("needle", needle)'
+      }
+    ])
+
+    const sensitive = await service.search(projectId, 'Needle', {
+      caseSensitive: true
+    })
+    expect(sensitive.matches).toEqual([
+      {
+        path: 'src/find-me.luau',
+        line: 1,
+        column: 7,
+        preview: 'local Needle = 1'
+      }
+    ])
+  })
+
+  it('respects search limits, truncates previews, and finds Unicode text', async () => {
+    writeFileSync(
+      path.join(projectDir, 'src', 'many.luau'),
+      'alpha alpha alpha\nalpha\n'
+    )
+    const limited = await service.search(projectId, 'alpha', { maxResults: 2 })
+    expect(limited.matches).toHaveLength(2)
+    expect(limited.matches.map((match) => [match.line, match.column])).toEqual([
+      [1, 1],
+      [1, 7]
+    ])
+    expect(limited.truncated).toBe(true)
+
+    const exact = await service.search(projectId, 'alpha', { maxResults: 4 })
+    expect(exact.matches).toHaveLength(4)
+    expect(exact.truncated).toBe(false)
+
+    writeFileSync(
+      path.join(projectDir, 'src', 'long-preview.luau'),
+      `   ${'z'.repeat(240)}needle\n`
+    )
+    const longPreview = await service.search(projectId, 'needle')
+    expect(longPreview.matches).toHaveLength(1)
+    expect(longPreview.matches[0].path).toBe('src/long-preview.luau')
+    expect(longPreview.matches[0].preview.length).toBe(200)
+    expect(longPreview.matches[0].preview.startsWith('z')).toBe(true)
+
+    const unicode = await service.search(projectId, 'สวัสดี')
+    expect(unicode.matches).toEqual([
+      {
+        path: 'src/init.luau',
+        line: 1,
+        column: 19,
+        preview: 'local greeting = "สวัสดี"'
+      }
+    ])
+  })
+
+  it('rejects empty search queries and unknown projects', async () => {
+    await expect(service.search(projectId, '')).rejects.toThrow(/empty/i)
+    await expect(service.search(projectId, '   ')).rejects.toThrow(/empty/i)
+    await expect(service.search('missing-project', 'print')).rejects.toThrow(
+      /project not found/i
+    )
+  })
 })

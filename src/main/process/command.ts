@@ -86,9 +86,16 @@ export function buildCommandInvocation(commandPath: string, args: string[] = [])
 export function captureCommand(
   commandPath: string,
   args: string[],
-  options: { timeoutMs?: number; cwd?: string; env?: NodeJS.ProcessEnv } = {}
+  options: {
+    timeoutMs?: number
+    cwd?: string
+    env?: NodeJS.ProcessEnv
+    input?: string
+    maxOutputChars?: number
+  } = {}
 ): Promise<CommandCaptureResult> {
   const timeoutMs = options.timeoutMs ?? 5000
+  const maxOutputChars = options.maxOutputChars ?? MAX_CAPTURE_CHARS
 
   return new Promise((resolve) => {
     let invocation: CommandInvocation
@@ -107,7 +114,7 @@ export function captureCommand(
     const child = spawn(invocation.file, invocation.args, {
       cwd: options.cwd,
       env: options.env,
-      stdio: ['ignore', 'pipe', 'pipe'],
+      stdio: [options.input !== undefined ? 'pipe' : 'ignore', 'pipe', 'pipe'],
       windowsHide: true,
       windowsVerbatimArguments: invocation.windowsVerbatimArguments
     })
@@ -169,13 +176,18 @@ export function captureCommand(
 
     child.stdout?.setEncoding('utf8')
     child.stdout?.on('data', (chunk: string) => {
-      stdout = `${stdout}${chunk}`.slice(-MAX_CAPTURE_CHARS)
+      stdout = `${stdout}${chunk}`.slice(-maxOutputChars)
     })
 
     child.stderr?.setEncoding('utf8')
     child.stderr?.on('data', (chunk: string) => {
-      stderr = `${stderr}${chunk}`.slice(-MAX_CAPTURE_CHARS)
+      stderr = `${stderr}${chunk}`.slice(-maxOutputChars)
     })
+
+    child.stdin?.on('error', () => undefined)
+    if (options.input !== undefined) {
+      child.stdin?.end(options.input)
+    }
 
     child.once('error', (error) => {
       finish({ code: null, stdout, stderr, error })

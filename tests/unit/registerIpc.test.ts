@@ -5,9 +5,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   AGENT_IDS,
   IPC_CHANNELS,
+  type ChatExportResult,
   type ChatSessionDetail,
+  type ChatSessionSummary,
+  type GitCloneResult,
   type GitStatusResult,
   type IpcResult,
+  type PermissionAuditEntry,
   type Project,
   type ProjectChangesEntry,
   type Settings,
@@ -79,7 +83,8 @@ function createServices() {
       [AGENT_IDS.deepseekHarness]: '',
       [AGENT_IDS.omp]: ''
     },
-    activeProjectId: ''
+    activeProjectId: '',
+    desktopNotifications: true
   }
 
   const services = {
@@ -114,7 +119,8 @@ function createServices() {
       getAgentOverridePath: vi.fn(() => ''),
       setAgentOverridePath: vi.fn(),
       setActiveAgentId: vi.fn(),
-      setActiveProjectId: vi.fn()
+      setActiveProjectId: vi.fn(),
+      setDesktopNotifications: vi.fn()
     },
     agentService: {
       detect: vi.fn(),
@@ -144,7 +150,12 @@ function createServices() {
       closeProjectSessions: vi.fn(async () => undefined),
       listChangesByProject: vi.fn(),
       restartSession: vi.fn(),
-      readProjectGuidance: vi.fn()
+      readProjectGuidance: vi.fn(),
+      renameSession: vi.fn(),
+      setSessionPinned: vi.fn(),
+      exportSessionMarkdown: vi.fn(),
+      listPermissionAudit: vi.fn(),
+      setConfigOption: vi.fn()
     },
     scaffoldService: {
       preflight: vi.fn(),
@@ -157,7 +168,8 @@ function createServices() {
       createFile: vi.fn(),
       createDirectory: vi.fn(),
       renamePath: vi.fn(),
-      deletePath: vi.fn()
+      deletePath: vi.fn(),
+      search: vi.fn()
     },
     gitService: {
       getStatus: vi.fn(),
@@ -186,7 +198,21 @@ function createServices() {
       setIdentity: vi.fn(),
       continueOperation: vi.fn(),
       abortOperation: vi.fn(),
+      listStashes: vi.fn(),
+      stashPush: vi.fn(),
+      stashPop: vi.fn(),
+      stashDrop: vi.fn(),
+      cloneRepository: vi.fn(),
       shutdown: vi.fn(async () => undefined)
+    },
+    toolchainService: {
+      formatWithStyLua: vi.fn(),
+      lintWithSelene: vi.fn()
+    },
+    fileWatcher: {
+      watchProject: vi.fn(async () => undefined),
+      unwatch: vi.fn(),
+      shutdown: vi.fn()
     },
     studioService: {
       getCockpitStatus: vi.fn(),
@@ -828,6 +854,480 @@ describe('registerIpcHandlers', () => {
       expect(
         await invoke(IPC_CHANNELS.settingsPickAgentOverride, AGENT_IDS.omp)
       ).toEqual({ ok: true, value: null })
+    })
+
+    it('validates and forwards settings:set-desktop-notifications', async () => {
+      const updated: Settings = {
+        activeAgentId: AGENT_IDS.deepseekHarness,
+        agentOverridePaths: {
+          [AGENT_IDS.deepseekHarness]: '',
+          [AGENT_IDS.omp]: ''
+        },
+        activeProjectId: '',
+        desktopNotifications: false
+      }
+      services.settingsService.setDesktopNotifications.mockReturnValue(updated)
+
+      const rejected = await invoke(
+        IPC_CHANNELS.settingsSetDesktopNotifications,
+        'no'
+      )
+      expect(rejected.ok).toBe(false)
+      expect(services.settingsService.setDesktopNotifications).not.toHaveBeenCalled()
+
+      const result = await invoke<Settings>(
+        IPC_CHANNELS.settingsSetDesktopNotifications,
+        false
+      )
+      expect(result).toEqual({ ok: true, value: updated })
+      expect(services.settingsService.setDesktopNotifications).toHaveBeenCalledWith(
+        false
+      )
+    })
+  })
+
+  describe('chat session management handlers', () => {
+    it('delegates rename, pin, permission audit, and config option channels', async () => {
+      const summary = {
+        id: 'session-1',
+        title: 'Renamed',
+        pinned: true
+      } as unknown as ChatSessionSummary
+      const detail = { id: 'session-1', parts: [] } as unknown as ChatSessionDetail
+      const audit = [{ id: 'audit-1' }] as unknown as PermissionAuditEntry[]
+      services.chatService.renameSession.mockReturnValue(summary)
+      services.chatService.setSessionPinned.mockReturnValue(summary)
+      services.chatService.listPermissionAudit.mockReturnValue(audit)
+      services.chatService.setConfigOption.mockResolvedValue(detail)
+
+      expect(
+        await invoke(IPC_CHANNELS.chatRenameSession, 'session-1', 'Renamed')
+      ).toEqual({ ok: true, value: summary })
+      expect(services.chatService.renameSession).toHaveBeenCalledWith(
+        'session-1',
+        'Renamed'
+      )
+      expect(
+        (await invoke(IPC_CHANNELS.chatRenameSession, 'session-1', 42)).ok
+      ).toBe(false)
+      expect((await invoke(IPC_CHANNELS.chatRenameSession, '', 'x')).ok).toBe(
+        false
+      )
+      expect(services.chatService.renameSession).toHaveBeenCalledTimes(1)
+
+      expect(
+        await invoke(IPC_CHANNELS.chatSetSessionPinned, 'session-1', true)
+      ).toEqual({ ok: true, value: summary })
+      expect(services.chatService.setSessionPinned).toHaveBeenCalledWith(
+        'session-1',
+        true
+      )
+      expect(
+        (await invoke(IPC_CHANNELS.chatSetSessionPinned, 'session-1', 'yes'))
+          .ok
+      ).toBe(false)
+      expect(services.chatService.setSessionPinned).toHaveBeenCalledTimes(1)
+
+      expect(
+        await invoke(IPC_CHANNELS.chatListPermissionAudit, 'project-1', 25)
+      ).toEqual({ ok: true, value: audit })
+      expect(services.chatService.listPermissionAudit).toHaveBeenCalledWith(
+        'project-1',
+        25
+      )
+      expect(
+        await invoke(IPC_CHANNELS.chatListPermissionAudit, 'project-1')
+      ).toEqual({ ok: true, value: audit })
+      expect(services.chatService.listPermissionAudit).toHaveBeenLastCalledWith(
+        'project-1'
+      )
+      expect(
+        (await invoke(IPC_CHANNELS.chatListPermissionAudit, 'project-1', 'x'))
+          .ok
+      ).toBe(false)
+
+      expect(
+        await invoke(IPC_CHANNELS.chatSetConfigOption, 'session-1', 'model', 'deep')
+      ).toEqual({ ok: true, value: detail })
+      expect(services.chatService.setConfigOption).toHaveBeenCalledWith(
+        'session-1',
+        'model',
+        'deep'
+      )
+      expect(
+        (
+          await invoke(
+            IPC_CHANNELS.chatSetConfigOption,
+            'session-1',
+            '',
+            'deep'
+          )
+        ).ok
+      ).toBe(false)
+      expect(
+        (
+          await invoke(
+            IPC_CHANNELS.chatSetConfigOption,
+            'session-1',
+            'model',
+            '   '
+          )
+        ).ok
+      ).toBe(false)
+      expect(services.chatService.setConfigOption).toHaveBeenCalledTimes(1)
+    })
+
+    it('exports a session transcript to Markdown through the save dialog', async () => {
+      const targetPath = path.join(tempRoot, 'chat-export.md')
+      services.chatService.exportSessionMarkdown.mockReturnValue(
+        '# My Chat\n\nHello\n'
+      )
+      services.chatService.getSession.mockReturnValue({
+        id: 'session-1',
+        title: '../../My Chat'
+      } as unknown as ChatSessionDetail)
+      electronMock.dialog.showSaveDialog.mockResolvedValue({
+        canceled: false,
+        filePath: targetPath
+      })
+
+      const result = await invoke<ChatExportResult>(
+        IPC_CHANNELS.chatExportSession,
+        'session-1'
+      )
+      expect(result).toEqual({
+        ok: true,
+        value: { saved: true, path: targetPath }
+      })
+      expect(readFileSync(targetPath, 'utf8')).toBe('# My Chat\n\nHello\n')
+      expect(services.chatService.exportSessionMarkdown).toHaveBeenCalledWith(
+        'session-1'
+      )
+      const options = electronMock.dialog.showSaveDialog.mock.calls[0][0] as {
+        defaultPath?: string
+        filters?: Array<{ name: string; extensions: string[] }>
+      }
+      expect(options.defaultPath).toBe('My Chat.md')
+      expect(options.defaultPath).not.toContain('..')
+      expect(options.filters?.[0]?.extensions).toContain('md')
+
+      electronMock.dialog.showSaveDialog.mockResolvedValue({
+        canceled: true,
+        filePath: ''
+      })
+      const cancelled = await invoke<ChatExportResult>(
+        IPC_CHANNELS.chatExportSession,
+        'session-1'
+      )
+      expect(cancelled).toEqual({
+        ok: true,
+        value: { saved: false, path: null }
+      })
+    })
+  })
+
+  describe('files search, watch, format, and lint handlers', () => {
+    it('forwards files:search and validates caseSensitive', async () => {
+      const searchResult = {
+        query: 'print',
+        matches: [
+          { path: 'src/init.luau', line: 1, column: 1, preview: 'print(1)' }
+        ],
+        truncated: false
+      }
+      services.filesService.search.mockResolvedValue(searchResult)
+
+      expect(
+        await invoke(IPC_CHANNELS.filesSearch, 'project-1', 'print', true)
+      ).toEqual({ ok: true, value: searchResult })
+      expect(services.filesService.search).toHaveBeenCalledWith(
+        'project-1',
+        'print',
+        { caseSensitive: true }
+      )
+
+      expect(
+        await invoke(IPC_CHANNELS.filesSearch, 'project-1', 'print')
+      ).toEqual({ ok: true, value: searchResult })
+      expect(services.filesService.search).toHaveBeenLastCalledWith(
+        'project-1',
+        'print',
+        { caseSensitive: false }
+      )
+
+      expect(
+        (await invoke(IPC_CHANNELS.filesSearch, 'project-1', 'print', 'yes')).ok
+      ).toBe(false)
+      expect(
+        (await invoke(IPC_CHANNELS.filesSearch, '', 'print')).ok
+      ).toBe(false)
+      expect(services.filesService.search).toHaveBeenCalledTimes(2)
+    })
+
+    it('watches and unwatches the active project for file changes', async () => {
+      const watchedPath = path.join(tempRoot, 'watched')
+      services.projectService.findById.mockReturnValue(
+        makeProject({ id: 'project-1', path: watchedPath, exists: true })
+      )
+
+      expect(await invoke(IPC_CHANNELS.filesWatch, 'project-1')).toEqual({
+        ok: true,
+        value: undefined
+      })
+      expect(services.fileWatcher.watchProject).toHaveBeenCalledWith(
+        'project-1',
+        watchedPath
+      )
+
+      expect(await invoke(IPC_CHANNELS.filesUnwatch)).toEqual({
+        ok: true,
+        value: undefined
+      })
+      expect(services.fileWatcher.unwatch).toHaveBeenCalledTimes(1)
+
+      services.projectService.findById.mockReturnValue(null)
+      expect((await invoke(IPC_CHANNELS.filesWatch, 'missing')).ok).toBe(false)
+      expect(services.fileWatcher.watchProject).toHaveBeenCalledTimes(1)
+    })
+
+    it('formats with StyLua and lints with Selene through the toolchain service', async () => {
+      const project = makeProject({
+        id: 'project-1',
+        path: path.join(tempRoot, 'toolchain-project')
+      })
+      services.projectService.findById.mockReturnValue(project)
+      services.toolchainService.formatWithStyLua.mockResolvedValue({
+        formatted: 'local x = 1\n',
+        changed: true
+      })
+      services.toolchainService.lintWithSelene.mockResolvedValue({
+        available: true,
+        diagnostics: [],
+        message: null
+      })
+
+      expect(
+        await invoke(
+          IPC_CHANNELS.filesFormatStylua,
+          'project-1',
+          'src/init.luau',
+          'local  x=1'
+        )
+      ).toEqual({
+        ok: true,
+        value: { formatted: 'local x = 1\n', changed: true }
+      })
+      expect(services.toolchainService.formatWithStyLua).toHaveBeenCalledWith(
+        project.path,
+        'src/init.luau',
+        'local  x=1'
+      )
+
+      expect(
+        (
+          await invoke(
+            IPC_CHANNELS.filesFormatStylua,
+            'project-1',
+            '../outside.luau',
+            'local x = 1'
+          )
+        ).ok
+      ).toBe(false)
+      expect(
+        (
+          await invoke(
+            IPC_CHANNELS.filesFormatStylua,
+            'project-1',
+            'src/init.luau',
+            42
+          )
+        ).ok
+      ).toBe(false)
+      expect(services.toolchainService.formatWithStyLua).toHaveBeenCalledTimes(1)
+
+      expect(await invoke(IPC_CHANNELS.filesLintSelene, 'project-1')).toEqual({
+        ok: true,
+        value: { available: true, diagnostics: [], message: null }
+      })
+      expect(services.toolchainService.lintWithSelene).toHaveBeenCalledWith(
+        project.path
+      )
+    })
+  })
+
+  describe('git commit options, stash, and clone handlers', () => {
+    const status = {
+      git: { available: true, version: '2.0.0', path: 'git', message: null },
+      status: {}
+    } as unknown as GitStatusResult
+
+    it('forwards amend commit options and rejects invalid options', async () => {
+      services.gitService.commit.mockResolvedValue(status)
+
+      expect(
+        await invoke(IPC_CHANNELS.gitCommit, 'project-1', 'Reword', {
+          amend: true
+        })
+      ).toEqual({ ok: true, value: status })
+      expect(services.gitService.commit).toHaveBeenCalledWith(
+        'project-1',
+        'Reword',
+        { amend: true }
+      )
+
+      expect(
+        await invoke(IPC_CHANNELS.gitCommit, 'project-1', 'Normal')
+      ).toEqual({ ok: true, value: status })
+      expect(services.gitService.commit).toHaveBeenLastCalledWith(
+        'project-1',
+        'Normal'
+      )
+
+      expect(
+        (await invoke(IPC_CHANNELS.gitCommit, 'project-1', 'x', { amend: 'yes' }))
+          .ok
+      ).toBe(false)
+      expect(
+        (await invoke(IPC_CHANNELS.gitCommit, 'project-1', 'x', 'bad')).ok
+      ).toBe(false)
+      expect(services.gitService.commit).toHaveBeenCalledTimes(2)
+    })
+
+    it('delegates stash list, push, pop, and drop with validation', async () => {
+      const stashes = [
+        {
+          ref: 'stash@{0}',
+          index: 0,
+          message: 'On main: WIP',
+          date: '2026-01-01T00:00:00+00:00'
+        }
+      ]
+      services.gitService.listStashes.mockResolvedValue(stashes)
+      services.gitService.stashPush.mockResolvedValue(status)
+      services.gitService.stashPop.mockResolvedValue(status)
+      services.gitService.stashDrop.mockResolvedValue(stashes)
+
+      expect(await invoke(IPC_CHANNELS.gitStashList, 'project-1')).toEqual({
+        ok: true,
+        value: stashes
+      })
+      expect(services.gitService.listStashes).toHaveBeenCalledWith('project-1')
+
+      expect(
+        await invoke(IPC_CHANNELS.gitStashPush, 'project-1', 'WIP', true)
+      ).toEqual({ ok: true, value: status })
+      expect(services.gitService.stashPush).toHaveBeenCalledWith(
+        'project-1',
+        'WIP',
+        true
+      )
+
+      expect(await invoke(IPC_CHANNELS.gitStashPush, 'project-1')).toEqual({
+        ok: true,
+        value: status
+      })
+      expect(services.gitService.stashPush).toHaveBeenLastCalledWith('project-1')
+      expect(
+        (await invoke(IPC_CHANNELS.gitStashPush, 'project-1', 42)).ok
+      ).toBe(false)
+      expect(
+        (await invoke(IPC_CHANNELS.gitStashPush, 'project-1', 'msg', 'yes')).ok
+      ).toBe(false)
+
+      expect(await invoke(IPC_CHANNELS.gitStashPop, 'project-1')).toEqual({
+        ok: true,
+        value: status
+      })
+      expect(services.gitService.stashPop).toHaveBeenLastCalledWith('project-1')
+      expect(
+        await invoke(IPC_CHANNELS.gitStashPop, 'project-1', 'stash@{1}')
+      ).toEqual({ ok: true, value: status })
+      expect(services.gitService.stashPop).toHaveBeenLastCalledWith(
+        'project-1',
+        'stash@{1}'
+      )
+      expect(
+        (await invoke(IPC_CHANNELS.gitStashPop, 'project-1', 7)).ok
+      ).toBe(false)
+
+      expect(
+        await invoke(IPC_CHANNELS.gitStashDrop, 'project-1', 'stash@{0}')
+      ).toEqual({ ok: true, value: stashes })
+      expect(services.gitService.stashDrop).toHaveBeenCalledWith(
+        'project-1',
+        'stash@{0}'
+      )
+      expect(
+        (await invoke(IPC_CHANNELS.gitStashDrop, 'project-1', '  ')).ok
+      ).toBe(false)
+      expect(services.gitService.stashDrop).toHaveBeenCalledTimes(1)
+    })
+
+    it('enforces folder-picker approval for git:clone and registers the cloned project', async () => {
+      const parentDir = path.join(tempRoot, 'clones')
+      const targetPath = path.join(parentDir, 'repo')
+      const request = {
+        url: 'https://github.com/owner/repo.git',
+        parentDir,
+        folderName: 'repo'
+      }
+
+      const rejected = await invoke(IPC_CHANNELS.gitClone, request)
+      expect(rejected).toEqual({ ok: false, error: FOLDER_PICKER_ERROR })
+      expect(services.gitService.cloneRepository).not.toHaveBeenCalled()
+
+      electronMock.dialog.showOpenDialog.mockResolvedValue({
+        canceled: false,
+        filePaths: [parentDir]
+      })
+      await invoke(IPC_CHANNELS.projectsPickFolder)
+
+      services.gitService.cloneRepository.mockResolvedValue({
+        targetPath,
+        output: 'Cloned repository'
+      })
+      const clonedProject = makeProject({ id: 'cloned-id', path: targetPath })
+      services.projectService.register.mockReturnValue(clonedProject)
+      services.projectService.open.mockReturnValue(clonedProject)
+
+      const result = await invoke<GitCloneResult>(
+        IPC_CHANNELS.gitClone,
+        request
+      )
+      expect(result).toEqual({
+        ok: true,
+        value: { project: clonedProject, output: 'Cloned repository' }
+      })
+      expect(services.gitService.cloneRepository).toHaveBeenCalledWith(
+        'https://github.com/owner/repo.git',
+        parentDir,
+        'repo'
+      )
+      expect(services.projectService.register).toHaveBeenCalledWith(targetPath)
+      expect(services.projectService.open).toHaveBeenCalledWith('cloned-id')
+      expect(services.settingsService.setActiveProjectId).toHaveBeenCalledWith(
+        'cloned-id'
+      )
+
+      // The cloned folder is approved so it can be re-registered later.
+      services.projectService.listAsync.mockResolvedValue([])
+      const registerResult = await invoke<Project>(
+        IPC_CHANNELS.projectsRegister,
+        targetPath
+      )
+      expect(registerResult.ok).toBe(true)
+
+      expect((await invoke(IPC_CHANNELS.gitClone, null)).ok).toBe(false)
+      expect(
+        (
+          await invoke(IPC_CHANNELS.gitClone, {
+            url: 'https://github.com/owner/repo.git',
+            parentDir,
+            folderName: 42
+          })
+        ).ok
+      ).toBe(false)
+      expect(services.gitService.cloneRepository).toHaveBeenCalledTimes(1)
     })
   })
 

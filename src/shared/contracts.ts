@@ -45,6 +45,7 @@ export interface Settings {
   activeAgentId: AgentId
   agentOverridePaths: Record<AgentId, string>
   activeProjectId: string
+  desktopNotifications: boolean
 }
 
 export interface AppInfo {
@@ -117,6 +118,24 @@ export interface SavedFile {
 
 export interface FileWriteOptions {
   expectedModifiedAt?: string
+}
+
+export interface FileChangedEvent {
+  projectId: string
+  paths: string[]
+}
+
+export interface FileSearchMatch {
+  path: string
+  line: number
+  column: number
+  preview: string
+}
+
+export interface FileSearchResult {
+  query: string
+  matches: FileSearchMatch[]
+  truncated: boolean
 }
 
 export type GitFileKind =
@@ -274,6 +293,29 @@ export interface GitOperationResult {
   output: string
 }
 
+export interface GitStashEntry {
+  ref: string
+  index: number
+  message: string
+  date: string
+}
+
+export interface GitCommitOptions {
+  amend?: boolean
+}
+
+export interface GitCloneInput {
+  url: string
+  parentDir: string
+  folderName?: string
+  name?: string
+}
+
+export interface GitCloneResult {
+  project: Project
+  output: string
+}
+
 export interface GitHubPullRequestInput {
   base?: string
   title?: string
@@ -410,6 +452,49 @@ export interface ChatSessionSummary {
   updatedAt: string
   state: ChatSessionState
   error: string | null
+  pinned: boolean
+  usage: ChatSessionUsage | null
+  configOptions: ChatConfigOptionView[]
+}
+
+export interface ChatSessionUsage {
+  inputTokens: number | null
+  outputTokens: number | null
+  totalTokens: number | null
+  contextUsed: number | null
+  contextSize: number | null
+}
+
+export interface ChatConfigOptionView {
+  id: string
+  name: string
+  category: string | null
+  currentValue: string
+  options: Array<{ value: string; name: string }>
+}
+
+export type PermissionAuditDecision = 'allow' | 'reject' | 'cancelled'
+
+export type PermissionAuditScope =
+  | 'allow_once'
+  | 'allow_always'
+  | 'reject_once'
+  | 'reject_always'
+  | 'reject'
+  | 'cancelled'
+
+export interface PermissionAuditEntry {
+  id: string
+  projectId: string
+  sessionId: string
+  permissionId: string
+  toolCallId: string
+  title: string
+  decision: PermissionAuditDecision
+  scope: PermissionAuditScope
+  selectedOptionId: string | null
+  selectedOptionName: string | null
+  createdAt: string
 }
 
 export type TimelinePartKind =
@@ -420,6 +505,7 @@ export type TimelinePartKind =
   | 'permission'
   | 'error'
   | 'changes'
+  | 'plan'
 
 interface TimelinePartBase {
   id: string
@@ -478,6 +564,17 @@ export interface PermissionPart extends TimelinePartBase {
   resolvedAt: string | null
 }
 
+export interface PlanEntryView {
+  content: string
+  priority?: string | null
+  status: string
+}
+
+export interface PlanPart extends TimelinePartBase {
+  kind: 'plan'
+  entries: PlanEntryView[]
+}
+
 export interface ErrorPart extends TimelinePartBase {
   kind: 'error'
   message: string
@@ -522,9 +619,15 @@ export type TimelinePart =
   | PermissionPart
   | ErrorPart
   | ChangesPart
+  | PlanPart
 
 export interface ChatSessionDetail extends ChatSessionSummary {
   parts: TimelinePart[]
+}
+
+export interface ChatExportResult {
+  saved: boolean
+  path: string | null
 }
 
 export type ChatEvent =
@@ -596,6 +699,28 @@ export interface ToolAvailability {
   message: string | null
 }
 
+export interface SeleneDiagnostic {
+  path: string
+  line: number
+  column: number
+  endLine: number
+  endColumn: number
+  severity: 'error' | 'warning'
+  code: string
+  message: string
+}
+
+export interface SeleneLintResult {
+  available: boolean
+  diagnostics: SeleneDiagnostic[]
+  message: string | null
+}
+
+export interface StyLuaFormatResult {
+  formatted: string
+  changed: boolean
+}
+
 export interface ScaffoldPreflight {
   rokit: ToolAvailability
   git: ToolAvailability
@@ -639,6 +764,7 @@ export interface PlacewrightApi {
     setAgentOverride: (agentId: AgentId, launcherPath: string) => Promise<IpcResult<Settings>>
     setActiveAgent: (agentId: AgentId) => Promise<IpcResult<Settings>>
     pickAgentOverride: (agentId: AgentId) => Promise<IpcResult<string | null>>
+    setDesktopNotifications: (enabled: boolean) => Promise<IpcResult<Settings>>
   }
   agent: {
     list: () => Promise<IpcResult<AgentDetection[]>>
@@ -668,13 +794,31 @@ export interface PlacewrightApi {
       newRelativePath: string
     ) => Promise<IpcResult<void>>
     delete: (projectId: string, relativePath: string) => Promise<IpcResult<void>>
+    search: (
+      projectId: string,
+      query: string,
+      caseSensitive?: boolean
+    ) => Promise<IpcResult<FileSearchResult>>
+    watch: (projectId: string) => Promise<IpcResult<void>>
+    unwatch: () => Promise<IpcResult<void>>
+    onChanged: (listener: (event: FileChangedEvent) => void) => () => void
+    formatStylua: (
+      projectId: string,
+      relativePath: string,
+      content: string
+    ) => Promise<IpcResult<StyLuaFormatResult>>
+    lintSelene: (projectId: string) => Promise<IpcResult<SeleneLintResult>>
   }
   git: {
     status: (projectId: string) => Promise<IpcResult<GitStatusResult>>
     init: (projectId: string) => Promise<IpcResult<GitStatusResult>>
     stage: (projectId: string, paths: string[]) => Promise<IpcResult<GitStatusResult>>
     unstage: (projectId: string, paths: string[]) => Promise<IpcResult<GitStatusResult>>
-    commit: (projectId: string, message: string) => Promise<IpcResult<GitStatusResult>>
+    commit: (
+      projectId: string,
+      message: string,
+      options?: GitCommitOptions
+    ) => Promise<IpcResult<GitStatusResult>>
     history: (projectId: string, limit?: number) => Promise<IpcResult<GitHistory>>
     commitDetail: (projectId: string, hash: string) => Promise<IpcResult<GitCommitDetail>>
     branches: (projectId: string) => Promise<IpcResult<GitBranchesResult>>
@@ -725,6 +869,15 @@ export interface PlacewrightApi {
     ) => Promise<IpcResult<void>>
     continueOperation: (projectId: string) => Promise<IpcResult<GitStatusResult>>
     abortOperation: (projectId: string) => Promise<IpcResult<GitStatusResult>>
+    stashList: (projectId: string) => Promise<IpcResult<GitStashEntry[]>>
+    stashPush: (
+      projectId: string,
+      message?: string,
+      includeUntracked?: boolean
+    ) => Promise<IpcResult<GitStatusResult>>
+    stashPop: (projectId: string, ref?: string) => Promise<IpcResult<GitStatusResult>>
+    stashDrop: (projectId: string, ref: string) => Promise<IpcResult<GitStashEntry[]>>
+    clone: (input: GitCloneInput) => Promise<IpcResult<GitCloneResult>>
   }
   studio: {
     status: (
@@ -773,6 +926,24 @@ export interface PlacewrightApi {
     listChanges: (projectId: string) => Promise<IpcResult<ProjectChangesEntry[]>>
     restartSession: (sessionId: string) => Promise<IpcResult<ChatSessionDetail>>
     getGuidance: (projectId: string) => Promise<IpcResult<string | null>>
+    renameSession: (
+      sessionId: string,
+      title: string
+    ) => Promise<IpcResult<ChatSessionSummary>>
+    setSessionPinned: (
+      sessionId: string,
+      pinned: boolean
+    ) => Promise<IpcResult<ChatSessionSummary>>
+    exportSession: (sessionId: string) => Promise<IpcResult<ChatExportResult>>
+    listPermissionAudit: (
+      projectId: string,
+      limit?: number
+    ) => Promise<IpcResult<PermissionAuditEntry[]>>
+    setConfigOption: (
+      sessionId: string,
+      configId: string,
+      value: string
+    ) => Promise<IpcResult<ChatSessionDetail>>
     onEvent: (listener: (event: ChatEvent) => void) => () => void
   }
   scaffold: {
@@ -795,6 +966,7 @@ export const IPC_CHANNELS = {
   settingsSetAgentOverride: 'settings:set-agent-override',
   settingsSetActiveAgent: 'settings:set-active-agent',
   settingsPickAgentOverride: 'settings:pick-agent-override',
+  settingsSetDesktopNotifications: 'settings:set-desktop-notifications',
   agentList: 'agent:list',
   agentProbe: 'agent:probe',
   filesList: 'files:list',
@@ -804,6 +976,12 @@ export const IPC_CHANNELS = {
   filesCreateDirectory: 'files:create-directory',
   filesRename: 'files:rename',
   filesDelete: 'files:delete',
+  filesSearch: 'files:search',
+  filesWatch: 'files:watch',
+  filesUnwatch: 'files:unwatch',
+  filesChanged: 'files:changed',
+  filesFormatStylua: 'files:format-stylua',
+  filesLintSelene: 'files:lint-selene',
   gitStatus: 'git:status',
   gitInit: 'git:init',
   gitStage: 'git:stage',
@@ -830,6 +1008,11 @@ export const IPC_CHANNELS = {
   gitSetIdentity: 'git:set-identity',
   gitContinueOperation: 'git:continue-operation',
   gitAbortOperation: 'git:abort-operation',
+  gitStashList: 'git:stash-list',
+  gitStashPush: 'git:stash-push',
+  gitStashPop: 'git:stash-pop',
+  gitStashDrop: 'git:stash-drop',
+  gitClone: 'git:clone',
   studioStatus: 'studio:status',
   studioSetPlay: 'studio:set-play',
   studioConsole: 'studio:console',
@@ -849,6 +1032,11 @@ export const IPC_CHANNELS = {
   chatListChanges: 'chat:list-changes',
   chatRestartSession: 'chat:restart-session',
   chatGetGuidance: 'chat:get-guidance',
+  chatRenameSession: 'chat:rename-session',
+  chatSetSessionPinned: 'chat:set-session-pinned',
+  chatExportSession: 'chat:export-session',
+  chatListPermissionAudit: 'chat:list-permission-audit',
+  chatSetConfigOption: 'chat:set-config-option',
   chatEvent: 'chat:event',
   scaffoldPreflight: 'scaffold:preflight',
   scaffoldCreate: 'scaffold:create'

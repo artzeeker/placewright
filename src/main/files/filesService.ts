@@ -4,6 +4,7 @@ import {
   lstat,
   mkdir,
   open,
+  readFile,
   readdir,
   realpath,
   rename,
@@ -15,6 +16,8 @@ import {
 import path from 'node:path'
 import type {
   FileNode,
+  FileSearchMatch,
+  FileSearchResult,
   Project,
   ProjectFileTree,
   SavedFile,
@@ -25,6 +28,11 @@ import type { ProjectService } from '../projects/projectService'
 const MAX_EDITOR_BYTES = 2 * 1024 * 1024
 const MAX_TREE_NODES = 8000
 const MAX_TREE_DEPTH = 24
+const DEFAULT_MAX_SEARCH_RESULTS = 200
+const MAX_SEARCH_RESULTS_CAP = 2000
+const MAX_SEARCH_FILES = 20_000
+const SEARCH_PREVIEW_CHARS = 200
+const MAX_SEARCH_QUERY_LENGTH = 1024
 const EXCLUDED_DIRECTORIES = new Set(['.git', 'node_modules'])
 const LIST_EXCLUDED_DIRECTORIES = new Set([
   '.git',
@@ -266,6 +274,176 @@ export class FilesService {
       nodes,
       truncated
     }
+  }
+
+  async search(
+    projectId: string,
+    query: string,
+    options: { caseSensitive?: boolean; maxResults?: number } = {}
+  ): Promise<FileSearchResult> {
+    if (typeof query !== 'string' || query.trim().length === 0) {
+      throw new Error('Search query cannot be empty.')
+    }
+    if (query.length > MAX_SEARCH_QUERY_LENGTH) {
+      throw new Error(
+        `Search query is too long (max ${MAX_SEARCH_QUERY_LENGTH} characters).`
+      )
+    }
+    const project = this.requireProject(projectId)
+    let root: string
+    try {
+      root = await realpathNative(project.path)
+    } catch {
+      throw new Error(`Project folder not found: ${project.path}`)
+    }
+
+    const caseSensitive = options?.caseSensitive === true
+    const rawMaxResults = options?.maxResults
+    const maxResults =
+      typeof rawMaxResults === 'number' && Number.isFinite(rawMaxResults)
+        ? Math.min(MAX_SEARCH_RESULTS_CAP, Math.max(1, Math.trunc(rawMaxResults)))
+        : DEFAULT_MAX_SEARCH_RESULTS
+    const needle = caseSensitive ? query : query.toLowerCase()
+
+    const matches: FileSearchMatch[] = []
+    let truncated = false
+    let stop = false
+    let visitedFiles = 0
+
+    const searchFile = async (
+      absolutePath: string,
+      relativePath: string
+    ): Promise<void> => {
+      let info
+      try {
+        info = await lstat(absolutePath)
+      } catch {
+        return
+      }
+      if (!info.isFile() || info.isSymbolicLink()) {
+        return
+      }
+      if (info.size > MAX_EDITOR_BYTES) {
+        return
+      }
+      let buffer: Buffer
+      try {
+        buffer = await readFile(absolutePath)
+      } catch {
+        return
+      }
+      if (buffer.length > MAX_EDITOR_BYTES || buffer.includes(0)) {
+        return
+      }
+      let text: string
+      try {
+        text = new TextDecoder('utf-8', {
+          fatal: true,
+          ignoreBOM: true
+        }).decode(buffer)
+      } catch {
+        return
+      }
+      if (!text) {
+        return
+      }
+
+      const lines = text.split(/\r?\n/)
+      for (let index = 0; index < lines.length; index += 1) {
+        const rawLine = lines[index]
+        const haystack = caseSensitive ? rawLine : rawLine.toLowerCase()
+        let fromIndex = 0
+        while (!stop) {
+          const hit = haystack.indexOf(needle, fromIndex)
+          if (hit < 0) {
+            break
+          }
+          matches.push({
+            path: relativePath,
+            line: index + 1,
+            column: hit + 1,
+            preview: rawLine.trim().slice(0, SEARCH_PREVIEW_CHARS)
+          })
+          if (matches.length > maxResults) {
+            truncated = true
+            stop = true
+            break
+          }
+          fromIndex = hit + Math.max(1, needle.length)
+        }
+        if (stop) {
+          return
+        }
+      }
+    }
+
+    const walk = async (
+      directory: string,
+      relativeDirectory: string,
+      depth: number
+    ): Promise<void> => {
+      if (stop) {
+        return
+      }
+      if (depth > MAX_TREE_DEPTH) {
+        truncated = true
+        stop = true
+        return
+      }
+
+      let entries
+      try {
+        entries = await readdir(directory, { withFileTypes: true })
+      } catch (error) {
+        if (depth === 0) {
+          throw new Error(
+            `Could not read project folder: ${errorMessage(error)}`
+          )
+        }
+        return
+      }
+
+      entries.sort((left, right) => {
+        const leftDirectory = left.isDirectory() ? 0 : 1
+        const rightDirectory = right.isDirectory() ? 0 : 1
+        if (leftDirectory !== rightDirectory) {
+          return leftDirectory - rightDirectory
+        }
+        return left.name.localeCompare(right.name)
+      })
+
+      for (const entry of entries) {
+        if (stop) {
+          return
+        }
+        if (entry.isSymbolicLink()) {
+          continue
+        }
+        const relativePath = relativeDirectory
+          ? `${relativeDirectory}/${entry.name}`
+          : entry.name
+        if (entry.isDirectory()) {
+          if (LIST_EXCLUDED_DIRECTORIES.has(entry.name.toLowerCase())) {
+            continue
+          }
+          await walk(path.join(directory, entry.name), relativePath, depth + 1)
+        } else if (entry.isFile()) {
+          visitedFiles += 1
+          if (visitedFiles > MAX_SEARCH_FILES) {
+            truncated = true
+            stop = true
+            return
+          }
+          await searchFile(path.join(directory, entry.name), relativePath)
+        }
+      }
+    }
+
+    await walk(root, '', 0)
+    if (matches.length > maxResults) {
+      matches.length = maxResults
+    }
+    return { query, matches, truncated }
   }
 
   async read(projectId: string, relativePath: string): Promise<TextFileContent> {

@@ -1413,4 +1413,186 @@ process.exit(result.status === null ? 1 : result.status)
     expect(result.git.available).toBe(false)
     expect(Date.now() - startedAt).toBeLessThan(6000)
   })
+
+  it('amends the last commit, rewords without staged changes, and requires an existing commit', async () => {
+    createRepo()
+    await expect(
+      service.commit(projectId, 'Amend nothing', { amend: true })
+    ).rejects.toThrow(/no commits/i)
+
+    writeProjectFile('a.txt', 'one\n')
+    commitAll('Initial')
+    const initialHash = rawGit(projectDir, ['rev-parse', 'HEAD']).trim()
+
+    writeProjectFile('a.txt', 'two\n')
+    await expect(service.commit(projectId, 'Nothing staged')).rejects.toThrow(
+      /no staged/i
+    )
+
+    await service.stagePaths(projectId, ['a.txt'])
+    const amended = await service.commit(projectId, 'Amended message', {
+      amend: true
+    })
+    expect(amended.status.clean).toBe(true)
+    expect(amended.status.headHash).not.toBe(initialHash)
+
+    let history = await service.getHistory(projectId)
+    expect(history.commits).toHaveLength(1)
+    expect(history.commits[0].subject).toBe('Amended message')
+
+    const reworded = await service.commit(projectId, 'Reworded only', {
+      amend: true
+    })
+    expect(reworded.status.clean).toBe(true)
+    history = await service.getHistory(projectId)
+    expect(history.commits).toHaveLength(1)
+    expect(history.commits[0].subject).toBe('Reworded only')
+  })
+
+  it('pushes, lists, pops, and drops stashes while validating stash references', async () => {
+    createRepo()
+    writeProjectFile('tracked.txt', 'base\n')
+    commitAll('Initial')
+
+    writeFileSync(path.join(projectDir, 'tracked.txt'), 'changed\n')
+    writeProjectFile('untracked.txt', 'new file\n')
+    const pushed = await service.stashPush(projectId, 'Work in progress', true)
+    expect(pushed.status.clean).toBe(true)
+    expect(existsSync(path.join(projectDir, 'untracked.txt'))).toBe(false)
+
+    let stashes = await service.listStashes(projectId)
+    expect(stashes).toHaveLength(1)
+    expect(stashes[0]).toMatchObject({ ref: 'stash@{0}', index: 0 })
+    expect(stashes[0].message).toContain('Work in progress')
+    expect(Number.isNaN(Date.parse(stashes[0].date))).toBe(false)
+
+    const popped = await service.stashPop(projectId, 'stash@{0}')
+    expect(popped.status.clean).toBe(false)
+    expect(
+      readFileSync(path.join(projectDir, 'tracked.txt'), 'utf8').replace(/\r\n/g, '\n')
+    ).toBe('changed\n')
+    expect(
+      readFileSync(path.join(projectDir, 'untracked.txt'), 'utf8').replace(
+        /\r\n/g,
+        '\n'
+      )
+    ).toBe('new file\n')
+    expect(await service.listStashes(projectId)).toEqual([])
+
+    writeFileSync(path.join(projectDir, 'tracked.txt'), 'second change\n')
+    await service.stashPush(projectId, 'Second stash')
+    writeFileSync(path.join(projectDir, 'tracked.txt'), 'third change\n')
+    await service.stashPush(projectId, 'Third stash')
+    stashes = await service.listStashes(projectId)
+    expect(stashes.map((stash) => stash.ref)).toEqual(['stash@{0}', 'stash@{1}'])
+    expect(stashes[0].message).toContain('Third stash')
+    expect(stashes[1].message).toContain('Second stash')
+
+    const remaining = await service.stashDrop(projectId, 'stash@{1}')
+    expect(remaining).toHaveLength(1)
+    expect(remaining[0].message).toContain('Third stash')
+
+    for (const badRef of [
+      'stash@{0}; rm -rf .',
+      'HEAD',
+      'stash@{x}',
+      'refs/stash'
+    ]) {
+      await expect(service.stashPop(projectId, badRef), badRef).rejects.toThrow(
+        /invalid stash/i
+      )
+      await expect(service.stashDrop(projectId, badRef), badRef).rejects.toThrow(
+        /invalid stash/i
+      )
+    }
+
+    writeProjectFile('scratch.txt', 'scratch\n')
+    const pushedTrackedOnly = await service.stashPush(projectId)
+    expect(pushedTrackedOnly.status.clean).toBe(false)
+    expect(existsSync(path.join(projectDir, 'scratch.txt'))).toBe(true)
+  })
+
+  it('clones repositories with safe folder names and rejects unsafe URLs, names, and targets', async () => {
+    const sourceDir = path.join(tempRoot, 'source-repo')
+    mkdirSync(sourceDir)
+    rawGit(sourceDir, ['init', '-b', 'main'])
+    rawGit(sourceDir, ['config', 'user.name', 'Test User'])
+    rawGit(sourceDir, ['config', 'user.email', 'test@example.com'])
+    writeFileSync(path.join(sourceDir, 'readme.txt'), 'clone me\n')
+    rawGit(sourceDir, ['add', '-A'])
+    rawGit(sourceDir, ['commit', '-m', 'Source commit'])
+
+    const clonesDir = path.join(tempRoot, 'clones')
+    mkdirSync(clonesDir)
+    const custom = await service.cloneRepository(sourceDir, clonesDir, 'My Clone')
+    expect(custom.targetPath).toBe(path.join(clonesDir, 'My Clone'))
+    expect(existsSync(path.join(custom.targetPath, 'readme.txt'))).toBe(true)
+    expect(custom.output.length).toBeGreaterThan(0)
+    expect(
+      rawGit(custom.targetPath, ['rev-parse', '--abbrev-ref', 'HEAD']).trim()
+    ).toBe('main')
+
+    const derived = await service.cloneRepository(sourceDir, clonesDir)
+    expect(derived.targetPath).toBe(path.join(clonesDir, 'source-repo'))
+
+    await expect(
+      service.cloneRepository(sourceDir, clonesDir, 'My Clone')
+    ).rejects.toThrow(/already exists/i)
+
+    for (const badName of [
+      '../escape',
+      'a/b',
+      'a\\b',
+      '..',
+      '.',
+      'CON',
+      'con.txt',
+      'aux',
+      'bad:name',
+      '',
+      'trailing.'
+    ]) {
+      await expect(
+        service.cloneRepository(sourceDir, clonesDir, badName),
+        badName
+      ).rejects.toThrow(/folder name/i)
+    }
+
+    for (const badUrl of [
+      'ext::sh -c whoami',
+      'fd::0',
+      'https://user:super-secret@github.com/owner/repo.git',
+      '--upload-pack=evil',
+      'file://server/share/repo.git'
+    ]) {
+      const error = await service
+        .cloneRepository(badUrl, clonesDir, 'Unsafe')
+        .then(
+          () => null,
+          (caught: unknown) => caught
+        )
+      expect(error, badUrl).toBeInstanceOf(Error)
+      expect((error as Error).message).toMatch(/remote URL/i)
+      expect((error as Error).message).not.toContain('super-secret')
+    }
+    expect(existsSync(path.join(clonesDir, 'Unsafe'))).toBe(false)
+
+    await expect(
+      service.cloneRepository(
+        sourceDir,
+        path.join(tempRoot, 'missing-parent'),
+        'X'
+      )
+    ).rejects.toThrow(/parent folder not found/i)
+
+    const fileParent = path.join(tempRoot, 'not-a-dir.txt')
+    writeFileSync(fileParent, 'x')
+    await expect(
+      service.cloneRepository(sourceDir, fileParent, 'X')
+    ).rejects.toThrow(/not a directory/i)
+
+    await expect(
+      service.cloneRepository(sourceDir, 'relative/path', 'X')
+    ).rejects.toThrow(/absolute/i)
+  })
 })

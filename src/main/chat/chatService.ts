@@ -5,23 +5,32 @@ import type {
   PromptResponse,
   RequestPermissionRequest,
   RequestPermissionResponse,
+  SessionConfigOption,
   SessionNotification,
   ToolCallUpdate
 } from '@agentclientprotocol/sdk'
 import {
   AGENT_IDS,
+  agentDisplayName,
   isAgentId,
   type AgentId,
   type AgentMessagePart,
   type ChangeFileEntry,
   type ChatEvent,
   type ChangesPart,
+  type ChatConfigOptionView,
   type ChatSessionDetail,
   type ChatSessionState,
   type ChatSessionSummary,
+  type ChatSessionUsage,
   type ErrorPart,
+  type PermissionAuditDecision,
+  type PermissionAuditEntry,
+  type PermissionAuditScope,
   type PermissionOptionView,
   type PermissionPart,
+  type PlanEntryView,
+  type PlanPart,
   type ThinkingPart,
   type TimelinePart,
   type ToolCallPart,
@@ -50,6 +59,7 @@ export interface ChatServiceDeps {
   supervisor: ProcessSupervisor
   logger: Logger
   emitEvent: (event: ChatEvent) => void
+  onNotify?: (notification: { title: string; body: string }) => void
   appVersion?: string
   flushDelayMs?: number
   cancelGraceMs?: number
@@ -93,6 +103,9 @@ interface RuntimeSession {
   finalizePromise: Promise<void> | null
   cancelTimer: NodeJS.Timeout | null
   closingClient: Promise<void> | null
+  usage: ChatSessionUsage | null
+  configOptions: ChatConfigOptionView[]
+  planPart: PlanPart | null
 }
 
 const DEFAULT_FLUSH_DELAY_MS = 200
@@ -101,6 +114,7 @@ const DEFAULT_SHUTDOWN_TIMEOUT_MS = 3_000
 const SESSION_RESTORE_TIMEOUT_MS = 2_500
 const MAX_GUIDANCE_BYTES = 128 * 1024
 const MAX_MESSAGE_LENGTH = 100_000
+const MAX_SESSION_TITLE_LENGTH = 120
 
 function deriveChatTitle(text: string): string {
   const oneLine = text.replace(/\s+/g, ' ').trim()
@@ -221,6 +235,88 @@ function resolveAgentId(record: StoredChatSession): AgentId {
   return isAgentId(record.agentId) ? record.agentId : AGENT_IDS.deepseekHarness
 }
 
+const KNOWN_PERMISSION_SCOPES: ReadonlySet<string> = new Set([
+  'allow_once',
+  'allow_always',
+  'reject_once',
+  'reject_always'
+])
+
+function toFiniteNumberOrNull(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null
+}
+
+function mapConfigOption(option: SessionConfigOption): ChatConfigOptionView {
+  const record = option as unknown as Record<string, unknown>
+  const rawCurrent = record.currentValue
+  const currentValue =
+    typeof rawCurrent === 'string'
+      ? rawCurrent
+      : typeof rawCurrent === 'boolean'
+        ? String(rawCurrent)
+        : rawCurrent === null || rawCurrent === undefined
+          ? ''
+          : String(rawCurrent)
+
+  const choices: Array<{ value: string; name: string }> = []
+  if (Array.isArray(record.options)) {
+    for (const entry of record.options) {
+      if (!entry || typeof entry !== 'object') continue
+      const entryRecord = entry as Record<string, unknown>
+      if (Array.isArray(entryRecord.options)) {
+        for (const grouped of entryRecord.options) {
+          if (!grouped || typeof grouped !== 'object') continue
+          const groupedRecord = grouped as Record<string, unknown>
+          if (groupedRecord.value === undefined || groupedRecord.value === null) continue
+          choices.push({
+            value: String(groupedRecord.value),
+            name:
+              typeof groupedRecord.name === 'string'
+                ? groupedRecord.name
+                : String(groupedRecord.value)
+          })
+        }
+      } else if (entryRecord.value !== undefined && entryRecord.value !== null) {
+        choices.push({
+          value: String(entryRecord.value),
+          name:
+            typeof entryRecord.name === 'string'
+              ? entryRecord.name
+              : String(entryRecord.value)
+        })
+      }
+    }
+  }
+  if (record.type === 'boolean' && choices.length === 0) {
+    choices.push({ value: 'true', name: 'On' }, { value: 'false', name: 'Off' })
+  }
+
+  return {
+    id: typeof record.id === 'string' ? record.id : String(record.id ?? ''),
+    name: typeof record.name === 'string' ? record.name : String(record.id ?? ''),
+    category: typeof record.category === 'string' ? record.category : null,
+    currentValue,
+    options: choices
+  }
+}
+
+function mapConfigOptions(
+  options: readonly SessionConfigOption[] | null | undefined
+): ChatConfigOptionView[] {
+  if (!Array.isArray(options)) {
+    return []
+  }
+  const mapped: ChatConfigOptionView[] = []
+  for (const option of options) {
+    if (!option || typeof option !== 'object') continue
+    const view = mapConfigOption(option)
+    if (view.id) {
+      mapped.push(view)
+    }
+  }
+  return mapped
+}
+
 export class ChatService {
   private readonly runtimes = new Map<string, RuntimeSession>()
   private readonly pendingPermissions = new Map<string, PendingPermission>()
@@ -336,7 +432,8 @@ export class ChatService {
       agentId: this.deps.settingsService.getActiveAgentId(),
       acpSessionId: null,
       createdAt: now,
-      updatedAt: now
+      updatedAt: now,
+      pinned: false
     }
 
     this.deps.repository.insertSession(record)
@@ -361,6 +458,261 @@ export class ChatService {
       ...this.detachedSummary(record),
       parts: this.deps.repository.listParts(sessionId)
     }
+  }
+
+  renameSession(sessionId: string, title: string): ChatSessionSummary {
+    this.assertNotShuttingDown()
+    if (typeof sessionId !== 'string' || sessionId.trim() === '') {
+      throw new Error('Chat session id is required.')
+    }
+    if (typeof title !== 'string') {
+      throw new Error('Chat title must be a string.')
+    }
+    const trimmed = title.trim()
+    if (!trimmed) {
+      throw new Error('Chat title cannot be empty.')
+    }
+    if (trimmed.length > MAX_SESSION_TITLE_LENGTH) {
+      throw new Error(
+        `Chat title is too long (max ${MAX_SESSION_TITLE_LENGTH} characters).`
+      )
+    }
+
+    const record = this.deps.repository.findSession(sessionId)
+    if (!record) {
+      throw new Error('Chat session not found.')
+    }
+
+    this.deps.repository.updateSessionTitle(sessionId, trimmed)
+    record.title = trimmed
+
+    const runtime = this.runtimes.get(sessionId)
+    if (runtime) {
+      runtime.record.title = trimmed
+    }
+    const summary = runtime
+      ? this.summaryFromRuntime(runtime)
+      : this.detachedSummary(record)
+    this.emit({ type: 'session_updated', session: structuredClone(summary) })
+    return summary
+  }
+
+  setSessionPinned(sessionId: string, pinned: boolean): ChatSessionSummary {
+    this.assertNotShuttingDown()
+    if (typeof sessionId !== 'string' || sessionId.trim() === '') {
+      throw new Error('Chat session id is required.')
+    }
+    if (typeof pinned !== 'boolean') {
+      throw new Error('Pinned must be a boolean.')
+    }
+
+    const record = this.deps.repository.findSession(sessionId)
+    if (!record) {
+      throw new Error('Chat session not found.')
+    }
+
+    this.deps.repository.setSessionPinned(sessionId, pinned)
+    record.pinned = pinned
+    const runtime = this.runtimes.get(sessionId)
+    if (runtime) {
+      runtime.record.pinned = pinned
+    }
+    const summary = runtime
+      ? this.summaryFromRuntime(runtime)
+      : this.detachedSummary(record)
+    this.emit({ type: 'session_updated', session: structuredClone(summary) })
+    return summary
+  }
+
+  listPermissionAudit(projectId: string, limit = 100): PermissionAuditEntry[] {
+    if (typeof projectId !== 'string' || projectId.trim() === '') {
+      throw new Error('Project id is required.')
+    }
+    return this.deps.repository.listPermissionAudit(projectId, limit)
+  }
+
+  async setConfigOption(
+    sessionId: string,
+    configId: string,
+    value: string
+  ): Promise<ChatSessionDetail> {
+    this.assertNotShuttingDown()
+    if (typeof sessionId !== 'string' || sessionId.trim() === '') {
+      throw new Error('Chat session id is required.')
+    }
+    if (typeof configId !== 'string' || configId.trim() === '') {
+      throw new Error('Config option id is required.')
+    }
+    if (typeof value !== 'string' || value.trim() === '') {
+      throw new Error('Config option value is required.')
+    }
+    const runtime = this.runtimes.get(sessionId)
+    if (!runtime) {
+      throw new Error(
+        'This chat is from a previous app session. Start a new chat to continue.'
+      )
+    }
+    const trimmedConfigId = configId.trim()
+    const trimmedValue = value.trim()
+
+    return this.withSessionLock(sessionId, async () => {
+      this.assertNotShuttingDown()
+      const activeRuntime = this.runtimes.get(sessionId)
+      if (!activeRuntime || activeRuntime !== runtime) {
+        throw new Error(
+          'This chat is from a previous app session. Start a new chat to continue.'
+        )
+      }
+      if (runtime.closed) {
+        throw new Error('This chat is closed. Start a new chat to continue.')
+      }
+
+      const project = this.deps.projectService.findById(runtime.record.projectId)
+      if (!project) {
+        throw new Error('Project not found.')
+      }
+      if (!project.exists) {
+        throw new Error(`Project folder not found: ${project.path}`)
+      }
+
+      await this.ensureConnected(runtime, project.path)
+      const client = runtime.client
+      const acpSessionId = runtime.acpSessionId
+      if (!client || !acpSessionId || !client.isConnected) {
+        throw new Error('The agent connection was not ready.')
+      }
+
+      const options = await client.setConfigOption(
+        acpSessionId,
+        trimmedConfigId,
+        trimmedValue
+      )
+      runtime.configOptions = mapConfigOptions(options)
+      this.emitSession(runtime)
+      return this.detailFromRuntime(runtime)
+    })
+  }
+
+  exportSessionMarkdown(sessionId: string): string {
+    this.assertNotShuttingDown()
+    if (typeof sessionId !== 'string' || sessionId.trim() === '') {
+      throw new Error('Chat session id is required.')
+    }
+    const record = this.deps.repository.findSession(sessionId)
+    if (!record) {
+      throw new Error('Chat session not found.')
+    }
+    const runtime = this.runtimes.get(sessionId)
+    const parts = runtime
+      ? runtime.parts
+      : this.deps.repository.listParts(sessionId)
+    const project = this.deps.projectService.findById(record.projectId)
+    const agentName = agentDisplayName(record.agentId)
+    const safe = (value: string): string => redactText(value)
+    const lines: string[] = []
+
+    lines.push(`# ${safe(record.title)}`, '')
+    lines.push(`- **Project:** ${safe(project?.name ?? record.projectId)}`)
+    lines.push(`- **Agent:** ${safe(agentName)} (\`${record.agentId}\`)`)
+    lines.push(`- **Created:** ${record.createdAt}`)
+    lines.push(`- **Updated:** ${record.updatedAt}`)
+    lines.push(
+      `- **Messages:** ${parts.filter((part) => part.kind === 'user_message').length} user / ${parts.filter((part) => part.kind === 'agent_message').length} agent`
+    )
+    lines.push('')
+
+    for (const part of parts) {
+      switch (part.kind) {
+        case 'user_message':
+          lines.push('## User', '', safe(part.text), '')
+          break
+        case 'agent_message':
+          lines.push(`## ${safe(agentName)}`, '', safe(part.text), '')
+          break
+        case 'thinking':
+          lines.push(
+            '<details>',
+            '<summary>Reasoning</summary>',
+            '',
+            safe(part.text),
+            '',
+            '</details>',
+            ''
+          )
+          break
+        case 'tool_call': {
+          lines.push(`### Tool call: ${safe(part.title)}`, '')
+          lines.push(`- **Status:** ${part.status}`)
+          const toolLabel = part.toolName ?? part.toolKind
+          if (toolLabel) {
+            lines.push(`- **Tool:** ${safe(toolLabel)}`)
+          }
+          if (part.locations.length > 0) {
+            lines.push(
+              `- **Locations:** ${part.locations.map((location) => `\`${safe(location)}\``).join(', ')}`
+            )
+          }
+          lines.push('')
+          if (part.rawInputPreview) {
+            lines.push('**Input**', '', '```', safe(part.rawInputPreview), '```', '')
+          }
+          if (part.contentText) {
+            lines.push('**Output**', '', '```', safe(part.contentText), '```', '')
+          }
+          if (part.rawOutputPreview) {
+            lines.push(
+              '**Raw output**',
+              '',
+              '```',
+              safe(part.rawOutputPreview),
+              '```',
+              ''
+            )
+          }
+          break
+        }
+        case 'permission':
+          lines.push(`### Permission: ${safe(part.title)}`, '')
+          lines.push(`- **Status:** ${part.status}`)
+          lines.push(`- **Decision:** ${part.decision ?? 'pending'}`)
+          if (part.selectedOptionName) {
+            lines.push(`- **Selected:** ${safe(part.selectedOptionName)}`)
+          }
+          lines.push('')
+          break
+        case 'plan':
+          lines.push('## Plan', '')
+          for (const entry of part.entries) {
+            const marker = entry.status === 'completed' ? 'x' : ' '
+            const details = [
+              entry.status,
+              ...(entry.priority ? [entry.priority] : [])
+            ].join(', ')
+            lines.push(`- [${marker}] ${safe(entry.content)} _(${details})_`)
+          }
+          lines.push('')
+          break
+        case 'changes':
+          lines.push(`### File changes (${part.files.length})`, '')
+          for (const file of part.files) {
+            lines.push(
+              `- \`${safe(file.path)}\` — ${file.status}, ${file.decision}, +${file.additions} −${file.deletions}${file.binary ? ', binary' : ''}`
+            )
+          }
+          lines.push('')
+          break
+        case 'error':
+          lines.push('### Error', '', safe(part.message), '')
+          if (part.hint) {
+            lines.push(safe(part.hint), '')
+          }
+          break
+        default:
+          break
+      }
+    }
+
+    return `${lines.join('\n').trimEnd()}\n`
   }
 
   async sendMessage(sessionId: string, text: string): Promise<void> {
@@ -804,7 +1156,10 @@ export class ChatService {
       currentTurn: null,
       finalizePromise: null,
       cancelTimer: null,
-      closingClient: null
+      closingClient: null,
+      usage: null,
+      configOptions: [],
+      planPart: null
     }
   }
 
@@ -818,7 +1173,10 @@ export class ChatService {
       createdAt: record.createdAt,
       updatedAt: record.updatedAt,
       state: runtime.state,
-      error: runtime.error
+      error: runtime.error,
+      pinned: record.pinned,
+      usage: runtime.usage ? structuredClone(runtime.usage) : null,
+      configOptions: structuredClone(runtime.configOptions)
     }
   }
 
@@ -831,7 +1189,10 @@ export class ChatService {
       createdAt: record.createdAt,
       updatedAt: record.updatedAt,
       state: 'detached',
-      error: null
+      error: null,
+      pinned: record.pinned,
+      usage: null,
+      configOptions: []
     }
   }
 
@@ -1003,6 +1364,7 @@ export class ChatService {
 
       const resumeSessionId = options.resumeSessionId ?? null
       let sessionId: string | null = null
+      let initialConfigOptions: ChatConfigOptionView[] | null = null
       if (resumeSessionId) {
         const capabilities = initialize.agentCapabilities
         const sessionCapabilities = capabilities?.sessionCapabilities as
@@ -1011,10 +1373,11 @@ export class ChatService {
           | undefined
         if (capabilities?.loadSession) {
           try {
-            await client.loadSession(resumeSessionId, projectPath, [], {
+            const loaded = await client.loadSession(resumeSessionId, projectPath, [], {
               timeoutMs: SESSION_RESTORE_TIMEOUT_MS
             })
             assertStillActive()
+            initialConfigOptions = mapConfigOptions(loaded.configOptions)
             sessionId = resumeSessionId
           } catch (error) {
             assertStillActive()
@@ -1026,10 +1389,16 @@ export class ChatService {
         }
         if (!sessionId && sessionCapabilities?.resume) {
           try {
-            await client.resumeSession(resumeSessionId, projectPath, [], {
-              timeoutMs: SESSION_RESTORE_TIMEOUT_MS
-            })
+            const resumed = await client.resumeSession(
+              resumeSessionId,
+              projectPath,
+              [],
+              {
+                timeoutMs: SESSION_RESTORE_TIMEOUT_MS
+              }
+            )
             assertStillActive()
+            initialConfigOptions = mapConfigOptions(resumed.configOptions)
             sessionId = resumeSessionId
           } catch (error) {
             assertStillActive()
@@ -1045,13 +1414,20 @@ export class ChatService {
       if (!sessionId) {
         const session = await client.createSession(projectPath, [], { timeoutMs: 20_000 })
         assertStillActive()
+        initialConfigOptions = mapConfigOptions(session.configOptions)
         sessionId = session.sessionId
       }
 
       runtime.acpSessionId = sessionId
       runtime.record.acpSessionId = sessionId
       this.deps.repository.updateAcpSessionId(runtime.record.id, sessionId)
+      if (initialConfigOptions !== null) {
+        runtime.configOptions = initialConfigOptions
+      }
       runtime.state = 'ready'
+      if (!runtime.closed && !this.shuttingDown) {
+        this.emitSession(runtime)
+      }
     } catch (error) {
       runtime.client = null
       runtime.acpSessionId = null
@@ -1101,6 +1477,10 @@ export class ChatService {
     runtime.record.updatedAt = now
     this.deps.repository.touchSession(runtime.record.id, now)
     this.emitSession(runtime)
+    this.notify({
+      title: 'Turn finished',
+      body: `"${runtime.record.title}" is ready.`
+    })
     this.deps.logger.info('Chat turn finished', {
       sessionId: runtime.record.id,
       stopReason: result.stopReason
@@ -1145,6 +1525,10 @@ export class ChatService {
       runtime.record.updatedAt = now
       this.deps.repository.touchSession(runtime.record.id, now)
       this.emitSession(runtime)
+      this.notify({
+        title: 'Turn cancelled',
+        body: `"${runtime.record.title}" was cancelled.`
+      })
       this.deps.logger.info('Chat turn cancelled', { sessionId: runtime.record.id })
       return
     }
@@ -1168,6 +1552,10 @@ export class ChatService {
     runtime.record.updatedAt = now
     this.deps.repository.touchSession(runtime.record.id, now)
     this.emitSession(runtime)
+    this.notify({
+      title: 'Agent error',
+      body: `"${runtime.record.title}" failed: ${info.message}`
+    })
     this.deps.logger.warn('Chat turn failed', {
       sessionId: runtime.record.id,
       error: info.message
@@ -1327,9 +1715,145 @@ export class ChatService {
       case 'tool_call_update':
         this.applyToolUpdate(runtime, update as ToolCallUpdate)
         break
+      case 'plan':
+        this.applyPlanUpdate(
+          runtime,
+          (update as unknown as { entries?: unknown }).entries
+        )
+        break
+      case 'usage_update':
+        this.applyUsageUpdate(runtime, update as unknown as Record<string, unknown>)
+        break
+      case 'config_option_update':
+        this.applyConfigOptionUpdate(
+          runtime,
+          (update as unknown as { configOptions?: unknown }).configOptions
+        )
+        break
       default:
         break
     }
+  }
+
+  private applyPlanUpdate(runtime: RuntimeSession, rawEntries: unknown): void {
+    const entries: PlanEntryView[] = []
+    if (Array.isArray(rawEntries)) {
+      for (const entry of rawEntries) {
+        if (!entry || typeof entry !== 'object') continue
+        const record = entry as Record<string, unknown>
+        if (typeof record.content !== 'string') continue
+        entries.push({
+          content: record.content,
+          priority: typeof record.priority === 'string' ? record.priority : null,
+          status: typeof record.status === 'string' ? record.status : 'pending'
+        })
+      }
+    }
+
+    const now = new Date().toISOString()
+    if (runtime.planPart) {
+      runtime.planPart.entries = entries
+      runtime.planPart.updatedAt = now
+      this.markPartDirty(runtime, runtime.planPart.id)
+      this.emit({
+        type: 'part_updated',
+        sessionId: runtime.record.id,
+        part: structuredClone(runtime.planPart)
+      })
+      return
+    }
+
+    const part: PlanPart = {
+      id: randomUUID(),
+      sessionId: runtime.record.id,
+      seq: runtime.nextSeq++,
+      kind: 'plan',
+      entries,
+      createdAt: now,
+      updatedAt: now
+    }
+    runtime.planPart = part
+    this.appendPart(runtime, part, true)
+  }
+
+  private applyUsageUpdate(
+    runtime: RuntimeSession,
+    update: Record<string, unknown>
+  ): void {
+    const previous = runtime.usage
+    const meta =
+      update._meta && typeof update._meta === 'object'
+        ? (update._meta as Record<string, unknown>)
+        : {}
+    const pickNumber = (...values: unknown[]): number | null => {
+      for (const value of values) {
+        const parsed = toFiniteNumberOrNull(value)
+        if (parsed !== null) {
+          return parsed
+        }
+      }
+      return null
+    }
+    runtime.usage = {
+      inputTokens:
+        pickNumber(
+          update.inputTokens,
+          update.input_tokens,
+          meta.inputTokens,
+          meta.input_tokens
+        ) ??
+        previous?.inputTokens ??
+        null,
+      outputTokens:
+        pickNumber(
+          update.outputTokens,
+          update.output_tokens,
+          meta.outputTokens,
+          meta.output_tokens
+        ) ??
+        previous?.outputTokens ??
+        null,
+      totalTokens:
+        pickNumber(
+          update.totalTokens,
+          update.total_tokens,
+          meta.totalTokens,
+          meta.total_tokens
+        ) ??
+        previous?.totalTokens ??
+        null,
+      contextUsed:
+        pickNumber(
+          update.used,
+          update.contextUsed,
+          update.context_used,
+          meta.contextUsed,
+          meta.context_used
+        ) ??
+        previous?.contextUsed ??
+        null,
+      contextSize:
+        pickNumber(
+          update.size,
+          update.contextSize,
+          update.context_size,
+          meta.contextSize,
+          meta.context_size
+        ) ??
+        previous?.contextSize ??
+        null
+    }
+    this.emitSession(runtime)
+  }
+
+  private applyConfigOptionUpdate(runtime: RuntimeSession, rawOptions: unknown): void {
+    if (!Array.isArray(rawOptions)) {
+      return
+    }
+    runtime.configOptions = mapConfigOptions(
+      rawOptions as SessionConfigOption[]
+    )
+    this.emitSession(runtime)
   }
 
   private handleTextChunk(
@@ -1495,6 +2019,10 @@ export class ChatService {
 
       runtime.pendingPermissions.add(permissionId)
       this.appendPart(runtime, part, true)
+      this.notify({
+        title: 'Permission required',
+        body: `${runtime.record.title}: ${title}`
+      })
 
       const onAbort = (): void => {
         const current = this.pendingPermissions.get(permissionId)
@@ -1555,12 +2083,78 @@ export class ChatService {
 
     runtime.pendingPermissions.delete(pending.permissionId)
     this.persistPart(part)
+    this.recordPermissionAudit(pending, selected, now)
     this.emit({
       type: 'part_updated',
       sessionId: runtime.record.id,
       part: structuredClone(part)
     })
     pending.resolve(response)
+  }
+
+  private recordPermissionAudit(
+    pending: PendingPermission,
+    selected: PermissionOptionView | null,
+    createdAt: string
+  ): void {
+    const { part, runtime } = pending
+    let decision: PermissionAuditDecision
+    let scope: PermissionAuditScope
+    if (selected) {
+      decision = part.decision === 'allow' ? 'allow' : 'reject'
+      scope = KNOWN_PERMISSION_SCOPES.has(selected.kind)
+        ? (selected.kind as PermissionAuditScope)
+        : decision === 'allow'
+          ? 'allow_once'
+          : 'reject'
+    } else {
+      decision = 'cancelled'
+      scope = 'cancelled'
+    }
+
+    const entry: PermissionAuditEntry = {
+      id: randomUUID(),
+      projectId: runtime.record.projectId,
+      sessionId: runtime.record.id,
+      permissionId: part.permissionId,
+      toolCallId: part.toolCallId,
+      title: part.title,
+      decision,
+      scope,
+      selectedOptionId: selected ? selected.optionId : null,
+      selectedOptionName: selected ? selected.name : null,
+      createdAt
+    }
+
+    try {
+      this.deps.repository.insertPermissionAudit(entry)
+    } catch (error) {
+      this.deps.logger.warn('Failed to record permission decision audit', {
+        sessionId: runtime.record.id,
+        permissionId: part.permissionId,
+        error: error instanceof Error ? error.message : String(error)
+      })
+    }
+  }
+
+  private notify(notification: { title: string; body: string }): void {
+    const callback = this.deps.onNotify
+    if (!callback) {
+      return
+    }
+    try {
+      if (!this.deps.settingsService.getSettings().desktopNotifications) {
+        return
+      }
+      callback({
+        title: redactText(notification.title).slice(0, 120),
+        body: redactText(notification.body).slice(0, 300)
+      })
+    } catch (error) {
+      this.deps.logger.warn('Failed to send desktop notification', {
+        error: error instanceof Error ? error.message : String(error)
+      })
+    }
   }
 
   private settleAllPendingPermissions(runtime: RuntimeSession): void {

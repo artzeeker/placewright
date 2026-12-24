@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" role="img" aria-label="Quiet Studio">
+  <rect x="0.5" y="0.5" width="255" height="255" rx="56" fill="#0b0d11" stroke="rgba(255,255,255,0.14)" stroke-width="1"/>
+  <rect x="76" y="64" width="28" height="128" rx="8" fill="#eceff4"/>
+  <path d="M96 64 H136 C165.27 64 184 85.49 184 108 C184 130.51 165.27 152 136 152 H96 V132 H136 C150.33 132 162 121.25 162 108 C162 94.75 150.33 84 136 84 H104 Z" fill="#eceff4"/>
+  <circle cx="202" cy="202" r="9" fill="#e0a458"/>
+</svg>

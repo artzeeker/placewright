@@ -62,6 +62,31 @@ export const MIGRATIONS: readonly Migration[] = [
       CREATE INDEX idx_timeline_parts_session_seq
         ON timeline_parts (session_id, seq);
     `
+  },
+  {
+    version: 3,
+    name: 'chat_pins_and_permission_audit',
+    sql: `
+      ALTER TABLE chat_sessions ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0;
+
+      CREATE TABLE permission_audit (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL,
+        session_id TEXT NOT NULL,
+        permission_id TEXT NOT NULL,
+        tool_call_id TEXT NOT NULL,
+        title TEXT NOT NULL,
+        decision TEXT NOT NULL,
+        scope TEXT NOT NULL,
+        selected_option_id TEXT,
+        selected_option_name TEXT,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+      );
+
+      CREATE INDEX idx_permission_audit_project_created
+        ON permission_audit (project_id, created_at DESC);
+    `
   }
 ]
 

@@ -11,7 +11,8 @@ export const SETTING_KEYS = {
   legacyAgentOverridePath: 'agent.overridePath',
   overridePrefix: 'agent.overridePath.',
   activeAgentId: 'agent.activeId',
-  activeProjectId: 'ui.activeProjectId'
+  activeProjectId: 'ui.activeProjectId',
+  desktopNotifications: 'ui.desktopNotifications'
 } as const
 
 function overrideKey(agentId: AgentId): string {
@@ -46,7 +47,9 @@ export class SettingsService {
     return {
       activeAgentId: isAgentId(storedActive) ? storedActive : AGENT_IDS.deepseekHarness,
       agentOverridePaths: overridePaths,
-      activeProjectId: this.repository.get(SETTING_KEYS.activeProjectId) ?? ''
+      activeProjectId: this.repository.get(SETTING_KEYS.activeProjectId) ?? '',
+      desktopNotifications:
+        this.repository.get(SETTING_KEYS.desktopNotifications) !== 'false'
     }
   }
 
@@ -98,6 +101,17 @@ export class SettingsService {
     } else {
       this.repository.delete(SETTING_KEYS.activeProjectId)
     }
+    return this.getSettings()
+  }
+
+  setDesktopNotifications(enabled: boolean): Settings {
+    if (typeof enabled !== 'boolean') {
+      throw new Error('Desktop notifications must be enabled or disabled with a boolean.')
+    }
+    this.repository.set(
+      SETTING_KEYS.desktopNotifications,
+      enabled ? 'true' : 'false'
+    )
     return this.getSettings()
   }
 }
