@@ -1537,10 +1537,11 @@ export class StudioService {
       timeoutMs: 8000
     })
     if (versionResult.error || versionResult.code !== 0) {
-      const detail =
-        (versionResult.stderr || versionResult.stdout || versionResult.error?.message || '')
-          .trim()
-          .slice(0, 400)
+      const detail = stripAnsi(
+        versionResult.stderr || versionResult.stdout || versionResult.error?.message || ''
+      )
+        .trim()
+        .slice(0, 400)
       const probe: RojoProbe = {
         available: false,
         launcher,

@@ -458,7 +458,7 @@ export function StudioDrawer({
             </button>
             <button
               type="button"
-              className={`btn btn--small ${isPlaying ? 'btn--secondary' : 'btn--primary'}`}
+              className={`btn btn--small ${studioReady && !isPlaying ? 'btn--primary' : 'btn--secondary'}`}
               onClick={handleTogglePlay}
               disabled={!studioReady || busy}
               title={

@@ -159,12 +159,6 @@ function replayBufferedEvents(
   return next
 }
 
-const SUGGESTIONS = [
-  "Explain this project's structure",
-  'Suggest a first feature to build',
-  'Review this folder for Roblox best practices'
-]
-
 const STUDIO_DRAWER_STORAGE_KEY = 'placewright:chat-studio-drawer'
 
 const PROMPT_STARTERS = [
@@ -1142,11 +1136,6 @@ export function ChatView({
     }
   }
 
-  function handleUseSuggestion(suggestion: string): void {
-    draftNonceRef.current += 1
-    setDraftOverride({ text: suggestion, nonce: draftNonceRef.current })
-  }
-
   function handleInsertGuidance(): void {
     if (!guidance) {
       return
@@ -1199,7 +1188,7 @@ export function ChatView({
               </div>
             </div>
           ) : null}
-          {activeProject && activeProject.exists && sessions.length > 0 ? (
+          {activeProject && activeProject.exists ? (
             <button
               type="button"
               className={`btn btn--secondary btn--small chat-guidance-toggle ${
@@ -1523,20 +1512,6 @@ export function ChatView({
                               Open agent settings
                             </button>
                           </span>
-                        </div>
-                      ) : null}
-                      {canUseProject ? (
-                        <div className="chat-suggestions">
-                          {SUGGESTIONS.map((suggestion) => (
-                            <button
-                              key={suggestion}
-                              type="button"
-                              className="chat-suggestion"
-                              onClick={() => handleUseSuggestion(suggestion)}
-                            >
-                              {suggestion}
-                            </button>
-                          ))}
                         </div>
                       ) : null}
                     </div>
