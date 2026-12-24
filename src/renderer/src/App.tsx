@@ -527,6 +527,56 @@ export default function App() {
     }
   }
 
+  async function handleClonedProject(project: Project): Promise<void> {
+    setProjects((current) => {
+      const exists = current.some((item) => item.id === project.id)
+      return exists
+        ? current.map((item) => (item.id === project.id ? project : item))
+        : [...current, project]
+    })
+    setActiveProjectId(project.id)
+    setSettings((current) =>
+      current ? { ...current, activeProjectId: project.id } : current
+    )
+    setProbeResult(null)
+    setProbeError(null)
+    setRequestedCodeFile(null)
+    setError(null)
+    setView('projects')
+    try {
+      await loadProjects()
+    } catch (caught) {
+      setError(toMessage(caught))
+    }
+  }
+
+  async function handleSetDesktopNotifications(enabled: boolean): Promise<void> {
+    if (busyAction) {
+      return
+    }
+    const previous = settings?.desktopNotifications
+    setError(null)
+    setBusyAction('desktop-notifications')
+    setSettings((current) =>
+      current ? { ...current, desktopNotifications: enabled } : current
+    )
+    try {
+      const saved = unwrap(
+        await window.placewright.settings.setDesktopNotifications(enabled)
+      )
+      setSettings(saved)
+    } catch (caught) {
+      setSettings((current) =>
+        current && previous !== undefined
+          ? { ...current, desktopNotifications: previous }
+          : current
+      )
+      setError(toMessage(caught))
+    } finally {
+      setBusyAction(null)
+    }
+  }
+
   function handleOverrideInputChange(nextValue: string): void {
     setOverrideInput(nextValue)
     const saved = settings?.agentOverridePaths[activeAgentId] ?? ''
@@ -760,6 +810,7 @@ export default function App() {
               onRemove={(project) => void handleRemoveProject(project)}
               onReveal={(project) => void handleRevealProject(project)}
               onRelocateProject={(project) => void handleRelocateProject(project)}
+              onClonedProject={(project) => void handleClonedProject(project)}
               onOpenChat={() => void handleNavigate('chat')}
               onGoSettings={() => void handleNavigate('settings')}
             />
@@ -824,6 +875,9 @@ export default function App() {
               onSelectAgent={(agentId) => void handleSelectAgent(agentId)}
               onRefreshAgent={() => void handleRefreshAgent()}
               onProbe={() => void handleProbe()}
+              onSetDesktopNotifications={(enabled) =>
+                void handleSetDesktopNotifications(enabled)
+              }
             />
           </ErrorBoundary>
         )}

@@ -34,6 +34,7 @@ interface SettingsViewProps {
   onSelectAgent: (agentId: AgentId) => void
   onRefreshAgent: () => void
   onProbe: () => void
+  onSetDesktopNotifications?: (enabled: boolean) => void
 }
 
 export function SettingsView({
@@ -51,7 +52,8 @@ export function SettingsView({
   onSaveOverride,
   onSelectAgent,
   onRefreshAgent,
-  onProbe
+  onProbe,
+  onSetDesktopNotifications
 }: SettingsViewProps) {
   const refreshing = busyAction === 'agent-refresh'
   const saving = busyAction === 'save-override'
@@ -64,6 +66,8 @@ export function SettingsView({
     probing || busyAction !== null || activeAgent?.status !== 'ready'
   const isOmp = activeAgentId === AGENT_IDS.omp
   const activeAgentName = activeAgent?.name ?? activeProviderInfo.name
+  const notificationsEnabled = settings?.desktopNotifications ?? false
+  const notificationsDisabled = !settings || busyAction !== null
   const [browsing, setBrowsing] = useState(false)
   const [browseError, setBrowseError] = useState<string | null>(null)
   const activeAgentIdRef = useRef(activeAgentId)
@@ -428,6 +432,46 @@ export function SettingsView({
             session creation. Model credentials are owned by the agent and are checked when a
             prompt is sent.
           </p>
+        </section>
+
+        <section
+          className="card settings-card settings-card--wide"
+          data-testid="notifications-card"
+        >
+          <div className="settings-card__head">
+            <div className="settings-card__icon" aria-hidden="true">
+              <Icon name="message" size={20} />
+            </div>
+            <div className="settings-card__titles">
+              <h2>Notifications</h2>
+              <p>System notifications keep you informed while Placewright works in the background.</p>
+            </div>
+          </div>
+
+          <div className="notification-toggle-row">
+            <div className="notification-toggle-row__text">
+              <label htmlFor="desktop-notifications-toggle">Desktop notifications</label>
+              <p id="desktop-notifications-help" className="field-hint">
+                Show a Windows notification when Placewright is in the background and an agent
+                requests permission or finishes a turn.
+              </p>
+            </div>
+            <label className="quiet-switch">
+              <input
+                id="desktop-notifications-toggle"
+                className="quiet-switch__input"
+                type="checkbox"
+                aria-label="Desktop notifications"
+                aria-describedby="desktop-notifications-help"
+                checked={notificationsEnabled}
+                onChange={(event) => onSetDesktopNotifications?.(event.target.checked)}
+                disabled={notificationsDisabled}
+              />
+              <span className="quiet-switch__track" aria-hidden="true">
+                <span className="quiet-switch__thumb" />
+              </span>
+            </label>
+          </div>
         </section>
 
         <section className="card settings-card settings-card--wide">
