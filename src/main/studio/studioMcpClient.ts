@@ -1,6 +1,7 @@
-import { spawn, spawnSync } from 'node:child_process'
+import { spawn, type ChildProcess, type SpawnOptions } from 'node:child_process'
 import type { Logger } from '../logging/logger'
-import { buildCommandInvocation } from '../process/command'
+import { buildCommandInvocation, type CommandInvocation } from '../process/command'
+import type { ProcessSupervisor } from '../process/processSupervisor'
 
 export interface McpToolDefinition {
   name: string
@@ -35,6 +36,9 @@ export interface StudioMcpClientOptions {
   connectTimeoutMs?: number
   requestTimeoutMs?: number
   logger?: Logger
+  supervisor?: ProcessSupervisor
+  processId?: string
+  maxFrameBytes?: number
 }
 
 export interface StudioMcpConnectionInfo {
@@ -52,6 +56,25 @@ interface PendingRequest {
 
 const DEFAULT_CONNECT_TIMEOUT_MS = 8000
 const DEFAULT_REQUEST_TIMEOUT_MS = 15_000
+export const MAX_STUDIO_MCP_STDOUT_FRAME_BYTES = 36 * 1024 * 1024
+const MAX_STDERR_TAIL_CHARS = 4000
+const MAX_STDERR_LINE_CHARS = 2000
+const MAX_STDERR_PARTIAL_CHARS = 16_000
+const DEFAULT_MCP_PROCESS_ID = 'studio-mcp'
+
+let fallbackProcessIdCounter = 0
+
+export class StudioMcpTransportError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'StudioMcpTransportError'
+  }
+}
+
+export function isStudioMcpTransportError(error: unknown): boolean {
+  if (error instanceof StudioMcpTransportError) return true
+  return error instanceof Error && error.name === 'StudioMcpTransportError'
+}
 
 export function extractMcpText(result: McpCallToolResult): string {
   if (Array.isArray(result.content)) {
@@ -72,39 +95,47 @@ export function extractMcpText(result: McpCallToolResult): string {
   return ''
 }
 
-function killChildTree(child: ReturnType<typeof spawn>): void {
-  if (!child || child.exitCode !== null) {
-    return
-  }
-  if (process.platform === 'win32' && child.pid) {
+function runTaskkillAsync(pid: number): Promise<void> {
+  return new Promise((resolve) => {
+    let settled = false
+    let timer: NodeJS.Timeout | null = null
+    const finish = (): void => {
+      if (settled) return
+      settled = true
+      if (timer) clearTimeout(timer)
+      resolve()
+    }
+    let killer: ChildProcess | null = null
     try {
-      spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], {
+      killer = spawn('taskkill', ['/PID', String(pid), '/T', '/F'], {
         stdio: 'ignore',
-        windowsHide: true,
-        timeout: 4000
+        windowsHide: true
       })
     } catch {
-      // Ignore termination failures; the process may already have exited.
+      finish()
+      return
     }
-  } else {
-    try {
-      child.kill('SIGKILL')
-    } catch {
-      // Ignore.
-    }
-  }
+    killer.once('error', finish)
+    killer.once('close', finish)
+    timer = setTimeout(finish, 5000)
+    timer.unref()
+  })
 }
 
 export class StudioMcpClient {
-  private child: ReturnType<typeof spawn> | null = null
-  private buffer = ''
+  private child: ChildProcess | null = null
+  private managedProcessId: string | null = null
+  private stdoutLineParts: Buffer[] = []
+  private stdoutPendingBytes = 0
+  private discardUntilNewline = false
+  private stderrBuffer = ''
   private nextId = 1
   private readonly pending = new Map<number, PendingRequest>()
   private stderrTail = ''
   private alive = false
-  private closing = false
   private connecting: Promise<StudioMcpConnectionInfo> | null = null
   private connectionInfo: StudioMcpConnectionInfo | null = null
+  private terminating: Promise<void> | null = null
 
   constructor(private readonly options: StudioMcpClientOptions) {}
 
@@ -115,6 +146,14 @@ export class StudioMcpClient {
       this.child.exitCode === null &&
       this.connectionInfo !== null
     )
+  }
+
+  get isConnecting(): boolean {
+    return this.connecting !== null
+  }
+
+  get commandPath(): string {
+    return this.options.commandPath
   }
 
   get pid(): number | null {
@@ -152,7 +191,7 @@ export class StudioMcpClient {
     timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS
   ): Promise<McpCallToolResult> {
     if (!this.isAlive) {
-      throw new Error('Roblox Studio MCP is not connected.')
+      throw new StudioMcpTransportError('Roblox Studio MCP is not connected.')
     }
     const raw = await this.request(
       'tools/call',
@@ -167,14 +206,23 @@ export class StudioMcpClient {
   }
 
   async close(): Promise<void> {
-    this.closing = true
     this.alive = false
-    this.rejectPending(new Error('Roblox Studio MCP connection closed.'))
+    this.rejectPending(new StudioMcpTransportError('Roblox Studio MCP connection closed.'))
     const child = this.child
+    const processId = this.managedProcessId
     this.child = null
+    this.managedProcessId = null
     this.connectionInfo = null
+    this.resetStdoutState()
+    this.stderrBuffer = ''
     if (!child) {
-      this.closing = false
+      if (this.terminating) {
+        try {
+          await this.terminating
+        } catch {
+          // Ignore termination failures from a previous disconnect.
+        }
+      }
       return
     }
     try {
@@ -182,22 +230,42 @@ export class StudioMcpClient {
     } catch {
       // Ignore.
     }
-    killChildTree(child)
-    this.closing = false
+    await this.beginTermination(child, processId)
+    if (this.terminating) {
+      try {
+        await this.terminating
+      } catch {
+        // Ignore termination failures.
+      }
+    }
+  }
+
+  private get maxFrameBytes(): number {
+    const configured = this.options.maxFrameBytes
+    return typeof configured === 'number' && configured > 0
+      ? configured
+      : MAX_STUDIO_MCP_STDOUT_FRAME_BYTES
   }
 
   private async connectInternal(): Promise<StudioMcpConnectionInfo> {
     if (!this.options.commandPath) {
-      throw new Error('Roblox Studio MCP executable was not found.')
+      throw new StudioMcpTransportError('Roblox Studio MCP executable was not found.')
     }
-    let invocation
+    if (this.terminating) {
+      try {
+        await this.terminating
+      } catch {
+        // Ignore cleanup failures from a previous process.
+      }
+    }
+    let invocation: CommandInvocation
     try {
       invocation = buildCommandInvocation(
         this.options.commandPath,
         this.options.args ?? ['--stdio']
       )
     } catch (error) {
-      throw new Error(
+      throw new StudioMcpTransportError(
         `Could not prepare Studio MCP launch: ${
           error instanceof Error ? error.message : String(error)
         }`
@@ -207,61 +275,84 @@ export class StudioMcpClient {
     const env: NodeJS.ProcessEnv = { ...(this.options.env ?? process.env) }
     delete env.ELECTRON_RUN_AS_NODE
 
-    const child = spawn(invocation.file, invocation.args, {
-      env,
-      stdio: ['pipe', 'pipe', 'pipe'],
-      windowsHide: true,
-      windowsVerbatimArguments: invocation.windowsVerbatimArguments
-    })
+    let spawned: { child: ChildProcess; processId: string | null }
+    try {
+      spawned = this.spawnChild(invocation, env)
+    } catch (error) {
+      throw new StudioMcpTransportError(
+        `Could not launch Studio MCP: ${
+          error instanceof Error ? error.message : String(error)
+        }`
+      )
+    }
+    const child = spawned.child
     this.child = child
-    this.buffer = ''
+    this.managedProcessId = spawned.processId
+    this.resetStdoutState()
+    this.stderrBuffer = ''
     this.stderrTail = ''
     this.connectionInfo = null
     this.alive = false
 
     if (!child.stdin || !child.stdout || !child.stderr) {
-      killChildTree(child)
       this.child = null
-      throw new Error('Studio MCP process did not expose stdio pipes.')
+      this.managedProcessId = null
+      await this.terminateChild(child, spawned.processId)
+      throw new StudioMcpTransportError('Studio MCP process did not expose stdio pipes.')
     }
 
     child.stderr.setEncoding('utf8')
     child.stderr.on('data', (chunk: string) => {
-      this.stderrTail = `${this.stderrTail}${chunk}`.slice(-4000)
-      for (const line of chunk.split(/\r?\n/)) {
-        if (line.trim()) {
-          this.options.logger?.debug('Studio MCP stderr', { line: line.trim() })
+      if (this.child !== child) return
+      this.stderrTail = `${this.stderrTail}${chunk}`.slice(-MAX_STDERR_TAIL_CHARS)
+      this.stderrBuffer += chunk
+      let newlineIndex
+      while ((newlineIndex = this.stderrBuffer.indexOf('\n')) >= 0) {
+        const line = this.stderrBuffer
+          .slice(0, newlineIndex)
+          .replace(/\r$/, '')
+          .trim()
+        this.stderrBuffer = this.stderrBuffer.slice(newlineIndex + 1)
+        if (line) {
+          this.options.logger?.debug('Studio MCP stderr', {
+            line: line.slice(0, MAX_STDERR_LINE_CHARS)
+          })
         }
+      }
+      if (this.stderrBuffer.length > MAX_STDERR_PARTIAL_CHARS) {
+        this.stderrBuffer = this.stderrBuffer.slice(-MAX_STDERR_PARTIAL_CHARS)
       }
     })
 
-    child.stdout.setEncoding('utf8')
-    child.stdout.on('data', (chunk: string) => {
-      this.buffer += chunk
-      let newlineIndex
-      while ((newlineIndex = this.buffer.indexOf('\n')) >= 0) {
-        const line = this.buffer.slice(0, newlineIndex).trim()
-        this.buffer = this.buffer.slice(newlineIndex + 1)
-        if (line) {
-          this.handleLine(line)
-        }
-      }
-      if (this.buffer.length > 4_000_000) {
-        this.buffer = ''
-      }
+    child.stdout.on('data', (chunk: Buffer | string) => {
+      if (this.child !== child) return
+      const buffer = typeof chunk === 'string' ? Buffer.from(chunk, 'utf8') : chunk
+      this.handleStdoutChunk(buffer)
     })
 
     child.once('error', (error) => {
-      this.handleDisconnect(new Error(`Studio MCP process error: ${error.message}`))
+      this.handleDisconnect(
+        child,
+        new StudioMcpTransportError(`Studio MCP process error: ${error.message}`)
+      )
     })
     child.once('exit', (code, signal) => {
+      const stderr = this.stderrTail.trim()
       this.handleDisconnect(
-        new Error(
-          `Studio MCP process exited (${code ?? signal ?? 'unknown'})${this.stderrTail.trim() ? `: ${this.stderrTail.trim().slice(-400)}` : ''}`
+        child,
+        new StudioMcpTransportError(
+          `Studio MCP process exited (${code ?? signal ?? 'unknown'})${
+            stderr ? `: ${stderr.slice(-400)}` : ''
+          }`
         )
       )
     })
-    child.stdin.on('error', () => undefined)
+    child.stdin.on('error', (error) => {
+      this.handleDisconnect(
+        child,
+        new StudioMcpTransportError(`Studio MCP stdin error: ${error.message}`)
+      )
+    })
 
     try {
       const timeout = this.options.connectTimeoutMs ?? DEFAULT_CONNECT_TIMEOUT_MS
@@ -301,6 +392,123 @@ export class StudioMcpClient {
       await this.close()
       throw error instanceof Error ? error : new Error(String(error))
     }
+  }
+
+  private spawnChild(
+    invocation: CommandInvocation,
+    env: NodeJS.ProcessEnv
+  ): { child: ChildProcess; processId: string | null } {
+    const spawnOptions: SpawnOptions = {
+      env,
+      stdio: ['pipe', 'pipe', 'pipe'],
+      windowsHide: true,
+      windowsVerbatimArguments: invocation.windowsVerbatimArguments
+    }
+    const supervisor = this.options.supervisor
+    if (!supervisor) {
+      return {
+        child: spawn(invocation.file, invocation.args, spawnOptions),
+        processId: null
+      }
+    }
+    const baseId = this.options.processId?.trim() || DEFAULT_MCP_PROCESS_ID
+    try {
+      return {
+        child: supervisor.spawn(baseId, invocation, spawnOptions),
+        processId: baseId
+      }
+    } catch (error) {
+      if (!(error instanceof Error) || !/already registered/i.test(error.message)) {
+        throw error
+      }
+      // Another StudioService instance in the same process already owns this id.
+      let id = baseId
+      do {
+        fallbackProcessIdCounter += 1
+        id = `${baseId}-${fallbackProcessIdCounter}`
+      } while (supervisor.getChild(id))
+      return {
+        child: supervisor.spawn(id, invocation, spawnOptions),
+        processId: id
+      }
+    }
+  }
+
+  private handleStdoutChunk(chunk: Buffer): void {
+    const maxBytes = this.maxFrameBytes
+    let offset = 0
+    while (offset < chunk.length) {
+      if (this.discardUntilNewline) {
+        const newlineIndex = chunk.indexOf(0x0a, offset)
+        if (newlineIndex === -1) {
+          return
+        }
+        this.discardUntilNewline = false
+        offset = newlineIndex + 1
+        continue
+      }
+
+      const newlineIndex = chunk.indexOf(0x0a, offset)
+      if (newlineIndex === -1) {
+        const rest = chunk.subarray(offset)
+        if (this.stdoutPendingBytes + rest.length > maxBytes) {
+          const bytes = this.stdoutPendingBytes + rest.length
+          this.failOversizedFrame(bytes, maxBytes)
+          return
+        }
+        if (rest.length > 0) {
+          this.stdoutLineParts.push(rest)
+          this.stdoutPendingBytes += rest.length
+        }
+        return
+      }
+
+      const segment = chunk.subarray(offset, newlineIndex)
+      const lineLength = this.stdoutPendingBytes + segment.length
+      offset = newlineIndex + 1
+      if (lineLength > maxBytes) {
+        this.failOversizedFrame(lineLength, maxBytes)
+        // The oversized frame ended at this newline; resume parsing normally.
+        this.discardUntilNewline = false
+        continue
+      }
+
+      let lineBuffer: Buffer
+      if (this.stdoutLineParts.length === 0) {
+        lineBuffer = segment
+      } else {
+        if (segment.length > 0) {
+          this.stdoutLineParts.push(segment)
+        }
+        lineBuffer = Buffer.concat(this.stdoutLineParts, lineLength)
+      }
+      this.stdoutLineParts = []
+      this.stdoutPendingBytes = 0
+      const line = lineBuffer.toString('utf8').trim()
+      if (line) {
+        this.handleLine(line)
+      }
+    }
+  }
+
+  private failOversizedFrame(bytes: number, maxBytes: number): void {
+    this.discardUntilNewline = true
+    this.stdoutLineParts = []
+    this.stdoutPendingBytes = 0
+    const error = new StudioMcpTransportError(
+      `Studio MCP stdout frame exceeded the ${maxBytes} byte limit (${bytes} bytes).`
+    )
+    this.options.logger?.warn('Studio MCP stdout frame exceeded limit', {
+      bytes,
+      maxBytes
+    })
+    this.rejectPending(error)
+  }
+
+  private resetStdoutState(): void {
+    this.stdoutLineParts = []
+    this.stdoutPendingBytes = 0
+    this.discardUntilNewline = false
   }
 
   private handleLine(line: string): void {
@@ -351,13 +559,17 @@ export class StudioMcpClient {
   private request(method: string, params: unknown, timeoutMs: number): Promise<unknown> {
     return new Promise((resolve, reject) => {
       if (!this.child?.stdin || this.child.exitCode !== null) {
-        reject(new Error('Roblox Studio MCP is not running.'))
+        reject(new StudioMcpTransportError('Roblox Studio MCP is not running.'))
         return
       }
       const id = this.nextId++
       const timer = setTimeout(() => {
         this.pending.delete(id)
-        reject(new Error(`Studio MCP request "${method}" timed out after ${timeoutMs}ms.`))
+        reject(
+          new StudioMcpTransportError(
+            `Studio MCP request "${method}" timed out after ${timeoutMs}ms.`
+          )
+        )
       }, timeoutMs)
       this.pending.set(id, { resolve, reject, timer })
       try {
@@ -365,7 +577,13 @@ export class StudioMcpClient {
       } catch (error) {
         this.pending.delete(id)
         clearTimeout(timer)
-        reject(error instanceof Error ? error : new Error(String(error)))
+        reject(
+          error instanceof StudioMcpTransportError
+            ? error
+            : new StudioMcpTransportError(
+                error instanceof Error ? error.message : String(error)
+              )
+        )
       }
     })
   }
@@ -380,7 +598,7 @@ export class StudioMcpClient {
 
   private writeMessage(message: Record<string, unknown>): void {
     if (!this.child?.stdin || this.child.stdin.destroyed) {
-      throw new Error('Roblox Studio MCP stdin is not available.')
+      throw new StudioMcpTransportError('Roblox Studio MCP stdin is not available.')
     }
     this.child.stdin.write(`${JSON.stringify(message)}\n`)
   }
@@ -393,14 +611,58 @@ export class StudioMcpClient {
     }
   }
 
-  private handleDisconnect(error: Error): void {
-    const hadChild = this.child !== null
+  private handleDisconnect(child: ChildProcess, error: Error): void {
+    if (this.child !== child) {
+      return
+    }
+    const processId = this.managedProcessId
+    this.child = null
+    this.managedProcessId = null
     this.alive = false
     this.connectionInfo = null
-    this.child = null
+    this.resetStdoutState()
+    this.stderrBuffer = ''
     this.rejectPending(error)
-    if (hadChild && !this.closing) {
-      this.options.logger?.warn('Studio MCP disconnected', { error: error.message })
+    this.options.logger?.warn('Studio MCP disconnected', { error: error.message })
+    if (child.exitCode === null && child.signalCode === null) {
+      void this.beginTermination(child, processId)
+    }
+  }
+
+  private beginTermination(child: ChildProcess, processId: string | null): Promise<void> {
+    const promise = this.terminateChild(child, processId).catch(() => undefined)
+    this.terminating = promise
+    void promise.finally(() => {
+      if (this.terminating === promise) {
+        this.terminating = null
+      }
+    })
+    return promise
+  }
+
+  private async terminateChild(
+    child: ChildProcess,
+    processId: string | null
+  ): Promise<void> {
+    const supervisor = this.options.supervisor
+    if (supervisor && processId && supervisor.getChild(processId) === child) {
+      try {
+        await supervisor.terminate(processId)
+      } catch {
+        // Fall through to direct termination if the supervisor could not stop it.
+      }
+    }
+    if (child.exitCode !== null || child.signalCode !== null) {
+      return
+    }
+    if (process.platform === 'win32' && child.pid) {
+      await runTaskkillAsync(child.pid)
+      return
+    }
+    try {
+      child.kill('SIGKILL')
+    } catch {
+      // Ignore termination failures; the process may already have exited.
     }
   }
 }

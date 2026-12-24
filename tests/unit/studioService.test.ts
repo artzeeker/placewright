@@ -15,7 +15,11 @@ import { AppDatabase } from '../../src/main/database/database'
 import { ProjectRepository } from '../../src/main/database/projectRepository'
 import { ProjectService } from '../../src/main/projects/projectService'
 import { ProcessSupervisor } from '../../src/main/process/processSupervisor'
-import { StudioService } from '../../src/main/studio/studioService'
+import {
+  StudioService,
+  extractImageFromMcp,
+  inferPlayState
+} from '../../src/main/studio/studioService'
 
 vi.setConfig({ testTimeout: 30_000 })
 
@@ -29,7 +33,8 @@ function createEnv(overrides: Record<string, string | undefined>): NodeJS.Proces
     'FAKE_STUDIO_TOOL_SET',
     'FAKE_STUDIO_CRASH',
     'FAKE_ROJO_FAIL',
-    'FAKE_ROJO_BAD_VERSION'
+    'FAKE_ROJO_BAD_VERSION',
+    'FAKE_ROJO_MARKER'
   ])
   for (const key of Object.keys(env)) {
     if (managed.has(key.toUpperCase())) {
@@ -61,6 +66,159 @@ function createWrapper(root: string, name: string, fixtureFile: string): string 
   return launcher
 }
 
+function createScriptLauncher(root: string, name: string, source: string): string {
+  const script = path.join(root, `${name}.mjs`)
+  writeFileSync(script, source, 'utf8')
+  if (process.platform === 'win32') {
+    const launcher = path.join(root, `${name}.cmd`)
+    writeFileSync(launcher, `@echo off\r\n"${process.execPath}" "${script}" %*\r\n`)
+    return launcher
+  }
+  const launcher = path.join(root, name)
+  writeFileSync(launcher, `#!/bin/sh\nexec "${process.execPath}" "${script}" "$@"\n`)
+  chmodSync(launcher, 0o755)
+  return launcher
+}
+
+const TINY_PNG_B64 =
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
+
+const TINY_JPEG_B64 = Buffer.from([
+  0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0x01, 0x00,
+  0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0xff, 0xd9
+]).toString('base64')
+
+function buildFakeMcpSource(options: {
+  toolCallBody: string
+  handshakeDelayMs?: number
+}): string {
+  const tools = [
+    'list_roblox_studios',
+    'get_studio_state',
+    'start_stop_play',
+    'get_console_output',
+    'screen_capture'
+  ]
+  const delay = options.handshakeDelayMs ?? 0
+  return `
+const tools = ${JSON.stringify(tools)}.map((name) => ({
+  name,
+  description: 'Fake ' + name,
+  inputSchema: { type: 'object', properties: {} }
+}))
+function send(message) {
+  process.stdout.write(JSON.stringify(message) + '\\n')
+}
+function reply(id, result) {
+  send({ jsonrpc: '2.0', id, result })
+}
+function toolText(id, text) {
+  reply(id, { content: [{ type: 'text', text }] })
+}
+function toolError(id, text) {
+  reply(id, { isError: true, content: [{ type: 'text', text }] })
+}
+function handle(message) {
+  if (!message || typeof message !== 'object') return
+  if (message.method === 'initialize') {
+    const respond = () =>
+      reply(message.id, {
+        protocolVersion: '2025-06-18',
+        capabilities: { tools: {} },
+        serverInfo: { name: 'FakeStudioMCP', version: '1.0.0' }
+      })
+    if (${delay} > 0) setTimeout(respond, ${delay})
+    else respond()
+    return
+  }
+  if (message.method === 'notifications/initialized') return
+  if (message.method === 'tools/list') {
+    reply(message.id, { tools })
+    return
+  }
+  if (message.method === 'tools/call') {
+    const id = message.id
+    const name = message.params && message.params.name
+    const args = (message.params && message.params.arguments) || {}
+    ${options.toolCallBody}
+  }
+}
+let buffer = ''
+process.stdin.setEncoding('utf8')
+process.stdin.on('data', (chunk) => {
+  buffer += String(chunk)
+  let index
+  while ((index = buffer.indexOf('\\n')) >= 0) {
+    const line = buffer.slice(0, index).trim()
+    buffer = buffer.slice(index + 1)
+    if (!line) continue
+    try {
+      handle(JSON.parse(line))
+    } catch {
+      // Ignore malformed input.
+    }
+  }
+})
+process.stdin.on('end', () => process.exit(0))
+process.stdin.resume()
+`
+}
+
+const SLOW_ROJO_SOURCE = `
+import http from 'node:http'
+import process from 'node:process'
+const args = process.argv.slice(2)
+if (args.includes('--version')) {
+  console.log('Rojo 7.7.1')
+  process.exit(0)
+}
+if (args[0] === 'serve') {
+  const portIndex = args.indexOf('--port')
+  const port = portIndex >= 0 ? Number(args[portIndex + 1]) : 34872
+  const server = http.createServer((request, response) => {
+    response.writeHead(200, { 'content-type': 'application/json' })
+    response.end(JSON.stringify({ version: '7.7.1', path: request.url }))
+  })
+  setTimeout(() => {
+    server.listen(port, '127.0.0.1', () => {
+      console.log('Rojo server listening at http://127.0.0.1:' + port)
+    })
+  }, 1500)
+  process.on('SIGTERM', () => process.exit(0))
+  process.on('SIGINT', () => process.exit(0))
+}
+`
+
+const ADDRESS_IN_USE_ROJO_SOURCE = `
+import fs from 'node:fs'
+import http from 'node:http'
+import process from 'node:process'
+const args = process.argv.slice(2)
+if (args.includes('--version')) {
+  console.log('Rojo 7.7.1')
+  process.exit(0)
+}
+if (args[0] === 'serve') {
+  const portIndex = args.indexOf('--port')
+  const port = portIndex >= 0 ? Number(args[portIndex + 1]) : 34872
+  const marker = process.env.FAKE_ROJO_MARKER
+  if (marker && !fs.existsSync(marker)) {
+    fs.writeFileSync(marker, String(port), 'utf8')
+    console.error('Error: listen EADDRINUSE: address already in use 127.0.0.1:' + port)
+    process.exit(1)
+  }
+  const server = http.createServer((request, response) => {
+    response.writeHead(200, { 'content-type': 'application/json' })
+    response.end(JSON.stringify({ version: '7.7.1', path: request.url }))
+  })
+  server.listen(port, '127.0.0.1', () => {
+    console.log('Rojo server listening at http://127.0.0.1:' + port)
+  })
+  process.on('SIGTERM', () => server.close(() => process.exit(0)))
+  process.on('SIGINT', () => server.close(() => process.exit(0)))
+}
+`
+
 describe('StudioService', () => {
   let tempRoot: string
   let projectDir: string
@@ -73,6 +231,29 @@ describe('StudioService', () => {
   let fakeRojo: string
   let emptyVersionsDir: string
   let services: StudioService[]
+
+  const realRojoPath = path.join(
+    process.env.USERPROFILE ?? os.homedir(),
+    '.rokit',
+    'bin',
+    process.platform === 'win32' ? 'rojo.exe' : 'rojo'
+  )
+  const realStudioVersionsDir = path.join(
+    process.env.LOCALAPPDATA ?? path.join(os.homedir(), 'AppData', 'Local'),
+    'Roblox',
+    'Versions'
+  )
+  function detectRealStudioMcp(): boolean {
+    try {
+      if (!existsSync(realStudioVersionsDir)) return false
+      return readdirSync(realStudioVersionsDir).some((name) =>
+        existsSync(path.join(realStudioVersionsDir, name, 'StudioMCP.exe'))
+      )
+    } catch {
+      return false
+    }
+  }
+  const realStudioInstalled = detectRealStudioMcp()
 
   function writeProjectFiles(directory: string): void {
     mkdirSync(directory, { recursive: true })
@@ -177,6 +358,11 @@ describe('StudioService', () => {
     expect(closed.mcp.toolCount).toBe(5)
     expect(closed.studios).toEqual([])
     expect(closed.message).toMatch(/closed|running, but no active|No active Roblox Studio instance/i)
+    expect(
+      supervisor
+        .list()
+        .some((entry) => entry.id === 'studio-mcp' && entry.pid === closed.mcp.pid)
+    ).toBe(true)
 
     await expect(service.setPlay(projectId, 'studio-1', true)).rejects.toThrow(
       /No active Roblox Studio/i
@@ -296,7 +482,7 @@ describe('StudioService', () => {
     const stopped = await service.stopRojo(projectId)
     expect(stopped.rojo.state).toBe('stopped')
     expect(stopped.rojo.port).toBeNull()
-    expect(supervisor.list()).toHaveLength(0)
+    expect(supervisor.list().filter((entry) => entry.id.startsWith('studio-rojo'))).toHaveLength(0)
     expect((await service.stopRojo(projectId)).rojo.state).toBe('stopped')
   })
 
@@ -324,21 +510,12 @@ describe('StudioService', () => {
     expect(failedStatus.rojo.state).toBe('error')
     expect(failedStatus.rojo.message).toMatch(/fake rojo failed to serve/i)
     expect(failedStatus.rojo.port).toBeNull()
-    expect(supervisor.list()).toHaveLength(0)
+    expect(supervisor.list().filter((entry) => entry.id.startsWith('studio-rojo'))).toHaveLength(0)
   })
 
-  it('starts and stops a real cached Rojo server when available', async () => {
-    const realRojo = path.join(
-      process.env.USERPROFILE ?? os.homedir(),
-      '.rokit',
-      'bin',
-      process.platform === 'win32' ? 'rojo.exe' : 'rojo'
-    )
-    if (!existsSync(realRojo)) {
-      return
-    }
+  it.skipIf(!existsSync(realRojoPath))('starts and stops a real cached Rojo server when available', async () => {
     const service = makeService({
-      PLACEWRIGHT_ROJO_PATH: realRojo,
+      PLACEWRIGHT_ROJO_PATH: realRojoPath,
       PLACEWRIGHT_STUDIO_MCP_PATH: undefined,
       PLACEWRIGHT_STUDIO_VERSIONS_DIR: emptyVersionsDir
     })
@@ -352,24 +529,10 @@ describe('StudioService', () => {
     expect(response.status).toBeLessThan(500)
     const stopped = await service.stopRojo(projectId)
     expect(stopped.rojo.state).toBe('stopped')
-    expect(supervisor.list()).toHaveLength(0)
+    expect(supervisor.list().filter((entry) => entry.id.startsWith('studio-rojo'))).toHaveLength(0)
   })
 
-  it('connects to the real Studio MCP proxy when Roblox Studio is installed', async () => {
-    const versionsDir = path.join(
-      process.env.LOCALAPPDATA ?? path.join(os.homedir(), 'AppData', 'Local'),
-      'Roblox',
-      'Versions'
-    )
-    const installed = existsSync(versionsDir)
-      ? readdirSync(versionsDir).some((name) =>
-          existsSync(path.join(versionsDir, name, 'StudioMCP.exe'))
-        )
-      : false
-    if (!installed) {
-      return
-    }
-
+  it.skipIf(!realStudioInstalled)('connects to the real Studio MCP proxy when Roblox Studio is installed', async () => {
     const realEnv: NodeJS.ProcessEnv = { ...process.env }
     for (const key of Object.keys(realEnv)) {
       if (
@@ -399,5 +562,359 @@ describe('StudioService', () => {
       expect(status.message).toMatch(/Studio is closed|No active Roblox Studio instance/i)
     }
     await realService.shutdown()
+  })
+
+  it('shares a single MCP connection across concurrent callers without resetting on tool errors', async () => {
+    const slowMcp = createScriptLauncher(
+      tempRoot,
+      'slow-studio-mcp',
+      buildFakeMcpSource({
+        handshakeDelayMs: 300,
+        toolCallBody: `
+    if (name === 'list_roblox_studios') {
+      toolText(id, JSON.stringify({ studios: [] }))
+      return
+    }
+    if (name === 'get_console_output') {
+      toolError(id, 'No active Roblox Studio instance is connected.')
+      return
+    }
+    toolError(id, 'No active Roblox Studio instance is connected.')
+        `
+      })
+    )
+    const service = makeService({ PLACEWRIGHT_STUDIO_MCP_PATH: slowMcp })
+
+    const [firstResult, secondResult, consoleResult] = await Promise.allSettled([
+      service.getCockpitStatus(projectId),
+      service.getCockpitStatus(projectId),
+      service.getConsole(projectId, 'studio-1')
+    ])
+
+    expect(firstResult.status).toBe('fulfilled')
+    expect(secondResult.status).toBe('fulfilled')
+    expect(consoleResult.status).toBe('rejected')
+    if (firstResult.status !== 'fulfilled' || secondResult.status !== 'fulfilled') {
+      throw new Error('Expected both cockpit status calls to succeed.')
+    }
+    if (consoleResult.status === 'rejected') {
+      expect(String(consoleResult.reason)).toMatch(/No active Roblox Studio/i)
+    }
+    expect(firstResult.value.mcp.state).toBe('connected')
+    expect(secondResult.value.mcp.state).toBe('connected')
+    expect(firstResult.value.mcp.pid).toBe(secondResult.value.mcp.pid)
+
+    const mcpProcesses = supervisor.list().filter((entry) => entry.id.startsWith('studio-mcp'))
+    expect(mcpProcesses).toHaveLength(1)
+    expect(mcpProcesses[0].running).toBe(true)
+
+    // The application-level tool error above must not tear down the persistent session.
+    const after = await service.getCockpitStatus(projectId)
+    expect(after.mcp.state).toBe('connected')
+    expect(after.mcp.pid).toBe(firstResult.value.mcp.pid)
+    expect(supervisor.list().filter((entry) => entry.id.startsWith('studio-mcp'))).toHaveLength(1)
+  })
+
+  it('keeps the MCP session alive when a snapshot tool call returns isError', async () => {
+    const errorMcp = createScriptLauncher(
+      tempRoot,
+      'tool-error-studio-mcp',
+      buildFakeMcpSource({
+        toolCallBody: `
+    if (name === 'list_roblox_studios') {
+      toolError(id, 'Transient studio tool failure')
+      return
+    }
+    toolText(id, '{}')
+        `
+      })
+    )
+    const service = makeService({ PLACEWRIGHT_STUDIO_MCP_PATH: errorMcp })
+
+    const first = await service.getCockpitStatus(projectId)
+    expect(first.mcp.state).toBe('error')
+    expect(first.mcp.message).toMatch(/Transient studio tool failure|Roblox Studio MCP request failed/i)
+    const firstProcesses = supervisor.list().filter((entry) => entry.id.startsWith('studio-mcp'))
+    expect(firstProcesses).toHaveLength(1)
+    expect(firstProcesses[0].running).toBe(true)
+    const pid = firstProcesses[0].pid
+
+    const second = await service.getCockpitStatus(projectId)
+    expect(second.mcp.message).toMatch(/Transient studio tool failure|Roblox Studio MCP request failed/i)
+    const secondProcesses = supervisor.list().filter((entry) => entry.id.startsWith('studio-mcp'))
+    expect(secondProcesses).toHaveLength(1)
+    expect(secondProcesses[0].pid).toBe(pid)
+  })
+
+  it('reports a missing PLACEWRIGHT_ROJO_PATH override instead of suggesting rokit install', async () => {
+    const missingOverride = path.join(tempRoot, 'missing-rojo.exe')
+    const service = makeService({ PLACEWRIGHT_ROJO_PATH: missingOverride })
+
+    const status = await service.getCockpitStatus(projectId)
+    expect(status.rojo.state).toBe('unavailable')
+    expect(status.rojo.message).toMatch(/PLACEWRIGHT_ROJO_PATH/i)
+    expect(status.rojo.message).toMatch(/does not exist/i)
+    expect(status.rojo.message).not.toMatch(/rokit install/i)
+
+    await expect(service.startRojo(projectId)).rejects.toThrow(/does not exist/i)
+  })
+
+  it('caches Studio discovery with a TTL and bypasses the cache when refresh is requested', async () => {
+    const lateMcp = path.join(
+      tempRoot,
+      process.platform === 'win32' ? 'late-studio-mcp.cmd' : 'late-studio-mcp'
+    )
+    const service = makeService({ PLACEWRIGHT_STUDIO_MCP_PATH: lateMcp })
+
+    const initial = await service.getCockpitStatus(projectId)
+    expect(initial.mcp.state).toBe('unavailable')
+    expect(initial.message).toMatch(/does not exist/i)
+
+    writeFileSync(lateMcp, readFileSync(fakeMcp))
+    if (process.platform !== 'win32') chmodSync(lateMcp, 0o755)
+
+    const cached = await service.getCockpitStatus(projectId)
+    expect(cached.mcp.state).toBe('unavailable')
+    expect(cached.message).toMatch(/does not exist/i)
+
+    const refreshed = await service.getCockpitStatus(projectId, true)
+    expect(refreshed.installation.override).toBe(true)
+    expect(refreshed.mcp.state).toBe('connected')
+  })
+
+  it('reports Studio as running from MCP studios without querying tasklist', async () => {
+    writeState({ studioOpen: true, playing: false })
+    const service = makeService({
+      SystemRoot: path.join(tempRoot, 'no-windows-here')
+    })
+
+    const status = await service.getCockpitStatus(projectId)
+    expect(status.studios).toHaveLength(1)
+    expect(status.studioProcessRunning).toBe(true)
+    expect(status.message).toBeNull()
+  })
+
+  it('guards concurrent startRojo calls and cancels an in-flight start when stopRojo interleaves', async () => {
+    const service = makeService()
+    const [first, second] = await Promise.allSettled([
+      service.startRojo(projectId),
+      service.startRojo(projectId)
+    ])
+    const fulfilled = [first, second].filter((result) => result.status === 'fulfilled')
+    const rejected = [first, second].filter((result) => result.status === 'rejected')
+    expect(fulfilled).toHaveLength(1)
+    expect(rejected).toHaveLength(1)
+    if (rejected[0].status === 'rejected') {
+      expect(String(rejected[0].reason)).toMatch(/already starting/i)
+    }
+    const running = await service.getCockpitStatus(projectId)
+    expect(running.rojo.state).toBe('running')
+    expect(supervisor.list().filter((entry) => entry.id.startsWith('studio-rojo'))).toHaveLength(1)
+    await service.stopRojo(projectId)
+    expect(supervisor.list().filter((entry) => entry.id.startsWith('studio-rojo'))).toHaveLength(0)
+
+    const startPromise = service.startRojo(projectId)
+    const stopPromise = service.stopRojo(projectId)
+    await expect(startPromise).rejects.toThrow(/cancelled/i)
+    const stopped = await stopPromise
+    expect(stopped.rojo.state).toBe('stopped')
+    expect(supervisor.list().filter((entry) => entry.id.startsWith('studio-rojo'))).toHaveLength(0)
+    const finalStatus = await service.getCockpitStatus(projectId)
+    expect(finalStatus.rojo.state).toBe('stopped')
+  })
+
+  it('cleans up a Rojo child that is still starting when stopRojo is called', async () => {
+    const slowRojo = createScriptLauncher(tempRoot, 'slow-rojo', SLOW_ROJO_SOURCE)
+    const service = makeService({ PLACEWRIGHT_ROJO_PATH: slowRojo })
+    const startPromise = service.startRojo(projectId)
+    const deadline = Date.now() + 5000
+    while (
+      Date.now() < deadline &&
+      !supervisor.list().some((entry) => entry.id === 'studio-rojo')
+    ) {
+      await new Promise((resolve) => setTimeout(resolve, 10))
+    }
+    expect(supervisor.list().some((entry) => entry.id === 'studio-rojo')).toBe(true)
+
+    const startRejection = expect(startPromise).rejects.toThrow(/cancelled/i)
+    const stopped = await service.stopRojo(projectId)
+    await startRejection
+    expect(stopped.rojo.state).toBe('stopped')
+    expect(supervisor.list().filter((entry) => entry.id.startsWith('studio-rojo'))).toHaveLength(0)
+  })
+
+  it('retries Rojo startup on the next port after an address-in-use failure', async () => {
+    const retryRojo = createScriptLauncher(
+      tempRoot,
+      'retry-rojo',
+      ADDRESS_IN_USE_ROJO_SOURCE
+    )
+    const marker = path.join(tempRoot, 'rojo-first-port.txt')
+    const service = makeService({
+      PLACEWRIGHT_ROJO_PATH: retryRojo,
+      FAKE_ROJO_MARKER: marker
+    })
+
+    const started = await service.startRojo(projectId)
+    expect(started.rojo.state).toBe('running')
+    expect(started.rojo.port).not.toBeNull()
+    const firstPort = Number(readFileSync(marker, 'utf8'))
+    expect(Number.isFinite(firstPort)).toBe(true)
+    expect(started.rojo.port as number).toBeGreaterThan(firstPort)
+    const response = await fetch(started.rojo.url as string)
+    expect(await response.json()).toMatchObject({ version: '7.7.1' })
+    await service.stopRojo(projectId)
+  })
+
+  it('stops Rojo and clears the probe cache when its project is removed', async () => {
+    const service = makeService()
+    const started = await service.startRojo(projectId)
+    expect(started.rojo.state).toBe('running')
+    expect(supervisor.list().some((entry) => entry.id === 'studio-rojo')).toBe(true)
+
+    const otherProjectDir = path.join(tempRoot, 'Other Studio Project')
+    writeProjectFiles(otherProjectDir)
+    const otherProjectId = projectService.register(otherProjectDir).id
+    await service.handleProjectRemoved(otherProjectId)
+    expect(supervisor.list().some((entry) => entry.id === 'studio-rojo')).toBe(true)
+    expect((await service.getCockpitStatus(projectId)).rojo.state).toBe('running')
+
+    rmSync(path.join(projectDir, 'default.project.json'))
+    await service.handleProjectRemoved(projectId)
+    expect(supervisor.list().filter((entry) => entry.id.startsWith('studio-rojo'))).toHaveLength(0)
+    const status = await service.getCockpitStatus(projectId)
+    expect(status.rojo.state).toBe('unavailable')
+    expect(status.rojo.message).toMatch(/No Rojo project file/i)
+  })
+})
+
+describe('StudioService screenshot parsing', () => {
+  it('rejects disallowed MIME types, malformed data URLs, JSON false positives, and magic mismatches', () => {
+    const svgData = `data:image/svg+xml;base64,${TINY_PNG_B64}`
+    expect(
+      extractImageFromMcp({
+        content: [{ type: 'image', data: svgData, mimeType: 'image/svg+xml' }]
+      })
+    ).toBeNull()
+    expect(
+      extractImageFromMcp({
+        content: [{ type: 'image', data: TINY_PNG_B64, mimeType: 'image/svg+xml' }]
+      })
+    ).toBeNull()
+    expect(
+      extractImageFromMcp({
+        content: [{ type: 'image', data: TINY_PNG_B64, mimeType: 'text/html' }]
+      })
+    ).toBeNull()
+    expect(
+      extractImageFromMcp({
+        content: [
+          {
+            type: 'image',
+            data: 'data:image/png;base64,not-valid-base64!!!',
+            mimeType: 'image/png'
+          }
+        ]
+      })
+    ).toBeNull()
+    expect(
+      extractImageFromMcp({
+        content: [{ type: 'image', data: 'data:image/png;base64,', mimeType: 'image/png' }]
+      })
+    ).toBeNull()
+    expect(
+      extractImageFromMcp({
+        content: [{ type: 'image', data: 'data:image/png,AAAA', mimeType: 'image/png' }]
+      })
+    ).toBeNull()
+    expect(
+      extractImageFromMcp({
+        content: [{ type: 'image', data: TINY_PNG_B64, mimeType: 'image/jpeg' }]
+      })
+    ).toBeNull()
+    expect(
+      extractImageFromMcp({
+        content: [{ type: 'text', text: JSON.stringify({ content: 'OK' }) }]
+      })
+    ).toBeNull()
+    expect(
+      extractImageFromMcp({
+        content: [{ type: 'text', text: JSON.stringify({ data: 'Captured' }) }]
+      })
+    ).toBeNull()
+    expect(
+      extractImageFromMcp({
+        content: [{ type: 'text', text: JSON.stringify({ content: 'OK', data: 'Captured' }) }]
+      })
+    ).toBeNull()
+  })
+
+  it('verifies PNG/JPEG magic bytes and preserves captions that appear after the image item', () => {
+    const png = extractImageFromMcp({
+      content: [
+        { type: 'text', text: 'Before image' },
+        { type: 'image', data: TINY_PNG_B64, mimeType: 'image/png' },
+        { type: 'text', text: 'After image' }
+      ]
+    })
+    expect(png).not.toBeNull()
+    expect(png?.mimeType).toBe('image/png')
+    expect(png?.dataUrl.startsWith('data:image/png;base64,')).toBe(true)
+    expect(png?.note).toContain('Before image')
+    expect(png?.note).toContain('After image')
+
+    const jpeg = extractImageFromMcp({
+      content: [{ type: 'image', data: TINY_JPEG_B64 }]
+    })
+    expect(jpeg).not.toBeNull()
+    expect(jpeg?.mimeType).toBe('image/jpeg')
+    expect(jpeg?.dataUrl.startsWith('data:image/jpeg;base64,')).toBe(true)
+
+    const fromDataUrl = extractImageFromMcp({
+      content: [{ type: 'text', text: `data:image/png;base64,${TINY_PNG_B64}` }]
+    })
+    expect(fromDataUrl?.mimeType).toBe('image/png')
+
+    const fromJson = extractImageFromMcp({
+      content: [{ type: 'text', text: JSON.stringify({ content: TINY_PNG_B64 }) }]
+    })
+    expect(fromJson?.mimeType).toBe('image/png')
+
+    const webp = Buffer.concat([
+      Buffer.from('RIFF'),
+      Buffer.alloc(4),
+      Buffer.from('WEBP'),
+      Buffer.alloc(16)
+    ]).toString('base64')
+    expect(
+      extractImageFromMcp({ content: [{ type: 'image', data: webp }] })?.mimeType
+    ).toBe('image/webp')
+
+    const gif = Buffer.concat([
+      Buffer.from('GIF89a'),
+      Buffer.alloc(12)
+    ]).toString('base64')
+    expect(
+      extractImageFromMcp({ content: [{ type: 'image', data: gif }] })?.mimeType
+    ).toBe('image/gif')
+  })
+})
+
+describe('inferPlayState', () => {
+  it('treats negated play and run states as not playing', () => {
+    expect(inferPlayState('NotPlaying')).toBe(false)
+    expect(inferPlayState('NotRunning')).toBe(false)
+    expect(inferPlayState('Not Playing')).toBe(false)
+    expect(inferPlayState('CannotPlay')).toBe(false)
+    expect(inferPlayState(null, 'NotPlaying', null)).toBe(false)
+    expect(inferPlayState(null, null, 'NotRunning')).toBe(false)
+    expect(inferPlayState({ mode: 'NotPlaying' }, null, null)).toBe(false)
+    expect(inferPlayState({ state: 'NotRunning' }, null, null)).toBe(false)
+
+    expect(inferPlayState('Play')).toBe(true)
+    expect(inferPlayState('Running')).toBe(true)
+    expect(inferPlayState('Edit')).toBe(false)
+    expect(inferPlayState({ mode: 'Play', isPlaying: true }, null, null)).toBe(true)
+    expect(inferPlayState({ mode: 'Edit', isPlaying: false }, null, null)).toBe(false)
   })
 })
