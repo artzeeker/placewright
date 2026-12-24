@@ -2,10 +2,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type {
   AgentDetection,
   AgentId,
+  ChatConfigOptionView,
   ChatEvent,
   ChangesPart,
   ChatSessionDetail,
+  ChatSessionState,
   ChatSessionSummary,
+  ChatSessionUsage,
+  PermissionAuditEntry,
   Project
 } from '@shared/contracts'
 import { agentDisplayName, isAgentId } from '@shared/contracts'
@@ -59,7 +63,104 @@ function upsertSession(
   const next = exists
     ? sessions.map((session) => (session.id === summary.id ? summary : session))
     : [summary, ...sessions]
-  return [...next].sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))
+  return sortSessions(next)
+}
+
+function sortSessions(sessions: ChatSessionSummary[]): ChatSessionSummary[] {
+  return [...sessions].sort((left, right) => {
+    if (left.pinned !== right.pinned) {
+      return left.pinned ? -1 : 1
+    }
+    const updated = right.updatedAt.localeCompare(left.updatedAt)
+    if (updated !== 0) {
+      return updated
+    }
+    return right.createdAt.localeCompare(left.createdAt)
+  })
+}
+
+function formatTokenCount(value: number): string {
+  if (value >= 1_000_000) {
+    const millions = value / 1_000_000
+    return `${millions >= 10 ? Math.round(millions) : Number(millions.toFixed(1))}m`
+  }
+  if (value >= 10_000) {
+    const thousands = value / 1_000
+    return `${thousands >= 100 ? Math.round(thousands) : Number(thousands.toFixed(1))}k`
+  }
+  return value.toLocaleString('en-US')
+}
+
+function isNumeric(value: number | null | undefined): value is number {
+  return typeof value === 'number' && Number.isFinite(value)
+}
+
+function describeUsage(usage: ChatSessionUsage | null): { text: string; title: string } | null {
+  if (!usage) {
+    return null
+  }
+  const details: string[] = []
+  if (isNumeric(usage.inputTokens)) {
+    details.push(`Input ${usage.inputTokens.toLocaleString('en-US')}`)
+  }
+  if (isNumeric(usage.outputTokens)) {
+    details.push(`Output ${usage.outputTokens.toLocaleString('en-US')}`)
+  }
+  if (isNumeric(usage.totalTokens)) {
+    details.push(`Total ${usage.totalTokens.toLocaleString('en-US')}`)
+  }
+  if (isNumeric(usage.contextUsed)) {
+    details.push(`Context ${usage.contextUsed.toLocaleString('en-US')}`)
+  }
+  if (isNumeric(usage.contextSize)) {
+    details.push(`Context size ${usage.contextSize.toLocaleString('en-US')}`)
+  }
+
+  let text: string | null = null
+  if (isNumeric(usage.contextUsed) && isNumeric(usage.contextSize) && usage.contextSize > 0) {
+    text = `${formatTokenCount(usage.contextUsed)} / ${formatTokenCount(usage.contextSize)} tokens`
+  } else if (isNumeric(usage.totalTokens)) {
+    text = `${formatTokenCount(usage.totalTokens)} tokens`
+  } else if (isNumeric(usage.inputTokens) && isNumeric(usage.outputTokens)) {
+    text = `${formatTokenCount(usage.inputTokens)} in · ${formatTokenCount(usage.outputTokens)} out tokens`
+  } else if (isNumeric(usage.inputTokens)) {
+    text = `${formatTokenCount(usage.inputTokens)} input tokens`
+  } else if (isNumeric(usage.outputTokens)) {
+    text = `${formatTokenCount(usage.outputTokens)} output tokens`
+  } else if (isNumeric(usage.contextUsed)) {
+    text = `${formatTokenCount(usage.contextUsed)} context tokens`
+  } else if (isNumeric(usage.contextSize)) {
+    text = `${formatTokenCount(usage.contextSize)} context limit`
+  }
+  if (!text) {
+    return null
+  }
+  return { text, title: details.length > 0 ? details.join(' · ') : text }
+}
+
+function auditBadge(entry: PermissionAuditEntry): {
+  label: string
+  tone: 'success' | 'danger' | 'neutral' | 'warning'
+} {
+  switch (entry.scope) {
+    case 'allow_always':
+      return { label: 'Allowed · Session', tone: 'success' }
+    case 'allow_once':
+      return { label: 'Allowed · Once', tone: 'success' }
+    case 'reject_always':
+      return { label: 'Rejected · Session', tone: 'danger' }
+    case 'reject_once':
+      return { label: 'Rejected · Once', tone: 'danger' }
+    case 'cancelled':
+      return { label: 'Cancelled', tone: 'neutral' }
+    case 'reject':
+    default:
+      return entry.decision === 'allow'
+        ? { label: 'Allowed', tone: 'success' }
+        : entry.decision === 'cancelled'
+          ? { label: 'Cancelled', tone: 'neutral' }
+          : { label: 'Rejected', tone: 'danger' }
+  }
 }
 
 function applyDelta(detail: ChatSessionDetail, partId: string, delta: string): ChatSessionDetail {
@@ -233,6 +334,17 @@ export function ChatView({
       return false
     }
   })
+  const [sessionFilter, setSessionFilter] = useState('')
+  const [renaming, setRenaming] = useState(false)
+  const [renameValue, setRenameValue] = useState('')
+  const [headerAction, setHeaderAction] = useState<'rename' | 'pin' | 'export' | null>(null)
+  const [sessionNotice, setSessionNotice] = useState<string | null>(null)
+  const [configBusyId, setConfigBusyId] = useState<string | null>(null)
+  const [auditOpen, setAuditOpen] = useState(false)
+  const [auditLoading, setAuditLoading] = useState(false)
+  const [auditEntries, setAuditEntries] = useState<PermissionAuditEntry[]>([])
+  const [auditError, setAuditError] = useState<string | null>(null)
+  const [queuedBySession, setQueuedBySession] = useState<Record<string, string[]>>({})
   const { confirm, dialog: confirmDialog } = useConfirmDialog()
 
   const selectedRef = useRef<string | null>(null)
@@ -253,6 +365,17 @@ export function ChatView({
   const draftNonceRef = useRef(0)
   const timelineRef = useRef<HTMLDivElement>(null)
   const stickToBottomRef = useRef(true)
+  const headerActionRef = useRef<'rename' | 'pin' | 'export' | null>(null)
+  const configBusyRef = useRef<string | null>(null)
+  const noticeTimerRef = useRef<number | null>(null)
+  const auditRequestRef = useRef(0)
+  const queuedRef = useRef<Record<string, string[]>>({})
+  const cancelRequestedRef = useRef<string | null>(null)
+  const turnStateRef = useRef<{
+    sessionId: string
+    state: ChatSessionState
+    error: string | null
+  } | null>(null)
 
   useEffect(() => {
     selectedRef.current = selectedSessionId
@@ -306,6 +429,15 @@ export function ChatView({
     }
   }, [studioDrawerOpen])
 
+  useEffect(() => {
+    return () => {
+      if (noticeTimerRef.current !== null) {
+        window.clearTimeout(noticeTimerRef.current)
+        noticeTimerRef.current = null
+      }
+    }
+  }, [])
+
   const clearBufferedDeltas = useCallback(() => {
     if (rafRef.current !== null) {
       cancelAnimationFrame(rafRef.current)
@@ -355,6 +487,16 @@ export function ChatView({
     sessionActionRef.current = null
     restartingRef.current = false
     creatingRef.current = false
+    headerActionRef.current = null
+    configBusyRef.current = null
+    auditRequestRef.current += 1
+    queuedRef.current = {}
+    cancelRequestedRef.current = null
+    turnStateRef.current = null
+    if (noticeTimerRef.current !== null) {
+      window.clearTimeout(noticeTimerRef.current)
+      noticeTimerRef.current = null
+    }
 
     setSessions([])
     setSelectedSessionId(null)
@@ -369,6 +511,17 @@ export function ChatView({
     setRestarting(false)
     setCreating(false)
     setSessionsLoaded(false)
+    setSessionFilter('')
+    setRenaming(false)
+    setRenameValue('')
+    setHeaderAction(null)
+    setSessionNotice(null)
+    setConfigBusyId(null)
+    setAuditOpen(false)
+    setAuditLoading(false)
+    setAuditEntries([])
+    setAuditError(null)
+    setQueuedBySession({})
 
     if (!projectId) {
       setSessionsLoaded(true)
@@ -383,12 +536,13 @@ export function ChatView({
           return
         }
         if (result.ok) {
-          setSessions(result.value)
+          const sorted = sortSessions(result.value)
+          setSessions(sorted)
           const saved = selectedSessionByProject.get(projectId)
           const nextId =
-            saved && result.value.some((session) => session.id === saved)
+            saved && sorted.some((session) => session.id === saved)
               ? saved
-              : (result.value[0]?.id ?? null)
+              : (sorted[0]?.id ?? null)
           if (nextId) {
             selectedRef.current = nextId
             selectedSessionByProject.set(projectId, nextId)
@@ -551,6 +705,12 @@ export function ChatView({
     const unsubscribe = window.placewright.chat.onEvent((event) => {
       if (event.type === 'session_removed') {
         setSessions((previous) => previous.filter((session) => session.id !== event.sessionId))
+        if (queuedRef.current[event.sessionId]) {
+          const nextQueues = { ...queuedRef.current }
+          delete nextQueues[event.sessionId]
+          queuedRef.current = nextQueues
+          setQueuedBySession(nextQueues)
+        }
         if (selectedRef.current === event.sessionId) {
           const removedProjectId = projectIdRef.current
           if (
@@ -568,6 +728,9 @@ export function ChatView({
           changeActionRef.current = null
           sessionActionRef.current = null
           restartingRef.current = false
+          headerActionRef.current = null
+          configBusyRef.current = null
+          cancelRequestedRef.current = null
           setSelectedSessionId(null)
           setDetail(null)
           setDetailLoading(false)
@@ -576,6 +739,10 @@ export function ChatView({
           setChangeAction(null)
           setSessionAction(null)
           setRestarting(false)
+          setRenaming(false)
+          setRenameValue('')
+          setHeaderAction(null)
+          setConfigBusyId(null)
         }
         return
       }
@@ -665,6 +832,16 @@ export function ChatView({
     : activeAgentName
   const agentOptions = agents.length > 0 ? agents : agent ? [agent] : []
   const guidanceBadge = !guidanceLoaded ? '…' : guidance ? 'AGENTS.md' : 'No AGENTS.md'
+  const visibleSessions = useMemo(() => {
+    const query = sessionFilter.trim().toLowerCase()
+    const sorted = sortSessions(sessions)
+    if (!query) {
+      return sorted
+    }
+    return sorted.filter((session) => session.title.toLowerCase().includes(query))
+  }, [sessions, sessionFilter])
+  const usageDisplay = describeUsage(detail?.usage ?? null)
+  const activeQueue = detail ? (queuedBySession[detail.id] ?? []) : []
 
   function handleTimelineScroll(): void {
     const element = timelineRef.current
@@ -708,6 +885,11 @@ export function ChatView({
       setChangeErrors({})
       setComposerError(null)
       setDraftOverride(null)
+      setRenaming(false)
+      setRenameValue('')
+      setHeaderAction(null)
+      headerActionRef.current = null
+      cancelRequestedRef.current = null
     } catch (caught) {
       if (projectIdRef.current === projectIdAtStart) {
         setComposerError(errorMessage(caught))
@@ -742,6 +924,9 @@ export function ChatView({
     changeActionRef.current = null
     sessionActionRef.current = null
     restartingRef.current = false
+    headerActionRef.current = null
+    configBusyRef.current = null
+    cancelRequestedRef.current = null
     setSelectedSessionId(sessionId)
     setDetail(null)
     setDetailLoading(true)
@@ -752,6 +937,11 @@ export function ChatView({
     setSessionAction(null)
     setRestarting(false)
     setDraftOverride(null)
+    setRenaming(false)
+    setRenameValue('')
+    setHeaderAction(null)
+    setConfigBusyId(null)
+    setSessionNotice(null)
   }, [])
 
   const sendText = useCallback(async (text: string): Promise<boolean> => {
@@ -785,6 +975,85 @@ export function ChatView({
     }
   }, [])
 
+  const handleQueueMessage = useCallback((text: string): void => {
+    const sessionId = selectedRef.current
+    const content = text.trim()
+    if (!sessionId || !content) {
+      return
+    }
+    const next = [...(queuedRef.current[sessionId] ?? []), content]
+    queuedRef.current = { ...queuedRef.current, [sessionId]: next }
+    setQueuedBySession(queuedRef.current)
+  }, [])
+
+  const handleRemoveQueued = useCallback((index: number): void => {
+    const sessionId = selectedRef.current
+    if (!sessionId) {
+      return
+    }
+    const current = queuedRef.current[sessionId] ?? []
+    if (index < 0 || index >= current.length) {
+      return
+    }
+    const next = current.filter((_, itemIndex) => itemIndex !== index)
+    queuedRef.current = { ...queuedRef.current, [sessionId]: next }
+    setQueuedBySession(queuedRef.current)
+  }, [])
+
+  // Drain queued follow-ups only when a turn finishes cleanly. Cancelled or
+  // failed turns keep the queue visible so the user stays in control.
+  useEffect(() => {
+    const sessionId = detail?.id ?? null
+    const state = detail?.state ?? null
+    const previous = turnStateRef.current
+    if (sessionId && state) {
+      turnStateRef.current = { sessionId, state, error: detail?.error ?? null }
+    } else {
+      turnStateRef.current = null
+    }
+    if (!sessionId || !state) {
+      return
+    }
+    if (state === 'running' && previous?.state !== 'cancelling') {
+      cancelRequestedRef.current = null
+    }
+    if (state === 'error') {
+      cancelRequestedRef.current = null
+    }
+    if (!previous || previous.sessionId !== sessionId) {
+      return
+    }
+    const finishedTurn = previous.state === 'running' || previous.state === 'cancelling'
+    if (!finishedTurn || state !== 'ready') {
+      return
+    }
+    const cancelled = cancelRequestedRef.current === sessionId || previous.state === 'cancelling'
+    cancelRequestedRef.current = null
+    if (cancelled || Boolean(detail?.error)) {
+      return
+    }
+    const current = queuedRef.current[sessionId] ?? []
+    if (current.length === 0) {
+      return
+    }
+    const [next, ...rest] = current
+    if (!next || !next.trim()) {
+      return
+    }
+    queuedRef.current = { ...queuedRef.current, [sessionId]: rest }
+    setQueuedBySession(queuedRef.current)
+    void sendText(next).then((accepted) => {
+      if (accepted) {
+        return
+      }
+      queuedRef.current = {
+        ...queuedRef.current,
+        [sessionId]: [next, ...(queuedRef.current[sessionId] ?? [])]
+      }
+      setQueuedBySession(queuedRef.current)
+    })
+  }, [detail, sendText])
+
   const handleCancel = useCallback(async (): Promise<void> => {
     const current = detailRef.current
     if (!current || stoppingRef.current) {
@@ -792,6 +1061,7 @@ export function ChatView({
     }
     const sessionId = current.id
     const projectIdAtStart = projectIdRef.current
+    cancelRequestedRef.current = sessionId
     stoppingRef.current = true
     setStopping(true)
     setComposerError(null)
@@ -1063,6 +1333,12 @@ export function ChatView({
         return
       }
       setSessions((previous) => previous.filter((session) => session.id !== sessionId))
+      if (queuedRef.current[sessionId]) {
+        const nextQueues = { ...queuedRef.current }
+        delete nextQueues[sessionId]
+        queuedRef.current = nextQueues
+        setQueuedBySession(nextQueues)
+      }
       if (selectedSessionByProject.get(projectIdAtStart) === sessionId) {
         selectedSessionByProject.delete(projectIdAtStart)
       }
@@ -1076,6 +1352,9 @@ export function ChatView({
       pendingPermissionIdRef.current = null
       changeActionRef.current = null
       restartingRef.current = false
+      headerActionRef.current = null
+      configBusyRef.current = null
+      cancelRequestedRef.current = null
       setSelectedSessionId(null)
       setDetail(null)
       setDetailLoading(false)
@@ -1083,6 +1362,10 @@ export function ChatView({
       setPendingPermissionId(null)
       setChangeAction(null)
       setRestarting(false)
+      setRenaming(false)
+      setRenameValue('')
+      setHeaderAction(null)
+      setConfigBusyId(null)
     } catch (caught) {
       if (selectedRef.current === sessionId && projectIdRef.current === projectIdAtStart) {
         setComposerError(errorMessage(caught))
@@ -1115,6 +1398,216 @@ export function ChatView({
   )
 
   const handleDismissError = useCallback(() => setComposerError(null), [])
+
+  function showSessionNotice(message: string): void {
+    setSessionNotice(message)
+    if (noticeTimerRef.current !== null) {
+      window.clearTimeout(noticeTimerRef.current)
+    }
+    noticeTimerRef.current = window.setTimeout(() => {
+      noticeTimerRef.current = null
+      setSessionNotice(null)
+    }, 6000)
+  }
+
+  function beginHeaderAction(action: 'rename' | 'pin' | 'export'): boolean {
+    if (headerActionRef.current) {
+      return false
+    }
+    headerActionRef.current = action
+    setHeaderAction(action)
+    return true
+  }
+
+  function endHeaderAction(action: 'rename' | 'pin' | 'export'): void {
+    if (headerActionRef.current === action) {
+      headerActionRef.current = null
+      setHeaderAction(null)
+    }
+  }
+
+  async function handleConfigChange(option: ChatConfigOptionView, value: string): Promise<void> {
+    const current = detailRef.current
+    if (!current || configBusyRef.current || value === option.currentValue) {
+      return
+    }
+    const sessionId = current.id
+    const projectIdAtStart = projectIdRef.current
+    configBusyRef.current = option.id
+    setConfigBusyId(option.id)
+    setComposerError(null)
+    try {
+      const result = await window.placewright.chat.setConfigOption(sessionId, option.id, value)
+      if (selectedRef.current !== sessionId || projectIdRef.current !== projectIdAtStart) {
+        return
+      }
+      if (!result.ok) {
+        setComposerError(result.error)
+        return
+      }
+      const updated = result.value
+      detailRef.current = updated
+      setDetail(updated)
+      setSessions((previous) => upsertSession(previous, toSummary(updated)))
+    } catch (caught) {
+      if (selectedRef.current === sessionId && projectIdRef.current === projectIdAtStart) {
+        setComposerError(errorMessage(caught))
+      }
+    } finally {
+      configBusyRef.current = null
+      setConfigBusyId(null)
+    }
+  }
+
+  function handleStartRename(): void {
+    const current = detailRef.current
+    if (!current || headerActionRef.current) {
+      return
+    }
+    setRenameValue(current.title)
+    setRenaming(true)
+  }
+
+  async function handleSubmitRename(): Promise<void> {
+    const current = detailRef.current
+    if (!current || !beginHeaderAction('rename')) {
+      return
+    }
+    const trimmed = renameValue.trim()
+    if (!trimmed || trimmed === current.title) {
+      setRenaming(false)
+      endHeaderAction('rename')
+      return
+    }
+    const sessionId = current.id
+    const projectIdAtStart = projectIdRef.current
+    setComposerError(null)
+    try {
+      const result = await window.placewright.chat.renameSession(sessionId, trimmed)
+      if (selectedRef.current !== sessionId || projectIdRef.current !== projectIdAtStart) {
+        return
+      }
+      if (!result.ok) {
+        setComposerError(result.error)
+        return
+      }
+      const summary = result.value
+      setSessions((previous) => upsertSession(previous, summary))
+      setDetail((previous) =>
+        previous && previous.id === summary.id ? { ...previous, ...summary } : previous
+      )
+      setRenaming(false)
+      showSessionNotice(`Renamed to "${summary.title}".`)
+    } catch (caught) {
+      if (selectedRef.current === sessionId && projectIdRef.current === projectIdAtStart) {
+        setComposerError(errorMessage(caught))
+      }
+    } finally {
+      endHeaderAction('rename')
+    }
+  }
+
+  async function handleTogglePin(): Promise<void> {
+    const current = detailRef.current
+    if (!current || !beginHeaderAction('pin')) {
+      return
+    }
+    const sessionId = current.id
+    const projectIdAtStart = projectIdRef.current
+    const nextPinned = !current.pinned
+    setComposerError(null)
+    try {
+      const result = await window.placewright.chat.setSessionPinned(sessionId, nextPinned)
+      if (selectedRef.current !== sessionId || projectIdRef.current !== projectIdAtStart) {
+        return
+      }
+      if (!result.ok) {
+        setComposerError(result.error)
+        return
+      }
+      const summary = result.value
+      setSessions((previous) => upsertSession(previous, summary))
+      setDetail((previous) =>
+        previous && previous.id === summary.id ? { ...previous, ...summary } : previous
+      )
+      showSessionNotice(summary.pinned ? 'Chat pinned to top.' : 'Chat unpinned.')
+    } catch (caught) {
+      if (selectedRef.current === sessionId && projectIdRef.current === projectIdAtStart) {
+        setComposerError(errorMessage(caught))
+      }
+    } finally {
+      endHeaderAction('pin')
+    }
+  }
+
+  async function handleExportSession(): Promise<void> {
+    const current = detailRef.current
+    if (!current || !beginHeaderAction('export')) {
+      return
+    }
+    const sessionId = current.id
+    const projectIdAtStart = projectIdRef.current
+    setComposerError(null)
+    try {
+      const result = await window.placewright.chat.exportSession(sessionId)
+      if (selectedRef.current !== sessionId || projectIdRef.current !== projectIdAtStart) {
+        return
+      }
+      if (!result.ok) {
+        setComposerError(result.error)
+        return
+      }
+      if (result.value.saved && result.value.path) {
+        showSessionNotice(`Exported to ${result.value.path}`)
+      } else {
+        showSessionNotice('Export cancelled.')
+      }
+    } catch (caught) {
+      if (selectedRef.current === sessionId && projectIdRef.current === projectIdAtStart) {
+        setComposerError(errorMessage(caught))
+      }
+    } finally {
+      endHeaderAction('export')
+    }
+  }
+
+  async function loadPermissionAudit(projectIdToLoad: string): Promise<void> {
+    if (!projectIdToLoad) {
+      return
+    }
+    const requestId = auditRequestRef.current + 1
+    auditRequestRef.current = requestId
+    setAuditLoading(true)
+    setAuditError(null)
+    try {
+      const result = await window.placewright.chat.listPermissionAudit(projectIdToLoad, 100)
+      if (auditRequestRef.current !== requestId || projectIdRef.current !== projectIdToLoad) {
+        return
+      }
+      if (result.ok) {
+        setAuditEntries(result.value)
+      } else {
+        setAuditError(result.error)
+      }
+    } catch (caught) {
+      if (auditRequestRef.current === requestId && projectIdRef.current === projectIdToLoad) {
+        setAuditError(errorMessage(caught))
+      }
+    } finally {
+      if (auditRequestRef.current === requestId && projectIdRef.current === projectIdToLoad) {
+        setAuditLoading(false)
+      }
+    }
+  }
+
+  function handleToggleAudit(): void {
+    if (auditOpen) {
+      setAuditOpen(false)
+      return
+    }
+    setAuditOpen(true)
+    void loadPermissionAudit(projectId)
+  }
 
   const handleToggleStudioDrawer = useCallback(() => {
     setStudioDrawerOpen((open) => !open)
@@ -1216,6 +1709,21 @@ export function ChatView({
           {activeProject && activeProject.exists ? (
             <button
               type="button"
+              className={`btn btn--secondary btn--small chat-audit-toggle ${
+                auditOpen ? 'is-active' : ''
+              }`}
+              aria-label="Audit"
+              aria-expanded={auditOpen}
+              title="Review past permission decisions"
+              onClick={handleToggleAudit}
+            >
+              <Icon name="shield" size={15} />
+              <span>Audit</span>
+            </button>
+          ) : null}
+          {activeProject && activeProject.exists ? (
+            <button
+              type="button"
               className={`btn btn--secondary btn--small chat-studio-toggle ${
                 studioDrawerOpen ? 'is-active' : ''
               }`}
@@ -1292,6 +1800,92 @@ export function ChatView({
               {guidanceError ??
                 'No AGENTS.md found in this project. Add AGENTS.md to give the agent project-specific guidance.'}
             </p>
+          )}
+        </section>
+      ) : null}
+
+      {auditOpen && activeProject && activeProject.exists ? (
+        <section
+          className="chat-audit-panel card"
+          aria-label="Permission audit"
+          data-testid="permission-audit-panel"
+        >
+          <div className="chat-audit-panel__head">
+            <div className="chat-audit-panel__titles">
+              <p className="eyebrow">Permission audit</p>
+              <h2>Recent decisions</h2>
+              <p className="chat-audit-panel__sub">
+                {auditEntries.length} recorded decision{auditEntries.length === 1 ? '' : 's'} for{' '}
+                {activeProjectLabel}
+              </p>
+            </div>
+            <div className="chat-audit-panel__actions">
+              <button
+                type="button"
+                className="btn btn--secondary btn--small"
+                onClick={() => void loadPermissionAudit(projectId)}
+                disabled={auditLoading}
+                aria-busy={auditLoading}
+              >
+                <Icon name="refresh" size={14} />
+                Refresh
+              </button>
+              <button
+                type="button"
+                className="btn btn--ghost btn--small"
+                onClick={() => setAuditOpen(false)}
+              >
+                Close
+              </button>
+            </div>
+          </div>
+          {auditLoading && auditEntries.length === 0 ? (
+            <p className="chat-audit-panel__empty">Loading permission audit…</p>
+          ) : auditError ? (
+            <p className="chat-audit-panel__empty chat-audit-panel__empty--error" role="alert">
+              {auditError}
+            </p>
+          ) : auditEntries.length === 0 ? (
+            <p className="chat-audit-panel__empty">
+              No permission decisions recorded yet. Approvals and rejections will appear here.
+            </p>
+          ) : (
+            <div className="chat-audit-panel__table-wrap">
+              <table className="chat-audit-table">
+                <thead>
+                  <tr>
+                    <th scope="col">Title</th>
+                    <th scope="col">Decision</th>
+                    <th scope="col">Option chosen</th>
+                    <th scope="col">When</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {auditEntries.map((entry) => {
+                    const badge = auditBadge(entry)
+                    return (
+                      <tr key={entry.id}>
+                        <td className="chat-audit-table__title" title={entry.title}>
+                          {entry.title}
+                        </td>
+                        <td>
+                          <StatusPill tone={badge.tone}>{badge.label}</StatusPill>
+                        </td>
+                        <td className="chat-audit-table__option">
+                          {entry.selectedOptionName ?? '—'}
+                        </td>
+                        <td
+                          className="chat-audit-table__time"
+                          title={new Date(entry.createdAt).toLocaleString()}
+                        >
+                          {formatRelativeTime(entry.createdAt)}
+                        </td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
+            </div>
           )}
         </section>
       ) : null}
@@ -1384,29 +1978,51 @@ export function ChatView({
           <aside className="chat-sessions card" aria-label="Chat sessions">
             <div className="chat-sessions__head">
               <span>Chats</span>
-              <span className="chat-sessions__count">{sessions.length}</span>
+              <span className="chat-sessions__count">{visibleSessions.length}</span>
+            </div>
+            <div className="chat-sessions__filter">
+              <Icon name="search" size={13} />
+              <input
+                type="search"
+                className="chat-sessions__filter-input"
+                placeholder="Filter chats…"
+                aria-label="Filter chats"
+                value={sessionFilter}
+                onChange={(event) => setSessionFilter(event.target.value)}
+              />
             </div>
             <div className="chat-sessions__list">
-              {sessions.map((session) => (
-                <button
-                  key={session.id}
-                  type="button"
-                  className={`chat-session ${session.id === selectedSessionId ? 'is-active' : ''}`}
-                  aria-current={session.id === selectedSessionId ? 'true' : undefined}
-                  onClick={() => handleSelectSession(session.id)}
-                >
-                  <div className="chat-session__title-row">
-                    <span
-                      className={`status-dot status-dot--${chatStateTone(session.state)}`}
-                      aria-hidden="true"
-                    />
-                    <span className="chat-session__title">{session.title}</span>
-                  </div>
-                  <div className="chat-session__meta">
-                    {chatStateLabel(session.state)} · {formatRelativeTime(session.updatedAt)}
-                  </div>
-                </button>
-              ))}
+              {visibleSessions.length === 0 ? (
+                <p className="chat-sessions__empty">
+                  No chats match &ldquo;{sessionFilter.trim()}&rdquo;.
+                </p>
+              ) : (
+                visibleSessions.map((session) => (
+                  <button
+                    key={session.id}
+                    type="button"
+                    className={`chat-session ${session.id === selectedSessionId ? 'is-active' : ''}`}
+                    aria-current={session.id === selectedSessionId ? 'true' : undefined}
+                    onClick={() => handleSelectSession(session.id)}
+                  >
+                    <div className="chat-session__title-row">
+                      <span
+                        className={`status-dot status-dot--${chatStateTone(session.state)}`}
+                        aria-hidden="true"
+                      />
+                      <span className="chat-session__title">{session.title}</span>
+                      {session.pinned ? (
+                        <span className="chat-session__pin" title="Pinned chat">
+                          Pinned
+                        </span>
+                      ) : null}
+                    </div>
+                    <div className="chat-session__meta">
+                      {chatStateLabel(session.state)} · {formatRelativeTime(session.updatedAt)}
+                    </div>
+                  </button>
+                ))
+              )}
             </div>
           </aside>
 
@@ -1420,7 +2036,38 @@ export function ChatView({
               <>
                 <div className="chat-panel__head">
                   <div className="chat-panel__titles">
-                    <h2>{detail.title}</h2>
+                    {renaming ? (
+                      <div className="chat-rename">
+                        <input
+                          type="text"
+                          className="chat-rename__input"
+                          aria-label="Chat title"
+                          value={renameValue}
+                          autoFocus
+                          maxLength={200}
+                          disabled={headerAction === 'rename'}
+                          onChange={(event) => setRenameValue(event.target.value)}
+                          onFocus={(event) => event.currentTarget.select()}
+                          onKeyDown={(event) => {
+                            if (event.key === 'Enter') {
+                              event.preventDefault()
+                              void handleSubmitRename()
+                            } else if (event.key === 'Escape') {
+                              event.preventDefault()
+                              setRenaming(false)
+                              setRenameValue(detail.title)
+                            }
+                          }}
+                          onBlur={() => {
+                            if (headerActionRef.current !== 'rename') {
+                              setRenaming(false)
+                            }
+                          }}
+                        />
+                      </div>
+                    ) : (
+                      <h2>{detail.title}</h2>
+                    )}
                     <div className="chat-panel__sub">
                       <StatusPill tone={chatStateTone(detail.state)} dot>
                         {chatStateLabel(detail.state)}
@@ -1429,8 +2076,81 @@ export function ChatView({
                         {activeProject.name} · {activeProject.path}
                       </span>
                     </div>
+                    {detail.configOptions.length > 0 || usageDisplay ? (
+                      <div className="chat-panel__controls" data-testid="chat-controls">
+                        {detail.configOptions.map((option) => (
+                          <label
+                            key={option.id}
+                            className="chat-config"
+                            title={
+                              option.category ? `${option.category} · ${option.name}` : option.name
+                            }
+                          >
+                            <span className="chat-config__label">{option.name}</span>
+                            <select
+                              className="chat-config__select"
+                              aria-label={option.name}
+                              value={option.currentValue}
+                              disabled={configBusyId !== null}
+                              onChange={(event) =>
+                                void handleConfigChange(option, event.target.value)
+                              }
+                            >
+                              {option.options.some(
+                                (choice) => choice.value === option.currentValue
+                              ) ? null : (
+                                <option value={option.currentValue}>{option.currentValue}</option>
+                              )}
+                              {option.options.map((choice) => (
+                                <option key={choice.value} value={choice.value}>
+                                  {choice.name}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                        ))}
+                        {usageDisplay ? (
+                          <span
+                            className="chat-usage"
+                            data-testid="usage-chip"
+                            title={usageDisplay.title}
+                          >
+                            {usageDisplay.text}
+                          </span>
+                        ) : null}
+                      </div>
+                    ) : null}
                   </div>
                   <div className="chat-panel__actions">
+                    {!renaming ? (
+                      <button
+                        type="button"
+                        className="btn btn--ghost btn--small"
+                        onClick={handleStartRename}
+                        disabled={headerAction !== null || sessionAction !== null}
+                        title="Rename this chat"
+                      >
+                        Rename
+                      </button>
+                    ) : null}
+                    <button
+                      type="button"
+                      className="btn btn--ghost btn--small"
+                      onClick={() => void handleTogglePin()}
+                      disabled={headerAction !== null || sessionAction !== null}
+                      title={detail.pinned ? 'Unpin this chat' : 'Pin this chat to the top'}
+                    >
+                      {detail.pinned ? 'Unpin' : 'Pin'}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn--ghost btn--small"
+                      onClick={() => void handleExportSession()}
+                      disabled={headerAction !== null || sessionAction !== null}
+                      title="Export this chat as Markdown"
+                    >
+                      {headerAction === 'export' ? 'Exporting…' : 'Export'}
+                    </button>
                     <button
                       type="button"
                       className="btn btn--secondary btn--small"
@@ -1452,6 +2172,13 @@ export function ChatView({
                     </button>
                   </div>
                 </div>
+
+                {sessionNotice ? (
+                  <div className="chat-quiet-notice" role="status">
+                    <Icon name="check" size={14} />
+                    <span>{sessionNotice}</span>
+                  </div>
+                ) : null}
 
                 {detail.state === 'detached' ? (
                   <div className="chat-history-banner chat-history-banner--reconnect">
@@ -1571,7 +2298,10 @@ export function ChatView({
                   stopping={stopping}
                   error={composerError}
                   draftOverride={draftOverride}
+                  queued={activeQueue}
                   onSend={sendText}
+                  onQueue={handleQueueMessage}
+                  onRemoveQueued={handleRemoveQueued}
                   onCancel={handleCancel}
                   onDismissError={handleDismissError}
                 />

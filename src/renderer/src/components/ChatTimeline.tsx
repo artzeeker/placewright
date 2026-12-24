@@ -6,6 +6,7 @@ import type {
   ChatSessionState,
   ErrorPart,
   PermissionPart,
+  PlanPart,
   StudioCockpitStatus,
   ThinkingPart,
   TimelinePart,
@@ -149,6 +150,67 @@ const ThinkingCard = memo(function ThinkingCard({ part }: { part: ThinkingPart }
       </summary>
       <div className="chat-thinking__body">{part.text}</div>
     </details>
+  )
+})
+
+type PlanStatusKey = 'completed' | 'in_progress' | 'pending'
+
+function planStatusKey(status: string): PlanStatusKey {
+  if (status === 'completed' || status === 'in_progress') {
+    return status
+  }
+  return 'pending'
+}
+
+function planStatusLabel(status: PlanStatusKey): string {
+  switch (status) {
+    case 'completed':
+      return 'Completed'
+    case 'in_progress':
+      return 'In progress'
+    default:
+      return 'Pending'
+  }
+}
+
+const PlanCard = memo(function PlanCard({ part }: { part: PlanPart }) {
+  const total = part.entries.length
+  const completed = part.entries.filter((entry) => entry.status === 'completed').length
+
+  return (
+    <section className="chat-plan" data-testid="plan-card" aria-label="Plan">
+      <div className="chat-plan__head">
+        <div className="chat-plan__title">Plan</div>
+        <span className="chat-plan__progress">
+          {completed} / {total} completed
+        </span>
+      </div>
+      {total === 0 ? (
+        <p className="chat-plan__empty">No plan entries yet.</p>
+      ) : (
+        <ol className="chat-plan__entries">
+          {part.entries.map((entry, index) => {
+            const status = planStatusKey(entry.status)
+            const priority = entry.priority?.trim()
+            return (
+              <li
+                key={`${part.id}:${index}`}
+                className={`chat-plan__entry chat-plan__entry--${status}`}
+              >
+                <span
+                  className={`chat-plan__dot chat-plan__dot--${status}`}
+                  role="img"
+                  aria-label={planStatusLabel(status)}
+                  title={planStatusLabel(status)}
+                />
+                <span className="chat-plan__content">{entry.content}</span>
+                {priority ? <span className="chat-plan__priority">{priority}</span> : null}
+              </li>
+            )
+          })}
+        </ol>
+      )}
+    </section>
   )
 })
 
@@ -727,6 +789,8 @@ export const ChatTimeline = memo(function ChatTimeline({
             return <AgentMessage key={part.id} part={part} agentName={agentName} />
           case 'thinking':
             return <ThinkingCard key={part.id} part={part} />
+          case 'plan':
+            return <PlanCard key={part.id} part={part} />
           case 'tool_call':
             return <ToolCallCard key={part.id} part={part} />
           case 'permission':

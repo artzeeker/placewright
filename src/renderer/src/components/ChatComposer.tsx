@@ -120,9 +120,17 @@ interface ChatComposerProps {
   stopping: boolean
   error: string | null
   draftOverride?: DraftOverride | null
+  queued: string[]
   onSend: (text: string) => Promise<boolean>
+  onQueue: (text: string) => void
+  onRemoveQueued: (index: number) => void
   onCancel: () => void
   onDismissError: () => void
+}
+
+function previewQueued(message: string): string {
+  const normalized = message.replace(/\s+/g, ' ').trim()
+  return normalized.length > 80 ? `${normalized.slice(0, 79)}…` : normalized
 }
 
 function placeholderFor(state: ChatSessionState, agentName: string): string {
@@ -134,7 +142,7 @@ function placeholderFor(state: ChatSessionState, agentName: string): string {
     case 'error':
       return 'Agent disconnected — reconnect or create a new chat'
     case 'running':
-      return 'Agent is working…'
+      return `Agent is working — queue a follow-up for ${agentName}…`
     default:
       return 'Connecting to the agent…'
   }
@@ -151,7 +159,10 @@ export const ChatComposer = memo(function ChatComposer({
   stopping,
   error,
   draftOverride = null,
+  queued,
   onSend,
+  onQueue,
+  onRemoveQueued,
   onCancel,
   onDismissError
 }: ChatComposerProps) {
@@ -261,8 +272,9 @@ export const ChatComposer = memo(function ChatComposer({
     filteredFiles.length === 0 ? 0 : Math.min(mentionIndex, filteredFiles.length - 1)
 
   const isRunning = state === 'running' || state === 'cancelling'
-  const canType = projectPath !== null && state === 'ready' && !sending
-  const canSend = canType && input.trim().length > 0
+  const canType = projectPath !== null && ((state === 'ready' && !sending) || state === 'running')
+  const canSend = canType && state === 'ready' && input.trim().length > 0
+  const canQueue = canType && state === 'running' && input.trim().length > 0
 
   function showToolHint(message: string): void {
     setToolHint(message)
@@ -449,7 +461,7 @@ export const ChatComposer = memo(function ChatComposer({
 
   async function handleSend(): Promise<void> {
     const content = input.trim()
-    if (!content || !canType || submitLockRef.current) {
+    if (!content || !canSend || submitLockRef.current) {
       return
     }
     submitLockRef.current = true
@@ -464,6 +476,19 @@ export const ChatComposer = memo(function ChatComposer({
     } finally {
       submitLockRef.current = false
     }
+  }
+
+  function handleQueue(): void {
+    const content = input.trim()
+    if (!content || !canQueue) {
+      return
+    }
+    onQueue(content)
+    setInput('')
+    setChatDraft(sessionId, '')
+    setMention(null)
+    setMentionIndex(0)
+    requestAnimationFrame(() => textareaRef.current?.focus())
   }
 
   function handleKeyDown(event: ReactKeyboardEvent<HTMLTextAreaElement>): void {
@@ -499,7 +524,11 @@ export const ChatComposer = memo(function ChatComposer({
     }
     if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
       event.preventDefault()
-      if (canSend) {
+      if (state === 'running') {
+        if (canQueue) {
+          handleQueue()
+        }
+      } else if (canSend) {
         void handleSend()
       }
     }
@@ -514,6 +543,31 @@ export const ChatComposer = memo(function ChatComposer({
           <button type="button" aria-label="Dismiss error" onClick={onDismissError}>
             <Icon name="close" size={13} />
           </button>
+        </div>
+      ) : null}
+      {queued.length > 0 ? (
+        <div className="chat-queue" data-testid="queued-messages" aria-label="Queued messages">
+          <div className="chat-queue__list">
+            {queued.map((message, index) => (
+              <span
+                className="chat-queue__pill"
+                data-testid="queued-message"
+                key={`${index}:${message}`}
+              >
+                <span className="chat-queue__preview" title={message}>
+                  {index === 0 ? 'Queued next: ' : 'Queued: '}"{previewQueued(message)}"
+                </span>
+                <button
+                  type="button"
+                  className="chat-queue__remove"
+                  title="Remove queued message"
+                  onClick={() => onRemoveQueued(index)}
+                >
+                  Remove
+                </button>
+              </span>
+            ))}
+          </div>
         </div>
       ) : null}
       {mention ? (
@@ -568,7 +622,28 @@ export const ChatComposer = memo(function ChatComposer({
           disabled={!canType}
           aria-label={`Message ${agentName}`}
         />
-        {isRunning ? (
+        {state === 'running' ? (
+          <>
+            <button
+              type="button"
+              className="btn btn--primary chat-composer__send chat-composer__queue"
+              onClick={handleQueue}
+              disabled={!canQueue}
+            >
+              <Icon name="plus" size={14} />
+              Queue
+            </button>
+            <button
+              type="button"
+              className="btn btn--secondary chat-composer__send"
+              onClick={onCancel}
+              disabled={stopping}
+            >
+              <Icon name="stop" size={14} />
+              Stop
+            </button>
+          </>
+        ) : isRunning ? (
           <button
             type="button"
             className="btn btn--secondary chat-composer__send"
@@ -636,7 +711,7 @@ export const ChatComposer = memo(function ChatComposer({
         ) : state === 'error' ? (
           'Agent disconnected — reconnect or create a new chat to continue.'
         ) : state === 'running' ? (
-          'Agent is working. Stop cancels the current turn.'
+          'Agent is working. Queue a follow-up or Stop to cancel the current turn.'
         ) : state === 'starting' ? (
           `Starting ${agentName}…`
         ) : state === 'cancelling' ? (
