@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type {
   ChangeFileEntry,
   ChangesPart,
@@ -8,6 +8,7 @@ import type {
 import { Icon } from './Icon'
 import { SideBySideDiff } from './SideBySideDiff'
 import { StatusPill } from './StatusPill'
+import { useConfirmDialog } from './ConfirmDialog'
 import {
   changeDecisionLabel,
   changeDecisionTone,
@@ -28,44 +29,34 @@ interface SelectedFile {
   path: string
 }
 
+interface SessionMeta {
+  title: string
+  state: ChatSessionState
+}
+
 interface ReviewPanelProps {
   project: Project
   onGoChat: () => void
+  onFilesChanged?: () => void
+  onOpenInEditor?: (relativePath: string) => void
+}
+
+function sortEntries(entries: ReviewEntry[]): ReviewEntry[] {
+  return [...entries].sort((left, right) =>
+    right.part.createdAt.localeCompare(left.part.createdAt)
+  )
 }
 
 async function fetchReviewEntries(projectId: string): Promise<ReviewEntry[]> {
-  const sessionsResult = await window.placewright.chat.listSessions(projectId)
-  if (!sessionsResult.ok) {
-    throw new Error(sessionsResult.error)
+  const result = await window.placewright.chat.listChanges(projectId)
+  if (!result.ok) {
+    throw new Error(result.error)
   }
-
-  const details = await Promise.all(
-    sessionsResult.value.map((session) => window.placewright.chat.getSession(session.id))
-  )
-  const entries: ReviewEntry[] = []
-  for (const detailResult of details) {
-    if (!detailResult.ok) {
-      throw new Error(detailResult.error)
-    }
-    const detail = detailResult.value
-    for (const part of detail.parts) {
-      if (part.kind === 'changes') {
-        entries.push({
-          sessionId: detail.id,
-          sessionTitle: detail.title,
-          sessionState: detail.state,
-          part
-        })
-      }
-    }
-  }
-
-  entries.sort((left, right) => right.part.createdAt.localeCompare(left.part.createdAt))
-  return entries
+  return sortEntries(result.value)
 }
 
 function sessionIsRunning(state: ChatSessionState): boolean {
-  return state !== 'ready' && state !== 'detached'
+  return state === 'starting' || state === 'running' || state === 'cancelling'
 }
 
 function revertConfirmation(targets: ChangeFileEntry[], singlePath: string | null): string {
@@ -82,7 +73,9 @@ function revertConfirmation(targets: ChangeFileEntry[], singlePath: string | nul
 
 export function ReviewPanel({
   project,
-  onGoChat
+  onGoChat,
+  onFilesChanged,
+  onOpenInEditor
 }: ReviewPanelProps): React.JSX.Element {
   const [entries, setEntries] = useState<ReviewEntry[]>([])
   const [selected, setSelected] = useState<SelectedFile | null>(null)
@@ -92,18 +85,123 @@ export function ReviewPanel({
   const [busyKey, setBusyKey] = useState<string | null>(null)
   const [refreshTick, setRefreshTick] = useState(0)
 
+  const { confirm, dialog } = useConfirmDialog()
+  const projectIdRef = useRef(project.id)
+  projectIdRef.current = project.id
+  const lastFetchProjectRef = useRef<string | null>(null)
+  const sessionMetaRef = useRef<Map<string, SessionMeta>>(new Map())
+  const onFilesChangedRef = useRef(onFilesChanged)
+  onFilesChangedRef.current = onFilesChanged
+
+  // Single push subscription: patch session metadata and change parts in place
+  // instead of refetching the whole list on every accept/revert or turn update.
   useEffect(() => {
     return window.placewright.chat.onEvent((event) => {
+      const currentProjectId = projectIdRef.current
+      if (event.type === 'session_updated') {
+        const session = event.session
+        if (session.projectId !== currentProjectId) {
+          return
+        }
+        sessionMetaRef.current.set(session.id, {
+          title: session.title,
+          state: session.state
+        })
+        setEntries((previous) => {
+          let changed = false
+          const next = previous.map((entry) => {
+            if (entry.sessionId !== session.id) {
+              return entry
+            }
+            if (
+              entry.sessionTitle === session.title &&
+              entry.sessionState === session.state
+            ) {
+              return entry
+            }
+            changed = true
+            return {
+              ...entry,
+              sessionTitle: session.title,
+              sessionState: session.state
+            }
+          })
+          return changed ? next : previous
+        })
+        return
+      }
+
+      if (event.type === 'session_removed') {
+        sessionMetaRef.current.delete(event.sessionId)
+        setEntries((previous) => {
+          const next = previous.filter((entry) => entry.sessionId !== event.sessionId)
+          return next.length === previous.length ? previous : next
+        })
+        setSelected((previous) =>
+          previous?.sessionId === event.sessionId ? null : previous
+        )
+        return
+      }
+
       if (
         (event.type === 'part_created' || event.type === 'part_updated') &&
         event.part.kind === 'changes'
       ) {
-        setRefreshTick((tick) => tick + 1)
+        const sessionId = event.sessionId
+        const part = event.part
+        const meta = sessionMetaRef.current.get(sessionId)
+        if (!meta) {
+          // Unknown session (e.g. a brand new turn started after this panel
+          // mounted): fall back to one refresh so it can be discovered.
+          setRefreshTick((tick) => tick + 1)
+          return
+        }
+        setEntries((previous) => {
+          const index = previous.findIndex(
+            (entry) => entry.sessionId === sessionId && entry.part.id === part.id
+          )
+          if (index >= 0) {
+            const existing = previous[index]
+            if (
+              existing.part === part &&
+              existing.sessionTitle === meta.title &&
+              existing.sessionState === meta.state
+            ) {
+              return previous
+            }
+            const next = previous.slice()
+            next[index] = {
+              ...existing,
+              part,
+              sessionTitle: meta.title,
+              sessionState: meta.state
+            }
+            return sortEntries(next)
+          }
+          return sortEntries([
+            ...previous,
+            {
+              sessionId,
+              sessionTitle: meta.title,
+              sessionState: meta.state,
+              part
+            }
+          ])
+        })
       }
     })
   }, [])
 
   useEffect(() => {
+    if (lastFetchProjectRef.current !== project.id) {
+      lastFetchProjectRef.current = project.id
+      sessionMetaRef.current.clear()
+      setEntries([])
+      setSelected(null)
+      setError(null)
+      setActionError(null)
+      setBusyKey(null)
+    }
     let cancelled = false
     setLoading(true)
     setError(null)
@@ -111,7 +209,18 @@ export function ReviewPanel({
     void (async () => {
       try {
         const next = await fetchReviewEntries(project.id)
-        if (cancelled) return
+        if (cancelled) {
+          return
+        }
+        const meta = sessionMetaRef.current
+        for (const entry of next) {
+          if (!meta.has(entry.sessionId)) {
+            meta.set(entry.sessionId, {
+              title: entry.sessionTitle,
+              state: entry.sessionState
+            })
+          }
+        }
         setEntries(next)
         setSelected((previous) => {
           if (
@@ -161,7 +270,9 @@ export function ReviewPanel({
         : undefined,
     [entries, selected]
   )
-  const selectedFile = selectedEntry?.part.files.find((file) => file.path === selected?.path)
+  const selectedFile = selectedEntry?.part.files.find(
+    (file) => file.path === selected?.path
+  )
   const selectedLocked = selectedEntry ? sessionIsRunning(selectedEntry.sessionState) : false
 
   async function handleDecide(
@@ -169,7 +280,7 @@ export function ReviewPanel({
     action: 'accept' | 'revert',
     singlePath: string | null
   ): Promise<void> {
-    if (busyKey || sessionIsRunning(entry.sessionState)) {
+    if (busyKey !== null || sessionIsRunning(entry.sessionState)) {
       return
     }
     const pendingFiles = entry.part.files.filter((file) => file.decision === 'pending')
@@ -181,11 +292,21 @@ export function ReviewPanel({
       return
     }
     if (action === 'revert') {
-      if (!window.confirm(revertConfirmation(targets, singlePath))) {
+      const confirmed = await confirm({
+        title: singlePath === null ? 'Revert changes?' : 'Revert file?',
+        message: revertConfirmation(targets, singlePath),
+        confirmLabel: 'Revert',
+        tone: 'danger'
+      })
+      if (!confirmed) {
         return
       }
     }
 
+    const projectIdAtStart = project.id
+    if (projectIdRef.current !== projectIdAtStart) {
+      return
+    }
     setBusyKey(`${entry.part.id}:${action}:${singlePath ?? '*'}`)
     setActionError(null)
     try {
@@ -195,22 +316,36 @@ export function ReviewPanel({
         action,
         singlePath === null ? null : [singlePath]
       )
+      if (projectIdRef.current !== projectIdAtStart) {
+        return
+      }
       if (!result.ok) {
         setActionError(result.error)
         return
       }
       const updated = result.value
-      setEntries((previous) =>
-        previous.map((item) =>
+      setEntries((previous) => {
+        const existing = previous.find(
+          (item) => item.sessionId === entry.sessionId && item.part.id === updated.id
+        )
+        if (!existing) {
+          return previous
+        }
+        return previous.map((item) =>
           item.sessionId === entry.sessionId && item.part.id === updated.id
             ? { ...item, part: updated }
             : item
         )
-      )
+      })
+      onFilesChangedRef.current?.()
     } catch (caught) {
-      setActionError(caught instanceof Error ? caught.message : 'The review action failed.')
+      if (projectIdRef.current === projectIdAtStart) {
+        setActionError(caught instanceof Error ? caught.message : 'The review action failed.')
+      }
     } finally {
-      setBusyKey(null)
+      if (projectIdRef.current === projectIdAtStart) {
+        setBusyKey(null)
+      }
     }
   }
 
@@ -297,9 +432,7 @@ export function ReviewPanel({
                       <strong>{entry.sessionTitle}</strong>
                       <span>
                         {new Date(entry.part.createdAt).toLocaleString()} ·{' '}
-                        {pending.length > 0
-                          ? `${pending.length} pending`
-                          : 'All reviewed'}
+                        {pending.length > 0 ? `${pending.length} pending` : 'All reviewed'}
                       </span>
                     </div>
                     {pending.length > 0 && !locked ? (
@@ -338,35 +471,46 @@ export function ReviewPanel({
                         selected.partId === entry.part.id &&
                         selected.path === file.path
                       return (
-                        <button
-                          type="button"
-                          key={file.path}
-                          className={`review-file ${isSelected ? 'is-selected' : ''}`}
-                          aria-pressed={isSelected}
-                          data-testid={`review-file-${file.path}`}
-                          data-path={file.path}
-                          onClick={() =>
-                            setSelected({
-                              sessionId: entry.sessionId,
-                              partId: entry.part.id,
-                              path: file.path
-                            })
-                          }
-                        >
-                          <span
-                            className={`review-file__status review-file__status--${file.status}`}
+                        <div className="review-file-row" key={file.path}>
+                          <button
+                            type="button"
+                            className={`review-file ${isSelected ? 'is-selected' : ''}`}
+                            aria-pressed={isSelected}
+                            data-testid={`review-file-${file.path}`}
+                            data-path={file.path}
+                            onClick={() =>
+                              setSelected({
+                                sessionId: entry.sessionId,
+                                partId: entry.part.id,
+                                path: file.path
+                              })
+                            }
                           >
-                            {changeStatusLabel(file.status)}
-                          </span>
-                          <span className="review-file__path">{file.path}</span>
-                          <span className="review-file__stats">
-                            <span className="diff-stat diff-stat--add">+{file.additions}</span>
-                            <span className="diff-stat diff-stat--del">-{file.deletions}</span>
-                          </span>
-                          <StatusPill tone={changeDecisionTone(file.decision)}>
-                            {changeDecisionLabel(file.decision)}
-                          </StatusPill>
-                        </button>
+                            <span
+                              className={`review-file__status review-file__status--${file.status}`}
+                            >
+                              {changeStatusLabel(file.status)}
+                            </span>
+                            <span className="review-file__path">{file.path}</span>
+                            <span className="review-file__stats">
+                              <span className="diff-stat diff-stat--add">+{file.additions}</span>
+                              <span className="diff-stat diff-stat--del">-{file.deletions}</span>
+                            </span>
+                            <StatusPill tone={changeDecisionTone(file.decision)}>
+                              {changeDecisionLabel(file.decision)}
+                            </StatusPill>
+                          </button>
+                          {file.status !== 'deleted' && onOpenInEditor ? (
+                            <button
+                              type="button"
+                              className="btn btn--ghost btn--small review-file__open"
+                              title={`Open ${file.path} in editor`}
+                              onClick={() => onOpenInEditor(file.path)}
+                            >
+                              Open in Editor
+                            </button>
+                          ) : null}
+                        </div>
                       )
                     })}
                   </div>
@@ -435,6 +579,7 @@ export function ReviewPanel({
           </div>
         </div>
       )}
+      {dialog}
     </div>
   )
 }
