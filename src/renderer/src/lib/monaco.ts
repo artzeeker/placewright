@@ -167,7 +167,7 @@ const luauMonarchLanguage: monaco.languages.IMonarchLanguage = {
       [/\b0[bB][01_]+/, 'number.binary'],
       [/\d[\d_]*(?:\.\d[\d_]*)?(?:[eE][+-]?\d[\d_]*)?/, 'number'],
       [/\.\d[\d_]*(?:[eE][+-]?\d[\d_]*)?/, 'number.float'],
-      [/[{}()\[\]]/, '@brackets'],
+      [/[{}()[\]]/, '@brackets'],
       // Operators and compound assignments (longest match first)
       [
         /(?:\.\.\.|\.\.=|\.\.|->|::|\/\/=|\/\/|\+=|-=|\*=|\/=|%=|\^=|==|~=|<=|>=|=|<|>|\+|-|\*|\/|%|\^|#|:|;|,|\?)/,

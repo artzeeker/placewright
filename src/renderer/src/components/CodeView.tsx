@@ -346,8 +346,7 @@ export function CodeView({
   const projectId = project?.id ?? ''
   const projectExists = project?.exists ?? false
 
-  const initialCache = useMemo(() => readCachedState(projectId), [])
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const initialCache = useMemo(() => readCachedState(projectId), [projectId])
   const [mode, setMode] = useState<CodeMode>('editor')
   const [tree, setTree] = useState<ProjectFileTree | null>(null)
   const [treeLoading, setTreeLoading] = useState(false)
@@ -1329,11 +1328,12 @@ export function CodeView({
   // Leaving Code always follows either clean tabs or a confirmed discard, so
   // keep open tabs for the next visit but drop any unsaved draft snapshots.
   useEffect(() => {
+    const liveDrafts = liveDraftsRef.current
     unmountedRef.current = false
     return () => {
       unmountedRef.current = true
       const pid = projectIdRef.current
-      liveDraftsRef.current.clear()
+      liveDrafts.clear()
       if (!pid) {
         return
       }
@@ -1489,8 +1489,11 @@ export function CodeView({
     onInitialFilePathHandledRef.current?.()
   }, [initialFilePath, projectId, projectExists])
 
+  const crudFormOpen = crudForm !== null
+  const crudFormKind = crudForm?.kind
+  const crudFormTargetPath = crudForm?.targetPath
   useEffect(() => {
-    if (!crudForm) {
+    if (!crudFormOpen) {
       return
     }
     const input = crudInputRef.current
@@ -1500,7 +1503,7 @@ export function CodeView({
     input.focus()
     const end = input.value.length
     input.setSelectionRange(end, end)
-  }, [crudForm?.kind, crudForm?.targetPath])
+  }, [crudFormOpen, crudFormKind, crudFormTargetPath])
 
   const filteredTree = useMemo(() => {
     if (!tree) {

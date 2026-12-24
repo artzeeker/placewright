@@ -89,4 +89,4 @@ DeepSeek Harness live status is unchanged: handshake/session work, while a real 
 - Model/config selection UI for each agent is still future work; chats use each agent's default model/config (omp currently uses its local `~/.omp` configuration).
 - Cross-restart ACP session resume/load is still not wired; transcripts remain history-only after relaunch, though the active agent and per-session agent binding persist.
 - ACP fs/terminal client capabilities remain `{}` until a live agent flow needs them.
-- P4 file explorer/Monaco editor, P5 Git UI, and P6 Studio cockpit remain as planned.
+- P0–P6 are implemented, including the P4 file explorer/Monaco editor, P5 Git UI, and P6 Studio cockpit, plus security/stability/performance hardening (repo hygiene, ESLint/Prettier, Electron packaging/CI, async `ProcessSupervisor` shutdown, screenshot validation/save, and console-clear baseline).

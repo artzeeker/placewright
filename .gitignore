@@ -1,10 +1,14 @@
 node_modules/
 out/
 dist/
+release/
 coverage/
 test-results/
 playwright-report/
 .vite/
 *.log
+*.tsbuildinfo
+.env
+.env.*
 .DS_Store
 Thumbs.db

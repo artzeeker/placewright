@@ -166,8 +166,8 @@ test('rejects unapproved folder registration, enforces CSP, and blocks external 
         onerror: (() => void) | null
         src: string
       }
-      interface ImageElement extends ProbeElement {}
-      interface ScriptElement extends ProbeElement {}
+      type ImageElement = ProbeElement
+      type ScriptElement = ProbeElement
       const dom = globalThis as unknown as {
         document: {
           addEventListener: (type: string, listener: (event: unknown) => void) => void

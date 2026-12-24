@@ -52,7 +52,6 @@ function waitForExit(child: ChildProcess, timeoutMs: number): Promise<boolean> {
 function runTaskkill(pid: number): Promise<void> {
   return new Promise((resolve) => {
     let settled = false
-    let timer: NodeJS.Timeout | undefined
     const done = (): void => {
       if (settled) {
         return
@@ -70,7 +69,7 @@ function runTaskkill(pid: number): Promise<void> {
     killer.once('error', done)
     killer.once('close', done)
     killer.unref?.()
-    timer = setTimeout(done, 5000)
+    const timer = setTimeout(done, 5000)
     timer.unref?.()
   })
 }

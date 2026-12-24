@@ -161,7 +161,8 @@ function formatGitFailure(action: string, result: ExecResult): string {
     return `Git ${action} timed out. Check your network connection and try again.`
   }
   const raw = redactGitText(`${result.stderr}\n${result.stdout}`).trim().slice(-1800)
-  let message = raw || `Git ${action} failed${result.code !== null ? ` (exit ${result.code})` : ''}.`
+  const message =
+    raw || `Git ${action} failed${result.code !== null ? ` (exit ${result.code})` : ''}.`
   let guidance = ''
 
   if (

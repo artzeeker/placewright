@@ -1228,8 +1228,7 @@ export class ChatService {
     }
     runtime.currentTurn = null
 
-    let promise: Promise<void>
-    promise = this.commitTurnChanges(runtime, turn)
+    const promise: Promise<void> = this.commitTurnChanges(runtime, turn)
       .catch((error: unknown) => {
         this.deps.logger.error('Failed to commit turn changes', error, {
           sessionId: runtime.record.id
@@ -1497,7 +1496,6 @@ export class ChatService {
       runtime.pendingPermissions.add(permissionId)
       this.appendPart(runtime, part, true)
 
-      let pending: PendingPermission
       const onAbort = (): void => {
         const current = this.pendingPermissions.get(permissionId)
         if (current) {
@@ -1505,7 +1503,7 @@ export class ChatService {
         }
       }
 
-      pending = {
+      const pending: PendingPermission = {
         permissionId,
         runtime,
         part,

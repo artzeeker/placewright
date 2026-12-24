@@ -445,7 +445,7 @@ export function GitView({
     setShowIdentityForm(false)
     setIdentityName('')
     setIdentityEmail('')
-  }, [project?.id])
+  }, [project?.exists, project?.id])
 
   // Load status, branches, remotes, and GitHub CLI status. History has its own effect.
   useEffect(() => {

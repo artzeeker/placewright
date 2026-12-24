@@ -87,4 +87,4 @@ omp ที่ติดตั้ง: `C:\Users\<user>\AppData\Local\omp\omp.exe`,
 - ยังไม่มี UI เลือก model/config ของแต่ละ agent; แชทใช้ default ของ agent (omp ใช้ config ใน `~/.omp`)
 - ยังไม่ wire ACP session resume/load ข้าม restart; transcript ยังเป็น history-only หลัง relaunch แต่ active agent และ agent ของแต่ละ session ถูกบันทึกไว้
 - ACP fs/terminal client capabilities ยังเป็น `{}` จนกว่าจะมี agent flow จริงที่ต้องใช้
-- P4 file explorer/Monaco editor, P5 Git UI และ P6 Studio cockpit ยังเป็นไปตามแผน
+- P0–P6 implement ครบแล้ว รวมถึง P4 file explorer/Monaco editor, P5 Git UI และ P6 Studio cockpit พร้อม security/stability/performance hardening (repo hygiene, ESLint/Prettier, Electron packaging/CI, async `ProcessSupervisor` shutdown, screenshot validation/save และ console-clear baseline)

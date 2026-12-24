@@ -438,26 +438,29 @@ export default function App() {
     }
   }
 
-  async function handleNavigate(nextView: View): Promise<void> {
-    if (nextView === view) {
-      return
-    }
-    if (view === 'code' && codeDirty && nextView !== 'code') {
-      const confirmed = await confirm({
-        title: 'Discard unsaved changes?',
-        message: 'You have unsaved changes in the code editor.',
-        detail: 'Leaving Code now will discard those edits.',
-        confirmLabel: 'Discard and leave',
-        cancelLabel: 'Stay in Code',
-        tone: 'danger'
-      })
-      if (!confirmed) {
+  const handleNavigate = useCallback(
+    async (nextView: View): Promise<void> => {
+      if (nextView === view) {
         return
       }
-      setCodeDirty(false)
-    }
-    setView(nextView)
-  }
+      if (view === 'code' && codeDirty && nextView !== 'code') {
+        const confirmed = await confirm({
+          title: 'Discard unsaved changes?',
+          message: 'You have unsaved changes in the code editor.',
+          detail: 'Leaving Code now will discard those edits.',
+          confirmLabel: 'Discard and leave',
+          cancelLabel: 'Stay in Code',
+          tone: 'danger'
+        })
+        if (!confirmed) {
+          return
+        }
+        setCodeDirty(false)
+      }
+      setView(nextView)
+    },
+    [codeDirty, confirm, view]
+  )
 
   const handleOpenCodeFile = useCallback(
     (relativePath: string) => {
