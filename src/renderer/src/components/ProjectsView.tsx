@@ -13,6 +13,7 @@ interface ProjectsViewProps {
   onOpen: (project: Project) => void
   onRemove: (project: Project) => void
   onReveal: (project: Project) => void
+  onRelocateProject?: (project: Project) => void
   onOpenChat: () => void
   onGoSettings: () => void
 }
@@ -27,6 +28,7 @@ export function ProjectsView({
   onOpen,
   onRemove,
   onReveal,
+  onRelocateProject,
   onOpenChat,
   onGoSettings
 }: ProjectsViewProps) {
@@ -112,6 +114,7 @@ export function ProjectsView({
               const opening = busyAction === `open:${project.id}`
               const removing = busyAction === `remove:${project.id}`
               const revealing = busyAction === `reveal:${project.id}`
+              const relocating = busyAction === `relocate:${project.id}`
 
               return (
                 <article
@@ -148,6 +151,30 @@ export function ProjectsView({
                     >
                       {opening ? 'Opening…' : 'Open'}
                     </button>
+                    {onRelocateProject && !project.exists ? (
+                      <button
+                        type="button"
+                        className="btn btn--small btn--secondary project-card__relocate"
+                        onClick={() => onRelocateProject(project)}
+                        disabled={busyAction !== null}
+                        title="Choose the folder's new location"
+                      >
+                        <Icon name={relocating ? 'refresh' : 'folder'} size={14} />
+                        {relocating ? 'Relocating…' : 'Relocate folder…'}
+                      </button>
+                    ) : null}
+                    {onRelocateProject && project.exists ? (
+                      <button
+                        type="button"
+                        className="icon-btn project-card__relocate-icon"
+                        title="Relocate folder…"
+                        aria-label={`Relocate folder for ${project.name}`}
+                        onClick={() => onRelocateProject(project)}
+                        disabled={busyAction !== null}
+                      >
+                        <Icon name={relocating ? 'refresh' : 'folder'} size={17} />
+                      </button>
+                    ) : null}
                     <button
                       type="button"
                       className="icon-btn"
@@ -245,7 +272,7 @@ export function ProjectsView({
                   {agentStatusLabel(agent?.status)}
                 </StatusPill>
               </div>
-              <h2>{agent?.name ?? 'DeepSeek Harness'}</h2>
+              <h2>{agent?.name ?? 'Agent'}</h2>
               <p className="side-card__copy">
                 {agent?.status === 'ready'
                   ? 'Installed and ready. Placewright will connect through ACP when you start a chat.'

@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from 'react'
 import {
   AGENT_IDS,
   AGENT_PROVIDER_INFO,
@@ -62,6 +63,49 @@ export function SettingsView({
     probing || busyAction !== null || activeAgent?.status !== 'ready'
   const isOmp = activeAgentId === AGENT_IDS.omp
   const activeAgentName = activeAgent?.name ?? activeProviderInfo.name
+  const [browsing, setBrowsing] = useState(false)
+  const [browseError, setBrowseError] = useState<string | null>(null)
+  const activeAgentIdRef = useRef(activeAgentId)
+  activeAgentIdRef.current = activeAgentId
+
+  useEffect(() => {
+    setBrowsing(false)
+    setBrowseError(null)
+  }, [activeAgentId])
+
+  async function handleBrowseOverride(): Promise<void> {
+    if (browsing || saving || busyAction !== null) {
+      return
+    }
+    const targetAgentId = activeAgentId
+    setBrowseError(null)
+    setBrowsing(true)
+    try {
+      const result = await window.placewright.settings.pickAgentOverride(targetAgentId)
+      if (activeAgentIdRef.current !== targetAgentId) {
+        return
+      }
+      if (!result.ok) {
+        setBrowseError(result.error)
+        return
+      }
+      if (result.value) {
+        onOverrideInputChange(result.value)
+      }
+    } catch (caught) {
+      if (activeAgentIdRef.current === targetAgentId) {
+        setBrowseError(
+          caught instanceof Error && caught.message
+            ? caught.message
+            : 'Could not open the file picker.'
+        )
+      }
+    } finally {
+      if (activeAgentIdRef.current === targetAgentId) {
+        setBrowsing(false)
+      }
+    }
+  }
 
   return (
     <div className="view">
@@ -221,6 +265,7 @@ export function SettingsView({
                 type="text"
                 value={overrideInput}
                 onChange={(event) => onOverrideInputChange(event.target.value)}
+                disabled={saving || busyAction !== null}
                 placeholder={
                   isOmp
                     ? 'Auto-detect — paste path to omp.exe or the install folder'
@@ -230,9 +275,18 @@ export function SettingsView({
                 autoComplete="off"
               />
               <button
+                type="button"
+                className="btn btn--secondary override-browse"
+                onClick={() => void handleBrowseOverride()}
+                disabled={browsing || saving || busyAction !== null}
+              >
+                <Icon name="folder" size={15} />
+                {browsing ? 'Browsing…' : 'Browse…'}
+              </button>
+              <button
                 type="submit"
                 className="btn btn--secondary"
-                disabled={saving || !overrideDirty || busyAction !== null}
+                disabled={browsing || saving || !overrideDirty || busyAction !== null}
               >
                 {saving ? 'Saving…' : 'Save'}
               </button>
@@ -241,12 +295,17 @@ export function SettingsView({
                   type="button"
                   className="btn btn--ghost"
                   onClick={() => onSaveOverride('')}
-                  disabled={saving || busyAction !== null}
+                  disabled={browsing || saving || busyAction !== null}
                 >
                   Clear
                 </button>
               ) : null}
             </div>
+            {browseError ? (
+              <p className="field-error override-form__error" role="alert">
+                {browseError}
+              </p>
+            ) : null}
             <p className="field-hint">
               {isOmp
                 ? 'Leave blank to search PATH and the local omp install folder. Select omp.exe or the folder containing it.'
