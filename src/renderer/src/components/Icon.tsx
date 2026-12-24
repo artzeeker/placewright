@@ -34,6 +34,11 @@ export type IconName =
   | 'studio'
   | 'play'
   | 'camera'
+  | 'panelLeft'
+  | 'panelRight'
+  | 'command'
+  | 'chevronLeft'
+  | 'sparkles'
 
 const PATHS: Record<IconName, ReactNode> = {
   folder: (
@@ -178,6 +183,29 @@ const PATHS: Record<IconName, ReactNode> = {
       <path d="M4 8h3l1.5-2h7L17 8h3a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1Z" />
       <circle cx="12" cy="13" r="3.5" />
     </>
+  ),
+  panelLeft: (
+    <>
+      <rect x="3" y="4" width="18" height="16" rx="2" />
+      <path d="M9 4v16" />
+    </>
+  ),
+  panelRight: (
+    <>
+      <rect x="3" y="4" width="18" height="16" rx="2" />
+      <path d="M15 4v16" />
+    </>
+  ),
+  command: (
+    <path d="M15 6v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3V6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3" />
+  ),
+  chevronLeft: <path d="m15 6-6 6 6 6" />,
+  sparkles: (
+    <>
+      <path d="M11 4l1.5 4.4L17 10l-4.5 1.6L11 16l-1.5-4.4L5 10l4.5-1.6L11 4Z" />
+      <path d="M18.5 14.5l.7 2 2 .7-2 .7-.7 2-.7-2-2-.7 2-.7.7-2Z" />
+      <path d="M18 4v3M16.5 5.5h3" />
+    </>
   )
 }
 
@@ -197,7 +225,7 @@ export function Icon({
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
-      strokeWidth="1.8"
+      strokeWidth="1.5"
       strokeLinecap="round"
       strokeLinejoin="round"
       aria-hidden="true"

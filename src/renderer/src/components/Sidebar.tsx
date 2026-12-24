@@ -9,23 +9,41 @@ export function Sidebar({
   projectCount,
   agent,
   version,
-  onNavigate
+  onNavigate,
+  collapsed = false,
+  onToggleCollapse,
+  pendingChangesCount = 0,
+  gitDirtyCount = 0,
+  studioLive = false
 }: {
   view: View
   projectCount: number
   agent: AgentDetection | null
   version: string
   onNavigate: (view: View) => void
+  collapsed?: boolean
+  onToggleCollapse?: () => void
+  pendingChangesCount?: number
+  gitDirtyCount?: number
+  studioLive?: boolean
 }): React.JSX.Element {
   const tone = agentStatusTone(agent?.status)
+  const hasPendingChanges = pendingChangesCount > 0
+  const hasGitChanges = gitDirtyCount > 0
 
   return (
-    <aside className="sidebar">
+    <aside className={`sidebar ${collapsed ? 'is-collapsed' : ''}`} aria-label="Primary sidebar">
       <div className="brand">
-        <div className="brand__mark" aria-hidden="true">
+        <button
+          type="button"
+          className="brand__mark"
+          aria-label="Toggle sidebar"
+          title="Toggle sidebar (Ctrl+B)"
+          onClick={onToggleCollapse}
+        >
           P
-        </div>
-        <div>
+        </button>
+        <div className="brand__text">
           <div className="brand__name">Placewright</div>
           <div className="brand__tagline">Roblox game studio</div>
         </div>
@@ -35,57 +53,97 @@ export function Sidebar({
         <button
           type="button"
           className={`nav__item ${view === 'projects' ? 'is-active' : ''}`}
+          aria-label="Projects"
+          title="Projects"
           aria-current={view === 'projects' ? 'page' : undefined}
           onClick={() => onNavigate('projects')}
         >
           <Icon name="folder" size={18} />
-          <span>Projects</span>
+          <span className="nav__label">Projects</span>
           {projectCount > 0 ? <span className="nav__count">{projectCount}</span> : null}
         </button>
         <button
           type="button"
           className={`nav__item ${view === 'git' ? 'is-active' : ''}`}
+          aria-label="Git"
+          title="Git"
           aria-current={view === 'git' ? 'page' : undefined}
           onClick={() => onNavigate('git')}
         >
           <Icon name="git" size={18} />
-          <span>Git</span>
+          <span className="nav__label">Git</span>
+          {hasGitChanges ? (
+            <span
+              className="nav__dot nav__dot--git"
+              aria-hidden="true"
+              data-testid="nav-git-dirty-dot"
+            />
+          ) : null}
         </button>
         <button
           type="button"
           className={`nav__item ${view === 'code' ? 'is-active' : ''}`}
+          aria-label="Code"
+          title="Code"
           aria-current={view === 'code' ? 'page' : undefined}
           onClick={() => onNavigate('code')}
         >
           <Icon name="code" size={18} />
-          <span>Code</span>
+          <span className="nav__label">Code</span>
+          {hasPendingChanges ? (
+            <span
+              className="nav__dot nav__dot--pending"
+              aria-hidden="true"
+              data-testid="nav-pending-changes-dot"
+            />
+          ) : null}
         </button>
         <button
           type="button"
           className={`nav__item ${view === 'chat' ? 'is-active' : ''}`}
+          aria-label="Chat"
+          title="Chat"
           aria-current={view === 'chat' ? 'page' : undefined}
           onClick={() => onNavigate('chat')}
         >
           <Icon name="message" size={18} />
-          <span>Chat</span>
+          <span className="nav__label">Chat</span>
+          {hasPendingChanges ? (
+            <span
+              className="nav__dot nav__dot--pending"
+              aria-hidden="true"
+              data-testid="nav-pending-changes-dot"
+            />
+          ) : null}
         </button>
         <button
           type="button"
           className={`nav__item ${view === 'studio' ? 'is-active' : ''}`}
+          aria-label="Studio"
+          title="Studio"
           aria-current={view === 'studio' ? 'page' : undefined}
           onClick={() => onNavigate('studio')}
         >
           <Icon name="studio" size={18} />
-          <span>Studio</span>
+          <span className="nav__label">Studio</span>
+          {studioLive ? (
+            <span
+              className="nav__dot nav__dot--live"
+              aria-hidden="true"
+              data-testid="nav-studio-live-dot"
+            />
+          ) : null}
         </button>
         <button
           type="button"
           className={`nav__item ${view === 'settings' ? 'is-active' : ''}`}
+          aria-label="Agent & Settings"
+          title="Agent & Settings"
           aria-current={view === 'settings' ? 'page' : undefined}
           onClick={() => onNavigate('settings')}
         >
           <Icon name="settings" size={18} />
-          <span>Agent &amp; Settings</span>
+          <span className="nav__label">Agent &amp; Settings</span>
         </button>
       </nav>
 
@@ -94,8 +152,9 @@ export function Sidebar({
       <button
         type="button"
         className="agent-card"
-        onClick={() => onNavigate('settings')}
+        aria-label="Open agent settings"
         title="Open agent settings"
+        onClick={() => onNavigate('settings')}
       >
         <span className="agent-card__top">
           <span className={`status-dot status-dot--${tone}`} aria-hidden="true" />

@@ -17,6 +17,7 @@ import type {
   Settings
 } from '@shared/contracts'
 import { AGENT_IDS } from '@shared/contracts'
+import { CommandPalette } from './components/CommandPalette'
 import { Icon } from './components/Icon'
 import { ChatView } from './components/ChatView'
 import { useConfirmDialog } from './components/ConfirmDialog'
@@ -27,6 +28,13 @@ import { ScaffoldWizard } from './components/ScaffoldWizard'
 import { SettingsView } from './components/SettingsView'
 import { StudioView } from './components/StudioView'
 import { Sidebar, type View } from './components/Sidebar'
+import { TopControlBar } from './components/TopControlBar'
+import {
+  getStudioCache,
+  patchStudioCache,
+  subscribeStudioCache,
+  type StudioProjectCache
+} from './lib/studioCache'
 
 // CodeView pulls in Monaco (~7 MB), so load it only when the Code view opens.
 const CodeView = lazy(() =>
@@ -61,8 +69,28 @@ export default function App() {
   const [requestedCodeFile, setRequestedCodeFile] = useState<string | null>(null)
   const [probeResult, setProbeResult] = useState<AcpProbeResult | null>(null)
   const [probeError, setProbeError] = useState<string | null>(null)
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
+    try {
+      return window.localStorage.getItem('placewright:sidebar-collapsed') === 'true'
+    } catch {
+      return false
+    }
+  })
+  const [paletteOpen, setPaletteOpen] = useState(false)
+  const [gitSummary, setGitSummary] = useState<{
+    branch: string | null
+    dirtyCount: number
+  }>({ branch: null, dirtyCount: 0 })
+  const [pendingChangesCount, setPendingChangesCount] = useState(0)
+  const [studioCacheState, setStudioCacheState] = useState<{
+    projectId: string
+    cache: StudioProjectCache | null
+  }>({ projectId: '', cache: null })
   const overrideDraftsRef = useRef<Partial<Record<AgentId, string>>>({})
   const allowUnloadRef = useRef(false)
+  const activeProjectIdRef = useRef(activeProjectId)
+  activeProjectIdRef.current = activeProjectId
+  const pendingRequestRef = useRef(0)
   const { confirm, dialog: confirmDialog } = useConfirmDialog()
 
   useEffect(() => {
@@ -183,6 +211,170 @@ export default function App() {
     () => agents.find((candidate) => candidate.id === activeAgentId) ?? null,
     [agents, activeAgentId]
   )
+
+  const toggleSidebar = useCallback((): void => {
+    setSidebarCollapsed((current) => {
+      const next = !current
+      try {
+        window.localStorage.setItem('placewright:sidebar-collapsed', next ? 'true' : 'false')
+      } catch {
+        // Sidebar preference persistence is best-effort.
+      }
+      return next
+    })
+  }, [])
+
+  const closePalette = useCallback((): void => {
+    setPaletteOpen(false)
+  }, [])
+
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent): void => {
+      if ((!event.ctrlKey && !event.metaKey) || event.altKey || event.repeat) {
+        return
+      }
+      const key = event.key.toLowerCase()
+      if (key === 'k') {
+        event.preventDefault()
+        setPaletteOpen((open) => !open)
+      } else if (key === 'b') {
+        event.preventDefault()
+        toggleSidebar()
+      }
+    }
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [toggleSidebar])
+
+  // Fetch a lightweight Git hint once per active project; failures are silent
+  // because the Git view reports repository errors in detail.
+  useEffect(() => {
+    const id = activeProject?.id
+    let cancelled = false
+    setGitSummary({ branch: null, dirtyCount: 0 })
+    if (!id) {
+      return
+    }
+    void window.placewright.git
+      .status(id)
+      .then((result) => {
+        if (cancelled || !result.ok) {
+          return
+        }
+        const status = result.value.status
+        setGitSummary({
+          branch: status.isRepo ? status.branch : null,
+          dirtyCount: status.isRepo ? status.files.length : 0
+        })
+      })
+      .catch(() => {
+        // Git hints are optional and quietly omitted when unavailable.
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [activeProject?.id])
+
+  // Mirror the shared Studio cache so the sidebar status dot reacts to top bar
+  // and Studio actions without any additional polling.
+  useEffect(() => {
+    const id = activeProject?.id
+    if (!id) {
+      setStudioCacheState({ projectId: '', cache: null })
+      return
+    }
+    setStudioCacheState({ projectId: id, cache: getStudioCache(id) })
+    return subscribeStudioCache((changedProjectId) => {
+      if (changedProjectId === id) {
+        setStudioCacheState({ projectId: id, cache: getStudioCache(id) })
+      }
+    })
+  }, [activeProject?.id])
+
+  const refreshStudioStatus = useCallback(async (): Promise<void> => {
+    const id = activeProjectIdRef.current
+    if (!id) {
+      return
+    }
+    try {
+      const result = await window.placewright.studio.status(id, true)
+      if (!result.ok) {
+        return
+      }
+      const current = getStudioCache(id)
+      const selectedStudioId =
+        current.selectedStudioId &&
+        result.value.studios.some((studio) => studio.id === current.selectedStudioId)
+          ? current.selectedStudioId
+          : (result.value.studios[0]?.id ?? null)
+      patchStudioCache(id, { status: result.value, selectedStudioId })
+    } catch {
+      // Status refresh failures leave the last known snapshot in place.
+    }
+  }, [])
+
+  const refreshPendingChanges = useCallback(async (): Promise<void> => {
+    const id = activeProjectIdRef.current
+    if (!id) {
+      setPendingChangesCount(0)
+      return
+    }
+    const requestId = pendingRequestRef.current + 1
+    pendingRequestRef.current = requestId
+    try {
+      const result = await window.placewright.chat.listChanges(id)
+      if (requestId !== pendingRequestRef.current || activeProjectIdRef.current !== id) {
+        return
+      }
+      if (!result.ok) {
+        setPendingChangesCount(0)
+        return
+      }
+      setPendingChangesCount(
+        result.value.reduce(
+          (total, entry) =>
+            total + entry.part.files.filter((file) => file.decision === 'pending').length,
+          0
+        )
+      )
+    } catch {
+      // Pending change hints are advisory; keep the last known count on failure.
+    }
+  }, [])
+
+  useEffect(() => {
+    pendingRequestRef.current += 1
+    setPendingChangesCount(0)
+    void refreshPendingChanges()
+  }, [activeProjectId, refreshPendingChanges])
+
+  // Refresh the pending-change hint only when a changes part is created or
+  // updated, keeping event subscription overhead negligible.
+  useEffect(() => {
+    let timer: number | null = null
+    const unsubscribe = window.placewright.chat.onEvent((event) => {
+      const affectsChanges =
+        ((event.type === 'part_created' || event.type === 'part_updated') &&
+          event.part.kind === 'changes') ||
+        event.type === 'session_removed'
+      if (!affectsChanges) {
+        return
+      }
+      if (timer !== null) {
+        window.clearTimeout(timer)
+      }
+      timer = window.setTimeout(() => {
+        timer = null
+        void refreshPendingChanges()
+      }, 150)
+    })
+    return () => {
+      if (timer !== null) {
+        window.clearTimeout(timer)
+      }
+      unsubscribe()
+    }
+  }, [refreshPendingChanges])
 
   const loadProjects = useCallback(async (): Promise<Project[]> => {
     const result = await window.placewright.projects.list()
@@ -480,27 +672,61 @@ export default function App() {
     setRequestedCodeFile(null)
   }, [])
 
+  const studioCache =
+    activeProject && studioCacheState.projectId === activeProject.id
+      ? studioCacheState.cache
+      : null
+  const studioStatus = studioCache?.status ?? null
+  const rojoLiveForActiveProject = Boolean(
+    activeProject &&
+      studioStatus &&
+      (studioStatus.rojo.state === 'running' || studioStatus.rojo.state === 'starting') &&
+      studioStatus.rojo.projectId === activeProject.id
+  )
+  const studioLive = Boolean(
+    (studioStatus &&
+      studioStatus.mcp.state === 'connected' &&
+      studioStatus.mcp.supported &&
+      studioStatus.studios.length > 0) ||
+      rojoLiveForActiveProject
+  )
+
   return (
-    <div className="app-shell">
+    <div className={`app-shell ${sidebarCollapsed ? 'app-shell--sidebar-collapsed' : ''}`}>
       <Sidebar
         view={view}
         projectCount={projects.length}
         agent={activeAgent}
         version={appInfo?.version ?? ''}
         onNavigate={(nextView) => void handleNavigate(nextView)}
+        collapsed={sidebarCollapsed}
+        onToggleCollapse={toggleSidebar}
+        pendingChangesCount={pendingChangesCount}
+        gitDirtyCount={gitSummary.dirtyCount}
+        studioLive={studioLive}
       />
 
-      <main
-        className={`content ${
-          view === 'chat'
-            ? 'content--chat'
-            : view === 'code'
-              ? 'content--code'
-              : view === 'git'
-                ? 'content--git'
-                : ''
-        }`}
-      >
+      <div className="workspace-column">
+        <TopControlBar
+          activeProject={activeProject}
+          gitBranch={gitSummary.branch}
+          sidebarCollapsed={sidebarCollapsed}
+          onToggleSidebar={toggleSidebar}
+          onNavigate={(nextView) => void handleNavigate(nextView)}
+          onOpenPalette={() => setPaletteOpen(true)}
+        />
+
+        <main
+          className={`content ${
+            view === 'chat'
+              ? 'content--chat'
+              : view === 'code'
+                ? 'content--code'
+                : view === 'git'
+                  ? 'content--git'
+                  : ''
+          }`}
+        >
         {error ? (
           <div className="global-error" role="alert">
             <Icon name="alert" size={17} />
@@ -601,7 +827,22 @@ export default function App() {
             />
           </ErrorBoundary>
         )}
-      </main>
+        </main>
+      </div>
+
+      {paletteOpen ? (
+        <CommandPalette
+          activeProject={activeProject}
+          projects={projects}
+          onClose={closePalette}
+          onNavigate={(nextView) => void handleNavigate(nextView)}
+          onNewProject={() => setScaffoldOpen(true)}
+          onAddProject={() => void handleAddProject()}
+          onToggleSidebar={toggleSidebar}
+          onRefreshStudio={() => void refreshStudioStatus()}
+          onSelectProject={(project) => void handleOpenProject(project)}
+        />
+      ) : null}
 
       {scaffoldOpen ? (
         <ScaffoldWizard
