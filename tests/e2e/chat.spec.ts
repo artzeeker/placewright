@@ -6,6 +6,7 @@ import {
   expect,
   test,
   type ElectronApplication,
+  type Locator,
   type Page
 } from '@playwright/test'
 
@@ -92,6 +93,20 @@ async function createNewChat(page: Page): Promise<void> {
   await page.getByRole('button', { name: 'New chat' }).first().click()
   const textarea = page.getByLabel('Message DeepSeek Harness')
   await expect(textarea).toBeEnabled()
+}
+
+async function clickAndAcceptDialog(
+  page: Page,
+  locator: Locator,
+  expectedMessagePart: string
+): Promise<void> {
+  await locator.click()
+  const dialog = page.getByTestId('confirm-dialog')
+  await expect(dialog).toBeVisible()
+  await expect(dialog).toHaveAttribute('role', 'alertdialog')
+  await expect(dialog).toContainText(expectedMessagePart)
+  await dialog.getByTestId('confirm-dialog-confirm').click()
+  await expect(dialog).toHaveCount(0)
 }
 
 test('chats with an ACP agent, approves tool permission, and persists the transcript after relaunch', async () => {
@@ -203,6 +218,21 @@ test('rejects permission and cancels an in-flight turn from the chat composer', 
     await expect(timeline.locator('code', { hasText: 'inline' })).toBeVisible()
     await expect(timeline.locator('pre code').first()).toContainText('print("hi")')
     await expect(textarea).toBeEnabled()
+
+    // Closing a chat asks for confirmation through the shared accessible dialog.
+    const closeChat = page.getByRole('button', { name: 'Close chat', exact: true })
+    await closeChat.click()
+    const closeDialog = page.getByTestId('confirm-dialog')
+    await expect(closeDialog).toBeVisible()
+    await expect(closeDialog).toHaveAttribute('role', 'alertdialog')
+    await expect(closeDialog).toContainText('Close this chat?')
+    await closeDialog.getByTestId('confirm-dialog-cancel').click()
+    await expect(closeDialog).toHaveCount(0)
+    await expect(closeChat).toBeEnabled()
+    await clickAndAcceptDialog(page, closeChat, 'Close this chat?')
+    await expect(page.locator('.chat-history-banner--reconnect')).toBeVisible({
+      timeout: 15_000
+    })
   } finally {
     if (app) {
       await app.close().catch(() => undefined)
@@ -268,6 +298,56 @@ test('selects omp as the active agent, authenticates it, and uses it for new cha
     )
     await expect(page.getByTestId('chat-timeline').getByText('Allowed!')).toBeVisible()
     await expect(page.getByLabel('Message omp')).toBeDisabled()
+  } finally {
+    if (app) {
+      await app.close().catch(() => undefined)
+    }
+    rmSync(fixture.tempRoot, { recursive: true, force: true })
+  }
+})
+
+test('opens AGENTS.md in the Code view from Chat guidance', async () => {
+  const fixture = createFixture()
+  writeFileSync(path.join(fixture.projectDir, 'AGENTS.md'), '# Guidance\nUse Luau.\n')
+  writeFileSync(path.join(fixture.projectDir, 'notes.luau'), 'local notes = true\n')
+  let app: ElectronApplication | null = null
+  let page: Page | null = null
+
+  try {
+    ;({ app, page } = await launchApp(fixture.userDataDir))
+    await addProject(app, page, fixture)
+    await openChatView(page)
+
+    await page.getByRole('button', { name: 'Guidance', exact: true }).click()
+    const guidance = page.getByLabel('Project guidance')
+    await expect(guidance).toContainText('Use Luau.')
+    await guidance.getByRole('button', { name: 'Edit in Code', exact: true }).click()
+
+    await expect(page.getByRole('heading', { name: 'Code', exact: true })).toBeVisible()
+    await expect(page.locator('.editor-filebar')).toContainText('AGENTS.md')
+    const monaco = page.locator('.monaco-editor').first()
+    await expect(monaco).toBeVisible({ timeout: 15_000 })
+    await expect(monaco.locator('.view-lines')).toContainText('Use Luau.', {
+      timeout: 10_000
+    })
+
+    // The cross-view request is one-shot and open tabs survive view switches.
+    const tree = page.getByLabel('Project files').getByRole('tree', { name: 'Files' })
+    await tree.locator('.file-row[title="notes.luau"]').click()
+    await expect(page.locator('.editor-filebar')).toContainText('notes.luau')
+    await page.getByRole('button', { name: 'Chat', exact: true }).click()
+    await expect(page.getByRole('heading', { name: 'Chat', exact: true })).toBeVisible()
+    await page.getByRole('button', { name: 'Code', exact: true }).click()
+    await expect(page.getByRole('heading', { name: 'Code', exact: true })).toBeVisible()
+    await expect(page.locator('.editor-filebar')).toContainText('notes.luau')
+
+    // Requesting the same path again still opens it cleanly.
+    await page.getByRole('button', { name: 'Chat', exact: true }).click()
+    await page.getByRole('button', { name: 'Guidance', exact: true }).click()
+    const reopenedGuidance = page.getByLabel('Project guidance')
+    await expect(reopenedGuidance).toContainText('Use Luau.')
+    await reopenedGuidance.getByRole('button', { name: 'Edit in Code', exact: true }).click()
+    await expect(page.locator('.editor-filebar')).toContainText('AGENTS.md')
   } finally {
     if (app) {
       await app.close().catch(() => undefined)

@@ -26,6 +26,7 @@ interface CodeViewProps {
   onGoChat: () => void
   onDirtyChange?: (dirty: boolean) => void
   initialFilePath?: string | null
+  onInitialFilePathHandled?: () => void
 }
 
 type CodeMode = 'editor' | 'review'
@@ -339,7 +340,8 @@ export function CodeView({
   onGoProjects,
   onGoChat,
   onDirtyChange,
-  initialFilePath
+  initialFilePath,
+  onInitialFilePathHandled
 }: CodeViewProps): React.JSX.Element {
   const projectId = project?.id ?? ''
   const projectExists = project?.exists ?? false
@@ -388,6 +390,7 @@ export function CodeView({
   const loadedProjectIdRef = useRef(projectId)
   const handledInitialPathRef = useRef<string | null>(null)
   const crudInputRef = useRef<HTMLInputElement | null>(null)
+  const unmountedRef = useRef(false)
 
   const tabsRef = useRef(tabs)
   tabsRef.current = tabs
@@ -402,6 +405,8 @@ export function CodeView({
 
   const onDirtyChangeRef = useRef(onDirtyChange)
   onDirtyChangeRef.current = onDirtyChange
+  const onInitialFilePathHandledRef = useRef(onInitialFilePathHandled)
+  onInitialFilePathHandledRef.current = onInitialFilePathHandled
   const openFileRef = useRef<((path: string, options?: { forceReload?: boolean }) => Promise<void>) | null>(
     null
   )
@@ -434,6 +439,9 @@ export function CodeView({
 
   const handleEditorBeforeDispose = useCallback(
     (path: string, value: string | null, isDirtyValue: boolean): void => {
+      if (unmountedRef.current) {
+        return
+      }
       const pid = projectIdRef.current
       if (!pid) {
         return
@@ -1318,6 +1326,30 @@ export function CodeView({
     }
   }, [])
 
+  // Leaving Code always follows either clean tabs or a confirmed discard, so
+  // keep open tabs for the next visit but drop any unsaved draft snapshots.
+  useEffect(() => {
+    unmountedRef.current = false
+    return () => {
+      unmountedRef.current = true
+      const pid = projectIdRef.current
+      liveDraftsRef.current.clear()
+      if (!pid) {
+        return
+      }
+      const cached = projectEditorCache.get(pid)
+      if (!cached) {
+        return
+      }
+      const cleanTabs = cached.tabs.map((tab) =>
+        tab.dirty && tab.loadedFile
+          ? { ...tab, draftContent: tab.loadedFile.content, dirty: false }
+          : tab
+      )
+      projectEditorCache.set(pid, { tabs: cleanTabs, activePath: cached.activePath })
+    }
+  }, [])
+
   // Reset per-project state when the active project changes, restoring cached tabs.
   useEffect(() => {
     if (loadedProjectIdRef.current === projectId) {
@@ -1454,6 +1486,7 @@ export function CodeView({
     handledInitialPathRef.current = key
     setMode('editor')
     void openFileRef.current?.(initialFilePath)
+    onInitialFilePathHandledRef.current?.()
   }, [initialFilePath, projectId, projectExists])
 
   useEffect(() => {

@@ -119,12 +119,13 @@ async function clickAndAcceptDialog(
   locator: Locator,
   expectedMessagePart: string
 ): Promise<void> {
-  const dialogPromise = page.waitForEvent('dialog')
-  const clickPromise = locator.click()
-  const dialog = await dialogPromise
-  expect(dialog.message()).toContain(expectedMessagePart)
-  await dialog.accept()
-  await clickPromise
+  await locator.click()
+  const dialog = page.getByTestId('confirm-dialog')
+  await expect(dialog).toBeVisible()
+  await expect(dialog).toHaveAttribute('role', 'alertdialog')
+  await expect(dialog).toContainText(expectedMessagePart)
+  await dialog.getByTestId('confirm-dialog-confirm').click()
+  await expect(dialog).toHaveCount(0)
 }
 
 test('initializes, stages, commits, inspects history graph, and manages branches', async () => {
@@ -152,6 +153,13 @@ test('initializes, stages, commits, inspects history graph, and manages branches
     expect(baseBranch.length).toBeGreaterThan(0)
     await expect(page.getByTestId('git-file-unstaged-README.md')).toBeVisible()
     await expect(page.getByTestId('git-file-unstaged-src/init.luau')).toBeVisible()
+
+    // Opening a changed file in Code from Git wires through the shell.
+    await page.getByRole('button', { name: 'Open in Code: README.md' }).click()
+    await expect(page.getByRole('heading', { name: 'Code', exact: true })).toBeVisible()
+    await expect(page.locator('.editor-filebar')).toContainText('README.md')
+    await openGitView(page)
+    await expect(page.getByTestId('git-toolbar')).toBeVisible({ timeout: 20_000 })
 
     // Stage all and create the first commit.
     await page.getByRole('button', { name: 'Stage all', exact: true }).click()
@@ -248,6 +256,13 @@ test('initializes, stages, commits, inspects history graph, and manages branches
     await initialRow.click()
     await expect(page.getByTestId('commit-detail')).toContainText('Initial commit')
     await expect(page.getByTestId('commit-patch')).toContainText('README.md')
+
+    // Initializing Git in the Git view refreshes the Projects view badge.
+    await page.getByRole('button', { name: 'Projects' }).click()
+    await expect(page.getByRole('heading', { name: 'Projects' })).toBeVisible()
+    const projectCard = page.getByTestId('project-card').filter({ hasText: fixture.projectName })
+    await expect(projectCard).toBeVisible()
+    await expect(projectCard).toContainText('Git repository')
   } finally {
     if (app) {
       await app.close().catch(() => undefined)

@@ -20,6 +20,7 @@ import {
 interface Fixture {
   tempRoot: string
   userDataDir: string
+  homeDir: string
   parentDir: string
   projectName: string
   targetDir: string
@@ -29,11 +30,15 @@ interface Fixture {
 function createFixture(): Fixture {
   const tempRoot = mkdtempSync(path.join(os.tmpdir(), 'placewright-scaffold-e2e-'))
   const userDataDir = path.join(tempRoot, 'user-data')
+  // Isolate the app from any real Rokit install under the user's home so the
+  // fake toolchain on PATH is always what the wizard discovers.
+  const homeDir = path.join(tempRoot, 'home')
   const parentDir = path.join(tempRoot, 'projects')
   const projectName = 'เกม นักผจญภัย'
   const targetDir = path.join(parentDir, projectName)
   const fakeBin = path.join(tempRoot, 'fake-tools')
 
+  mkdirSync(homeDir, { recursive: true })
   mkdirSync(parentDir, { recursive: true })
   mkdirSync(fakeBin, { recursive: true })
 
@@ -91,7 +96,7 @@ process.exit(1)
     }
   }
 
-  return { tempRoot, userDataDir, parentDir, projectName, targetDir, fakeBin }
+  return { tempRoot, userDataDir, homeDir, parentDir, projectName, targetDir, fakeBin }
 }
 
 async function launchApp(
@@ -105,6 +110,9 @@ async function launchApp(
   }
   const pathKey = Object.keys(env).find((key) => key.toLowerCase() === 'path') ?? 'PATH'
   env[pathKey] = `${fixture.fakeBin}${path.delimiter}${env[pathKey] ?? ''}`
+  env.HOME = fixture.homeDir
+  env.USERPROFILE = fixture.homeDir
+  env.ROKIT_HOME = path.join(fixture.homeDir, 'rokit')
   env.PLACEWRIGHT_USER_DATA = fixture.userDataDir
   env.PLACEWRIGHT_ALLOW_MULTIPLE_INSTANCES = '1'
   env.ELECTRON_DISABLE_SECURITY_WARNINGS = '1'

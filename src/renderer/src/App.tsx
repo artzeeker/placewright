@@ -58,6 +58,7 @@ export default function App() {
   const [loading, setLoading] = useState(true)
   const [scaffoldOpen, setScaffoldOpen] = useState(false)
   const [codeDirty, setCodeDirty] = useState(false)
+  const [requestedCodeFile, setRequestedCodeFile] = useState<string | null>(null)
   const [probeResult, setProbeResult] = useState<AcpProbeResult | null>(null)
   const [probeError, setProbeError] = useState<string | null>(null)
   const overrideDraftsRef = useRef<Partial<Record<AgentId, string>>>({})
@@ -168,6 +169,11 @@ export default function App() {
       window.removeEventListener('beforeunload', handleBeforeUnload)
     }
   }, [codeDirty])
+
+  // A requested cross-view file only applies to the project that requested it.
+  useEffect(() => {
+    setRequestedCodeFile(null)
+  }, [activeProjectId])
 
   const activeProject = useMemo(
     () => projects.find((project) => project.id === activeProjectId) ?? null,
@@ -453,6 +459,24 @@ export default function App() {
     setView(nextView)
   }
 
+  const handleOpenCodeFile = useCallback(
+    (relativePath: string) => {
+      setRequestedCodeFile(relativePath)
+      void handleNavigate('code')
+    },
+    [handleNavigate]
+  )
+
+  const handleProjectsChanged = useCallback(() => {
+    void loadProjects().catch((caught) => {
+      setError(toMessage(caught))
+    })
+  }, [loadProjects])
+
+  const handleCodeRequestHandled = useCallback(() => {
+    setRequestedCodeFile(null)
+  }, [])
+
   return (
     <div className="app-shell">
       <Sidebar
@@ -519,6 +543,8 @@ export default function App() {
                 onGoProjects={() => void handleNavigate('projects')}
                 onGoChat={() => void handleNavigate('chat')}
                 onDirtyChange={setCodeDirty}
+                initialFilePath={requestedCodeFile}
+                onInitialFilePathHandled={handleCodeRequestHandled}
               />
             </Suspense>
           </ErrorBoundary>
@@ -527,6 +553,8 @@ export default function App() {
             <GitView
               project={activeProject}
               onGoProjects={() => void handleNavigate('projects')}
+              onProjectsChanged={handleProjectsChanged}
+              onOpenCodeFile={handleOpenCodeFile}
             />
           </ErrorBoundary>
         ) : view === 'chat' ? (
@@ -539,6 +567,7 @@ export default function App() {
               onSelectAgent={(agentId) => void handleSelectAgent(agentId)}
               onGoProjects={() => void handleNavigate('projects')}
               onGoSettings={() => void handleNavigate('settings')}
+              onOpenCodeFile={handleOpenCodeFile}
             />
           </ErrorBoundary>
         ) : view === 'studio' ? (

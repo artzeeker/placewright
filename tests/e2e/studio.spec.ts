@@ -188,6 +188,30 @@ test('operates the Studio cockpit: Rojo lifecycle, closed/open states, playtest,
     await page.getByTestId('refresh-console').click()
     await expect(page.getByTestId('studio-console')).toContainText('Playtest started')
 
+    // Clear hides prior output, stays cleared across the next poll, and only
+    // shows output appended after the clear.
+    const consoleCard = page.getByTestId('studio-console-card')
+    const clearConsole = consoleCard.getByRole('button', { name: 'Clear', exact: true })
+    await expect(clearConsole).toBeEnabled()
+    await clearConsole.click()
+    await expect(clearConsole).toBeDisabled()
+    await expect(page.getByTestId('studio-console')).toContainText('No console output yet')
+    await expect(page.getByTestId('studio-console')).not.toContainText('Booted from fixture')
+    await page.waitForTimeout(2_200)
+    await expect(page.getByTestId('studio-console')).toContainText('No console output yet')
+    await expect(page.getByTestId('studio-console')).not.toContainText('Playtest started')
+
+    const postClearState = readState(fixture.stateFile)
+    writeState(fixture.stateFile, {
+      ...postClearState,
+      consoleText: `${String(postClearState.consoleText ?? '')}[Server] After clear\n`
+    })
+    await expect(page.getByTestId('studio-console')).toContainText('After clear', {
+      timeout: 15_000
+    })
+    await expect(page.getByTestId('studio-console')).not.toContainText('Booted from fixture')
+    await expect(page.getByTestId('studio-console')).not.toContainText('Playtest started')
+
     // Capture and view a screenshot.
     await page.getByTestId('capture-screenshot').click()
     const screenshot = page.getByTestId('studio-screenshot')

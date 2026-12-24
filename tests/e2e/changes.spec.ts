@@ -125,12 +125,13 @@ async function clickAndAcceptDialog(
   locator: Locator,
   expectedMessagePart: string
 ): Promise<void> {
-  const dialogPromise = page.waitForEvent('dialog')
-  const clickPromise = locator.click()
-  const dialog = await dialogPromise
-  expect(dialog.message()).toContain(expectedMessagePart)
-  await dialog.accept()
-  await clickPromise
+  await locator.click()
+  const dialog = page.getByTestId('confirm-dialog')
+  await expect(dialog).toBeVisible()
+  await expect(dialog).toHaveAttribute('role', 'alertdialog')
+  await expect(dialog).toContainText(expectedMessagePart)
+  await dialog.getByTestId('confirm-dialog-confirm').click()
+  await expect(dialog).toHaveCount(0)
 }
 
 test('reviews per-turn changes with diffs, accept/revert actions, and persistence after relaunch', async () => {

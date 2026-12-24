@@ -1,4 +1,5 @@
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
+import { createServer } from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
 import {
@@ -97,6 +98,193 @@ test('registers a project, persists it after relaunch, and exposes agent setting
     if (app) {
       await app.close().catch(() => undefined)
     }
+    rmSync(tempRoot, { recursive: true, force: true })
+  }
+})
+
+test('rejects unapproved folder registration, enforces CSP, and blocks external navigation', async () => {
+  const tempRoot = mkdtempSync(path.join(os.tmpdir(), 'placewright-security-e2e-'))
+  const userDataDir = path.join(tempRoot, 'user-data')
+  const png = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+    'base64'
+  )
+  let requestCount = 0
+  const server = createServer((req, res) => {
+    requestCount += 1
+    if (req.url?.startsWith('/probe.js')) {
+      res.writeHead(200, { 'Content-Type': 'application/javascript' })
+      res.end('window.__cspProbe = true')
+      return
+    }
+    res.writeHead(200, { 'Content-Type': 'image/png' })
+    res.end(png)
+  })
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const address = server.address()
+  const port = typeof address === 'object' && address ? address.port : 0
+  const baseUrl = `http://127.0.0.1:${port}`
+
+  let app: ElectronApplication | null = null
+  let page: Page | null = null
+
+  try {
+    ;({ app, page } = await launchApp(userDataDir))
+    await expect(page.getByRole('heading', { name: 'Projects' })).toBeVisible()
+
+    const registration = await page.evaluate(async () => {
+      const api = (
+        globalThis as unknown as {
+          placewright: {
+            projects: {
+              register: (folderPath: string) => Promise<unknown>
+              list: () => Promise<unknown>
+            }
+          }
+        }
+      ).placewright
+      const result = await api.projects.register('C:\\Windows')
+      const list = await api.projects.list()
+      return { result, list }
+    })
+    expect(registration.result).toMatchObject({ ok: false })
+    expect(registration.result).toMatchObject({
+      error: expect.stringContaining('Folder must be selected using the native folder picker')
+    })
+    expect(registration.list).toMatchObject({ ok: true, value: [] })
+    await expect(page.getByText('No projects yet')).toBeVisible()
+
+    const csp = await page.evaluate(async (serverUrl) => {
+      interface ViolationEvent {
+        effectiveDirective: string
+        violatedDirective: string
+        blockedURI: string
+        originalPolicy: string
+      }
+      interface ProbeElement {
+        onload: (() => void) | null
+        onerror: (() => void) | null
+        src: string
+      }
+      interface ImageElement extends ProbeElement {}
+      interface ScriptElement extends ProbeElement {}
+      const dom = globalThis as unknown as {
+        document: {
+          addEventListener: (type: string, listener: (event: unknown) => void) => void
+          removeEventListener: (type: string, listener: (event: unknown) => void) => void
+          createElement: (tag: string) => unknown
+          body: { appendChild: (node: unknown) => void }
+          head: { appendChild: (node: unknown) => void }
+          querySelector: (
+            selector: string
+          ) => { getAttribute: (name: string) => string | null } | null
+        }
+        __cspProbe?: boolean
+      }
+      const violations: Array<{
+        effectiveDirective: string
+        violatedDirective: string
+        blockedURI: string
+        originalPolicy: string
+      }> = []
+      const onViolation = (event: unknown): void => {
+        const violation = event as ViolationEvent
+        violations.push({
+          effectiveDirective: violation.effectiveDirective,
+          violatedDirective: violation.violatedDirective,
+          blockedURI: violation.blockedURI,
+          originalPolicy: violation.originalPolicy
+        })
+      }
+      dom.document.addEventListener('securitypolicyviolation', onViolation)
+
+      const imageOutcome = await new Promise<'loaded' | 'blocked' | 'timeout'>((resolve) => {
+        const image = dom.document.createElement('img') as ImageElement
+        const timer = setTimeout(() => resolve('timeout'), 4_000)
+        image.onload = () => {
+          clearTimeout(timer)
+          resolve('loaded')
+        }
+        image.onerror = () => {
+          clearTimeout(timer)
+          resolve('blocked')
+        }
+        image.src = `${serverUrl}/pixel.png`
+        dom.document.body.appendChild(image)
+      })
+
+      const scriptOutcome = await new Promise<'loaded' | 'blocked' | 'timeout'>((resolve) => {
+        const script = dom.document.createElement('script') as ScriptElement
+        const timer = setTimeout(() => resolve('timeout'), 4_000)
+        script.onload = () => {
+          clearTimeout(timer)
+          resolve('loaded')
+        }
+        script.onerror = () => {
+          clearTimeout(timer)
+          resolve('blocked')
+        }
+        script.src = `${serverUrl}/probe.js`
+        dom.document.head.appendChild(script)
+      })
+
+      await new Promise((resolve) => setTimeout(resolve, 100))
+      dom.document.removeEventListener('securitypolicyviolation', onViolation)
+      const meta =
+        dom.document
+          .querySelector('meta[http-equiv="Content-Security-Policy"]')
+          ?.getAttribute('content') ?? null
+      return {
+        imageOutcome,
+        scriptOutcome,
+        violations,
+        meta,
+        scriptRan: Boolean(dom.__cspProbe)
+      }
+    }, baseUrl)
+
+    expect(csp.imageOutcome).toBe('blocked')
+    expect(csp.scriptOutcome).toBe('blocked')
+    expect(csp.scriptRan).toBe(false)
+    expect(csp.violations.some((item) => item.effectiveDirective.startsWith('img-src'))).toBe(
+      true
+    )
+    expect(
+      csp.violations.some((item) => item.effectiveDirective.startsWith('script-src'))
+    ).toBe(true)
+    const policy = csp.meta ?? csp.violations[0]?.originalPolicy ?? ''
+    expect(policy).toContain("default-src 'self'")
+    expect(policy).toContain("img-src 'self' data:")
+    expect(policy).toContain("script-src 'self'")
+    expect(requestCount).toBe(0)
+
+    const initialUrl = page.url()
+    await page
+      .evaluate(() => {
+        const dom = globalThis as unknown as { location: { href: string } }
+        dom.location.href = 'https://example.com/'
+      })
+      .catch(() => undefined)
+    await page.waitForTimeout(750)
+    expect(page.url()).toBe(initialUrl)
+    const stillOnProjects = await app.evaluate(async ({ BrowserWindow }) => {
+      const window = BrowserWindow.getAllWindows()[0]
+      if (!window) {
+        return null
+      }
+      return (await window.webContents.executeJavaScript(
+        'JSON.stringify({ url: location.href, heading: document.querySelector("h1")?.textContent ?? null })'
+      )) as string
+    })
+    expect(JSON.parse(stillOnProjects ?? '{}')).toEqual({
+      url: initialUrl,
+      heading: 'Projects'
+    })
+  } finally {
+    if (app) {
+      await app.close().catch(() => undefined)
+    }
+    await new Promise<void>((resolve) => server.close(() => resolve()))
     rmSync(tempRoot, { recursive: true, force: true })
   }
 })

@@ -134,12 +134,13 @@ async function clickAndAcceptDialog(
   locator: Locator,
   expectedMessagePart: string
 ): Promise<void> {
-  const dialogPromise = page.waitForEvent('dialog')
-  const clickPromise = locator.click()
-  const dialog = await dialogPromise
-  expect(dialog.message()).toContain(expectedMessagePart)
-  await dialog.accept()
-  await clickPromise
+  await locator.click()
+  const dialog = page.getByTestId('confirm-dialog')
+  await expect(dialog).toBeVisible()
+  await expect(dialog).toHaveAttribute('role', 'alertdialog')
+  await expect(dialog).toContainText(expectedMessagePart)
+  await dialog.getByTestId('confirm-dialog-confirm').click()
+  await expect(dialog).toHaveCount(0)
 }
 
 test('explores files, edits Luau in Monaco, saves, and guards unsaved navigation', async () => {
@@ -205,12 +206,13 @@ test('explores files, edits Luau in Monaco, saves, and guards unsaved navigation
     await expect(page.getByText('Unsaved changes', { exact: true })).toBeVisible()
 
     const projectsNav = page.getByRole('button', { name: 'Projects' })
-    const dismissPromise = page.waitForEvent('dialog')
-    const dismissClick = projectsNav.click()
-    const dismissDialog = await dismissPromise
-    expect(dismissDialog.message()).toContain('unsaved changes')
-    await dismissDialog.dismiss()
-    await dismissClick
+    await projectsNav.click()
+    const guardDialog = page.getByTestId('confirm-dialog')
+    await expect(guardDialog).toBeVisible()
+    await expect(guardDialog).toHaveAttribute('role', 'alertdialog')
+    await expect(guardDialog).toContainText('unsaved changes')
+    await guardDialog.getByTestId('confirm-dialog-cancel').click()
+    await expect(guardDialog).toHaveCount(0)
     await expect(page.getByRole('heading', { name: 'Code', exact: true })).toBeVisible()
     await expect(page.getByText('Unsaved changes', { exact: true })).toBeVisible()
 
@@ -219,10 +221,55 @@ test('explores files, edits Luau in Monaco, saves, and guards unsaved navigation
     expect(readFileSync(fixture.initPath, 'utf8')).toBe(savedContent)
 
     await openCodeView(page)
-    await expect(page.locator('.editor-placeholder')).toContainText(
-      'Select a file to start editing'
+    // Returning to Code preserves open tabs, while the confirmed discard resets
+    // the draft back to the saved baseline.
+    await expect(page.locator('.editor-filebar')).toContainText('src/init.luau')
+    await expect(page.locator('.editor-tabs')).toContainText('init.luau')
+    await expect(monaco).toBeVisible({ timeout: 15_000 })
+    await expect(monaco.locator('.view-lines')).toContainText('-- saved from editor', {
+      timeout: 10_000
+    })
+    await expect(monaco.locator('.view-lines')).not.toContainText('-- unsaved local edit')
+    await expect(page.getByText('Unsaved changes', { exact: true })).toHaveCount(0)
+
+    // File CRUD: create a Luau file, edit and save it, rename it, then delete it.
+    const createdPath = path.join(fixture.projectDir, 'src', 'created.luau')
+    const renamedPath = path.join(fixture.projectDir, 'src', 'renamed.luau')
+    await explorer.getByRole('button', { name: 'New file', exact: true }).click()
+    const crudForm = page.locator('.explorer-crud')
+    await page.getByLabel('New file path').fill('src/created.luau')
+    await crudForm.getByRole('button', { name: 'Create', exact: true }).click()
+    await expect(page.locator('.editor-filebar')).toContainText('src/created.luau')
+    await expect(tree.locator('.file-row[title="src/created.luau"]')).toBeVisible()
+    expect(existsSync(createdPath)).toBe(true)
+
+    const createdMonaco = page.locator('.monaco-editor').first()
+    await expect(createdMonaco).toBeVisible({ timeout: 15_000 })
+    await createdMonaco.locator('.view-lines').click()
+    await page.keyboard.type('-- created from explorer')
+    await expect(page.getByText('Unsaved changes', { exact: true })).toBeVisible()
+    await page.getByRole('button', { name: 'Save', exact: true }).click()
+    await expect(page.locator('.save-note')).toContainText('Saved', { timeout: 10_000 })
+    expect(readFileSync(createdPath, 'utf8')).toContain('-- created from explorer')
+
+    await tree.locator('.file-row[title="src/created.luau"]').hover()
+    await tree.locator('button[title="Rename created.luau"]').click()
+    await page.getByLabel('Rename to').fill('src/renamed.luau')
+    await crudForm.getByRole('button', { name: 'Rename', exact: true }).click()
+    await expect(page.locator('.editor-filebar')).toContainText('src/renamed.luau')
+    await expect.poll(() => existsSync(createdPath)).toBe(false)
+    expect(existsSync(renamedPath)).toBe(true)
+    await expect(tree.locator('.file-row[title="src/renamed.luau"]')).toBeVisible()
+
+    await tree.locator('.file-row[title="src/renamed.luau"]').hover()
+    await clickAndAcceptDialog(
+      page,
+      tree.locator('button[title="Delete renamed.luau"]'),
+      'Delete "src/renamed.luau"?'
     )
-    await expect(page.locator('.editor-filebar')).toHaveCount(0)
+    await expect.poll(() => existsSync(renamedPath)).toBe(false)
+    await expect(tree.locator('.file-row[title="src/renamed.luau"]')).toHaveCount(0)
+    await expect(page.locator('.editor-filebar')).toContainText('src/init.luau')
   } finally {
     if (app) {
       await app.close().catch(() => undefined)
