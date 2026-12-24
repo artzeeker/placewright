@@ -1,8 +1,9 @@
-import { useState } from 'react'
+import { memo, useState } from 'react'
 import type {
   AgentMessagePart,
   ChangeFileEntry,
   ChangesPart,
+  ChatSessionState,
   ErrorPart,
   PermissionPart,
   ThinkingPart,
@@ -28,8 +29,10 @@ import {
 interface ChatTimelineProps {
   parts: TimelinePart[]
   agentName: string
+  projectPath: string | null
+  sessionState: ChatSessionState
   pendingPermissionId: string | null
-  onRespondPermission: (permissionId: string, optionId: string) => void
+  onRespondPermission: (permissionId: string, optionId: string | null) => void
   changesLocked: boolean
   changeBusy: boolean
   changeErrors: Record<string, string>
@@ -38,19 +41,78 @@ interface ChatTimelineProps {
     action: 'accept' | 'revert',
     path: string | null
   ) => void
+  onEditMessage: (text: string) => void
+  onRetryMessage: (text: string) => void
 }
 
-function UserMessage({ part }: { part: UserMessagePart }) {
+interface PermissionScopeBadge {
+  key: 'session' | 'once'
+  label: string
+}
+
+function permissionScope(kind: string): PermissionScopeBadge | null {
+  if (kind === 'allow_always') {
+    return { key: 'session', label: 'Session' }
+  }
+  if (kind === 'allow_once') {
+    return { key: 'once', label: 'Once' }
+  }
+  return null
+}
+
+const UserMessage = memo(function UserMessage({
+  part,
+  canEdit,
+  canRetry,
+  onEditMessage,
+  onRetryMessage
+}: {
+  part: UserMessagePart
+  canEdit: boolean
+  canRetry: boolean
+  onEditMessage: (text: string) => void
+  onRetryMessage: (text: string) => void
+}) {
   return (
     <div className="chat-msg chat-msg--user">
-      <div className="chat-msg__bubble">
-        <div className="chat-msg__text">{part.text}</div>
+      <div className="chat-msg__stack">
+        <div className="chat-msg__bubble">
+          <div className="chat-msg__text">{part.text}</div>
+        </div>
+        {canEdit || canRetry ? (
+          <div className="chat-msg__actions">
+            {canEdit ? (
+              <button
+                type="button"
+                className="chat-msg__action"
+                onClick={() => onEditMessage(part.text)}
+              >
+                Edit
+              </button>
+            ) : null}
+            {canRetry ? (
+              <button
+                type="button"
+                className="chat-msg__action"
+                onClick={() => onRetryMessage(part.text)}
+              >
+                Retry
+              </button>
+            ) : null}
+          </div>
+        ) : null}
       </div>
     </div>
   )
-}
+})
 
-function AgentMessage({ part, agentName }: { part: AgentMessagePart; agentName: string }) {
+const AgentMessage = memo(function AgentMessage({
+  part,
+  agentName
+}: {
+  part: AgentMessagePart
+  agentName: string
+}) {
   return (
     <div className="chat-msg chat-msg--agent">
       <div className="chat-msg__avatar" aria-hidden="true">
@@ -62,9 +124,9 @@ function AgentMessage({ part, agentName }: { part: AgentMessagePart; agentName: 
       </div>
     </div>
   )
-}
+})
 
-function ThinkingBlock({ part }: { part: ThinkingPart }) {
+const ThinkingCard = memo(function ThinkingCard({ part }: { part: ThinkingPart }) {
   return (
     <details className="chat-thinking">
       <summary>
@@ -74,9 +136,9 @@ function ThinkingBlock({ part }: { part: ThinkingPart }) {
       <div className="chat-thinking__body">{part.text}</div>
     </details>
   )
-}
+})
 
-function ToolCallCard({ part }: { part: ToolCallPart }) {
+const ToolCallCard = memo(function ToolCallCard({ part }: { part: ToolCallPart }) {
   const hasDetails = Boolean(
     part.rawInputPreview || part.rawOutputPreview || part.contentText || part.locations.length
   )
@@ -110,8 +172,8 @@ function ToolCallCard({ part }: { part: ToolCallPart }) {
           <div className="chat-tool__details-body">
             {part.locations.length > 0 ? (
               <div className="chat-tool__locations">
-                {part.locations.map((location) => (
-                  <code key={location}>{location}</code>
+                {part.locations.map((location, index) => (
+                  <code key={`${location}:${index}`}>{location}</code>
                 ))}
               </div>
             ) : null}
@@ -138,19 +200,22 @@ function ToolCallCard({ part }: { part: ToolCallPart }) {
       ) : null}
     </div>
   )
-}
+})
 
-function PermissionCard({
+const PermissionCard = memo(function PermissionCard({
   part,
+  projectPath,
   pendingPermissionId,
   onRespondPermission
 }: {
   part: PermissionPart
+  projectPath: string | null
   pendingPermissionId: string | null
-  onRespondPermission: (permissionId: string, optionId: string) => void
+  onRespondPermission: (permissionId: string, optionId: string | null) => void
 }) {
   const pending = part.status === 'pending'
   const responding = pendingPermissionId === part.permissionId
+  const hasSessionScope = part.options.some((option) => option.kind === 'allow_always')
 
   return (
     <div className={`chat-permission ${pending ? 'is-pending' : ''}`}>
@@ -170,17 +235,48 @@ function PermissionCard({
           </StatusPill>
         ) : (
           <StatusPill
-            tone={part.decision === 'allow' ? 'success' : part.decision === 'reject' ? 'danger' : 'neutral'}
+            tone={
+              part.decision === 'allow'
+                ? 'success'
+                : part.decision === 'reject'
+                  ? 'danger'
+                  : 'neutral'
+            }
           >
             {part.decision === 'allow'
               ? 'Allowed'
               : part.decision === 'reject'
                 ? 'Rejected'
-              : part.decision === 'cancelled'
+                : part.decision === 'cancelled'
                   ? 'Cancelled'
                   : 'Resolved'}
           </StatusPill>
         )}
+      </div>
+
+      <div className="chat-permission__context">
+        {projectPath ? (
+          <div className="chat-permission__context-row">
+            <span className="chat-permission__context-label">Working directory</span>
+            <code className="chat-permission__cwd" title={projectPath}>
+              {projectPath}
+            </code>
+          </div>
+        ) : null}
+        <div className="chat-permission__context-row">
+          <span className="chat-permission__context-label">Tool scope</span>
+          <span className="chat-permission__context-value">
+            {hasSessionScope
+              ? 'Session-wide option available for this tool call'
+              : 'This tool call only'}
+          </span>
+        </div>
+        {part.toolCallId ? (
+          <div className="chat-permission__context-row">
+            <span className="chat-permission__context-label">Tool call</span>
+            <code className="chat-permission__tool-call">{part.toolCallId}</code>
+          </div>
+        ) : null}
       </div>
 
       {part.resolvedAt && part.selectedOptionName ? (
@@ -189,22 +285,49 @@ function PermissionCard({
         </div>
       ) : null}
 
-      {part.options.length > 0 && pending ? (
+      {pending ? (
         <div className="chat-permission__actions">
           {part.options.map((option) => {
             const allow = isAllowPermissionOption(option.kind)
+            const scope = permissionScope(option.kind)
             return (
-              <button
+              <div
                 key={option.optionId}
-                type="button"
-                className={`btn btn--small ${allow ? 'btn--primary-soft' : 'btn--danger-soft'}`}
-                disabled={responding || pendingPermissionId !== null}
-                onClick={() => onRespondPermission(part.permissionId, option.optionId)}
+                className={`chat-permission__option ${scope ? `chat-permission__option--${scope.key}` : ''}`}
               >
-                {option.name}
-              </button>
+                <button
+                  type="button"
+                  className={`btn btn--small ${
+                    allow ? 'btn--primary-soft' : 'btn--danger-soft'
+                  } ${scope?.key === 'session' ? 'chat-permission__option-button--session' : ''}`}
+                  disabled={responding || pendingPermissionId !== null}
+                  onClick={() => onRespondPermission(part.permissionId, option.optionId)}
+                >
+                  {option.name}
+                </button>
+                {scope ? (
+                  <span
+                    className={`chat-permission__scope-badge chat-permission__scope-badge--${scope.key}`}
+                    title={
+                      scope.key === 'session'
+                        ? 'Allows this tool for the rest of the session'
+                        : 'Allows this tool once'
+                    }
+                  >
+                    {scope.label}
+                  </span>
+                ) : null}
+              </div>
             )
           })}
+          <button
+            type="button"
+            className="btn btn--ghost btn--small chat-permission__cancel"
+            disabled={responding || pendingPermissionId !== null}
+            onClick={() => onRespondPermission(part.permissionId, null)}
+          >
+            Cancel
+          </button>
         </div>
       ) : null}
 
@@ -216,24 +339,44 @@ function PermissionCard({
       ) : null}
     </div>
   )
-}
+})
 
-function ErrorBlock({ part }: { part: ErrorPart }) {
+const ErrorCard = memo(function ErrorCard({
+  part,
+  retryText,
+  onRetryMessage
+}: {
+  part: ErrorPart
+  retryText: string | null
+  onRetryMessage: (text: string) => void
+}) {
   return (
     <div className="chat-error-part" role="alert">
       <div className="chat-error-part__icon" aria-hidden="true">
         <Icon name="alert" size={17} />
       </div>
-      <div>
+      <div className="chat-error-part__body">
         <div className="chat-error-part__title">Agent error</div>
         <p className="chat-error-part__message">{part.message}</p>
         {part.hint ? <p className="chat-error-part__hint">{part.hint}</p> : null}
+        {retryText ? (
+          <div className="chat-error-part__actions">
+            <button
+              type="button"
+              className="btn btn--secondary btn--small chat-error-part__retry"
+              onClick={() => onRetryMessage(retryText)}
+            >
+              <Icon name="refresh" size={13} />
+              Retry last message
+            </button>
+          </div>
+        ) : null}
       </div>
     </div>
   )
-}
+})
 
-function DiffView({ diff }: { diff: string }) {
+const DiffView = memo(function DiffView({ diff }: { diff: string }) {
   const lines = diff.split('\n')
   return (
     <pre className="change-diff" aria-label="File diff">
@@ -256,7 +399,7 @@ function DiffView({ diff }: { diff: string }) {
       })}
     </pre>
   )
-}
+})
 
 function changeIcon(status: ChangeFileEntry['status']): 'plus' | 'pencil' | 'trash' {
   if (status === 'added') return 'plus'
@@ -264,18 +407,22 @@ function changeIcon(status: ChangeFileEntry['status']): 'plus' | 'pencil' | 'tra
   return 'pencil'
 }
 
-function ChangesCard({
+const ChangesCard = memo(function ChangesCard({
   part,
   locked,
   busy,
   error,
-  onAction
+  onChangeAction
 }: {
   part: ChangesPart
   locked: boolean
   busy: boolean
   error: string | undefined
-  onAction: (action: 'accept' | 'revert', path: string | null) => void
+  onChangeAction: (
+    part: ChangesPart,
+    action: 'accept' | 'revert',
+    path: string | null
+  ) => void
 }) {
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set())
   const pendingCount = part.files.filter((file) => file.decision === 'pending').length
@@ -317,7 +464,7 @@ function ChangesCard({
               type="button"
               className="btn btn--small btn--primary-soft"
               disabled={locked || busy}
-              onClick={() => onAction('accept', null)}
+              onClick={() => onChangeAction(part, 'accept', null)}
             >
               Accept all
             </button>
@@ -325,7 +472,7 @@ function ChangesCard({
               type="button"
               className="btn btn--small btn--danger-soft"
               disabled={locked || busy}
-              onClick={() => onAction('revert', null)}
+              onClick={() => onChangeAction(part, 'revert', null)}
             >
               Revert all
             </button>
@@ -389,7 +536,7 @@ function ChangesCard({
                         type="button"
                         className="btn btn--secondary btn--small"
                         disabled={locked || busy}
-                        onClick={() => onAction('accept', file.path)}
+                        onClick={() => onChangeAction(part, 'accept', file.path)}
                       >
                         Accept
                       </button>
@@ -397,7 +544,7 @@ function ChangesCard({
                         type="button"
                         className="btn btn--danger-soft btn--small"
                         disabled={locked || busy}
-                        onClick={() => onAction('revert', file.path)}
+                        onClick={() => onChangeAction(part, 'revert', file.path)}
                       >
                         Revert
                       </button>
@@ -418,28 +565,45 @@ function ChangesCard({
       ) : null}
     </div>
   )
-}
+})
 
-export function ChatTimeline({
+export const ChatTimeline = memo(function ChatTimeline({
   parts,
   agentName,
+  projectPath,
+  sessionState,
   pendingPermissionId,
   onRespondPermission,
   changesLocked,
   changeBusy,
   changeErrors,
-  onChangeAction
+  onChangeAction,
+  onEditMessage,
+  onRetryMessage
 }: ChatTimelineProps) {
+  const canRetryMessage = sessionState === 'ready' || sessionState === 'error'
+  let lastUserText: string | null = null
+
   return (
     <div className="chat-parts">
       {parts.map((part) => {
         switch (part.kind) {
           case 'user_message':
-            return <UserMessage key={part.id} part={part} />
+            lastUserText = part.text
+            return (
+              <UserMessage
+                key={part.id}
+                part={part}
+                canEdit={canRetryMessage}
+                canRetry={canRetryMessage}
+                onEditMessage={onEditMessage}
+                onRetryMessage={onRetryMessage}
+              />
+            )
           case 'agent_message':
             return <AgentMessage key={part.id} part={part} agentName={agentName} />
           case 'thinking':
-            return <ThinkingBlock key={part.id} part={part} />
+            return <ThinkingCard key={part.id} part={part} />
           case 'tool_call':
             return <ToolCallCard key={part.id} part={part} />
           case 'permission':
@@ -447,12 +611,20 @@ export function ChatTimeline({
               <PermissionCard
                 key={part.id}
                 part={part}
+                projectPath={projectPath}
                 pendingPermissionId={pendingPermissionId}
                 onRespondPermission={onRespondPermission}
               />
             )
           case 'error':
-            return <ErrorBlock key={part.id} part={part} />
+            return (
+              <ErrorCard
+                key={part.id}
+                part={part}
+                retryText={canRetryMessage ? lastUserText : null}
+                onRetryMessage={onRetryMessage}
+              />
+            )
           case 'changes':
             return (
               <ChangesCard
@@ -461,7 +633,7 @@ export function ChatTimeline({
                 locked={changesLocked}
                 busy={changeBusy}
                 error={changeErrors[part.id]}
-                onAction={(action, path) => onChangeAction(part, action, path)}
+                onChangeAction={onChangeAction}
               />
             )
           default:
@@ -470,4 +642,4 @@ export function ChatTimeline({
       })}
     </div>
   )
-}
+})

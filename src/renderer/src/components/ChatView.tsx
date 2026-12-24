@@ -1,5 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
-import type { KeyboardEvent as ReactKeyboardEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type {
   AgentDetection,
   AgentId,
@@ -10,11 +9,15 @@ import type {
   Project
 } from '@shared/contracts'
 import { agentDisplayName, isAgentId } from '@shared/contracts'
+import { ChatComposer, getChatDraft } from './ChatComposer'
+import type { DraftOverride } from './ChatComposer'
 import { ChatTimeline } from './ChatTimeline'
+import { useConfirmDialog } from './ConfirmDialog'
 import { Icon } from './Icon'
 import { StatusPill } from './StatusPill'
 import { chatStateLabel, chatStateTone } from '../lib/chat'
 import { formatRelativeTime } from '../lib/format'
+import '../styles/chat-enhancements.css'
 
 interface ChatViewProps {
   activeProject: Project | null
@@ -24,6 +27,7 @@ interface ChatViewProps {
   onSelectAgent: (agentId: AgentId) => void
   onGoProjects: () => void
   onGoSettings: () => void
+  onOpenCodeFile?: (relativePath: string) => void
 }
 
 function errorMessage(error: unknown): string {
@@ -54,6 +58,21 @@ function upsertSession(
   return [...next].sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))
 }
 
+function applyDelta(detail: ChatSessionDetail, partId: string, delta: string): ChatSessionDetail {
+  let changed = false
+  const parts = detail.parts.map((part) => {
+    if (part.id !== partId) {
+      return part
+    }
+    if (part.kind === 'agent_message' || part.kind === 'thinking') {
+      changed = true
+      return { ...part, text: part.text + delta }
+    }
+    return part
+  })
+  return changed ? { ...detail, parts } : detail
+}
+
 function applyPartEvent(detail: ChatSessionDetail, event: ChatEvent): ChatSessionDetail {
   if (event.type === 'part_created') {
     if (detail.parts.some((part) => part.id === event.part.id)) {
@@ -66,18 +85,7 @@ function applyPartEvent(detail: ChatSessionDetail, event: ChatEvent): ChatSessio
   }
 
   if (event.type === 'part_delta') {
-    return {
-      ...detail,
-      parts: detail.parts.map((part) => {
-        if (part.id !== event.partId) {
-          return part
-        }
-        if (part.kind === 'agent_message' || part.kind === 'thinking') {
-          return { ...part, text: part.text + event.delta }
-        }
-        return part
-      })
-    }
+    return applyDelta(detail, event.partId, event.delta)
   }
 
   if (event.type === 'part_updated') {
@@ -90,11 +98,75 @@ function applyPartEvent(detail: ChatSessionDetail, event: ChatEvent): ChatSessio
   return detail
 }
 
+function replayBufferedEvents(
+  detail: ChatSessionDetail,
+  events: ChatEvent[],
+  sessionId: string
+): ChatSessionDetail {
+  let next = detail
+  for (const event of events) {
+    if (event.type === 'session_updated') {
+      if (event.session.id !== sessionId) {
+        continue
+      }
+      if (next.updatedAt > event.session.updatedAt) {
+        continue
+      }
+      next = { ...next, ...event.session }
+      continue
+    }
+    if (event.type === 'session_removed') {
+      continue
+    }
+    if (event.sessionId !== sessionId) {
+      continue
+    }
+    if (event.type === 'part_created') {
+      // Dedupe parts already present in the getSession snapshot.
+      if (next.parts.some((part) => part.id === event.part.id)) {
+        continue
+      }
+      next = {
+        ...next,
+        parts: [...next.parts, event.part].sort((left, right) => left.seq - right.seq)
+      }
+      continue
+    }
+    if (event.type === 'part_updated') {
+      const existing = next.parts.find((part) => part.id === event.part.id)
+      if (!existing) {
+        next = {
+          ...next,
+          parts: [...next.parts, event.part].sort((left, right) => left.seq - right.seq)
+        }
+        continue
+      }
+      // Dedupe updates already reflected in the snapshot by timestamp.
+      if (existing.updatedAt >= event.part.updatedAt) {
+        continue
+      }
+      next = {
+        ...next,
+        parts: next.parts.map((part) => (part.id === event.part.id ? event.part : part))
+      }
+      continue
+    }
+    if (event.type === 'part_delta') {
+      next = applyDelta(next, event.partId, event.delta)
+    }
+  }
+  return next
+}
+
 const SUGGESTIONS = [
   "Explain this project's structure",
   'Suggest a first feature to build',
   'Review this folder for Roblox best practices'
 ]
+
+// Preserved across ChatView mounts (Code/Git/Studio navigation) so returning to
+// Chat restores the previously selected conversation for each project.
+const selectedSessionByProject = new Map<string, string>()
 
 export function ChatView({
   activeProject,
@@ -103,7 +175,8 @@ export function ChatView({
   activeAgentId,
   onSelectAgent,
   onGoProjects,
-  onGoSettings
+  onGoSettings,
+  onOpenCodeFile
 }: ChatViewProps) {
   const projectId = activeProject?.id ?? ''
   const [sessions, setSessions] = useState<ChatSessionSummary[]>([])
@@ -111,7 +184,6 @@ export function ChatView({
   const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null)
   const [detail, setDetail] = useState<ChatSessionDetail | null>(null)
   const [detailLoading, setDetailLoading] = useState(false)
-  const [input, setInput] = useState('')
   const [sending, setSending] = useState(false)
   const [stopping, setStopping] = useState(false)
   const [creating, setCreating] = useState(false)
@@ -120,12 +192,32 @@ export function ChatView({
   const [composerError, setComposerError] = useState<string | null>(null)
   const [changeAction, setChangeAction] = useState<string | null>(null)
   const [changeErrors, setChangeErrors] = useState<Record<string, string>>({})
+  const [draftOverride, setDraftOverride] = useState<DraftOverride | null>(null)
+  const [restarting, setRestarting] = useState(false)
+  const [guidance, setGuidance] = useState<string | null>(null)
+  const [guidanceLoaded, setGuidanceLoaded] = useState(false)
+  const [guidanceOpen, setGuidanceOpen] = useState(false)
+  const [guidanceError, setGuidanceError] = useState<string | null>(null)
+  const { confirm, dialog: confirmDialog } = useConfirmDialog()
 
   const selectedRef = useRef<string | null>(null)
   const projectIdRef = useRef('')
+  const detailRef = useRef<ChatSessionDetail | null>(null)
+  const detailLoadingRef = useRef(false)
+  const creatingRef = useRef(false)
+  const sendingRef = useRef(false)
+  const stoppingRef = useRef(false)
+  const pendingPermissionIdRef = useRef<string | null>(null)
+  const changeActionRef = useRef<string | null>(null)
+  const sessionActionRef = useRef<'close' | 'delete' | null>(null)
+  const restartingRef = useRef(false)
+  const pendingEventsRef = useRef<ChatEvent[]>([])
+  const bufferedDeltasRef = useRef<Map<string, string>>(new Map())
+  const rafRef = useRef<number | null>(null)
+  const skipNextLoadSessionIdRef = useRef<string | null>(null)
+  const draftNonceRef = useRef(0)
   const timelineRef = useRef<HTMLDivElement>(null)
   const stickToBottomRef = useRef(true)
-  const textareaRef = useRef<HTMLTextAreaElement>(null)
 
   useEffect(() => {
     selectedRef.current = selectedSessionId
@@ -136,13 +228,103 @@ export function ChatView({
   }, [projectId])
 
   useEffect(() => {
+    detailRef.current = detail
+  }, [detail])
+
+  useEffect(() => {
+    detailLoadingRef.current = detailLoading
+  }, [detailLoading])
+
+  useEffect(() => {
+    creatingRef.current = creating
+  }, [creating])
+
+  useEffect(() => {
+    sendingRef.current = sending
+  }, [sending])
+
+  useEffect(() => {
+    stoppingRef.current = stopping
+  }, [stopping])
+
+  useEffect(() => {
+    pendingPermissionIdRef.current = pendingPermissionId
+  }, [pendingPermissionId])
+
+  useEffect(() => {
+    changeActionRef.current = changeAction
+  }, [changeAction])
+
+  useEffect(() => {
+    sessionActionRef.current = sessionAction
+  }, [sessionAction])
+
+  useEffect(() => {
+    restartingRef.current = restarting
+  }, [restarting])
+
+  const clearBufferedDeltas = useCallback(() => {
+    if (rafRef.current !== null) {
+      cancelAnimationFrame(rafRef.current)
+      rafRef.current = null
+    }
+    bufferedDeltasRef.current = new Map()
+  }, [])
+
+  // Flush all queued streaming deltas in a single detail update.
+  const flushDeltas = useCallback(() => {
+    if (rafRef.current !== null) {
+      cancelAnimationFrame(rafRef.current)
+      rafRef.current = null
+    }
+    const deltas = bufferedDeltasRef.current
+    if (deltas.size === 0) {
+      return
+    }
+    bufferedDeltasRef.current = new Map()
+    setDetail((previous) => {
+      if (!previous) {
+        return previous
+      }
+      let next = previous
+      for (const [partId, delta] of deltas) {
+        next = applyDelta(next, partId, delta)
+      }
+      return next
+    })
+  }, [])
+
+  // Load the session list for the active project and restore the last chat.
+  useEffect(() => {
+    projectIdRef.current = projectId
+    selectedRef.current = null
+    detailRef.current = null
+    detailLoadingRef.current = false
+    pendingEventsRef.current = []
+    skipNextLoadSessionIdRef.current = null
+    if (rafRef.current !== null) {
+      cancelAnimationFrame(rafRef.current)
+      rafRef.current = null
+    }
+    bufferedDeltasRef.current = new Map()
+    pendingPermissionIdRef.current = null
+    changeActionRef.current = null
+    sessionActionRef.current = null
+    restartingRef.current = false
+    creatingRef.current = false
+
     setSessions([])
     setSelectedSessionId(null)
     setDetail(null)
+    setDetailLoading(false)
     setComposerError(null)
     setChangeAction(null)
     setChangeErrors({})
-    setInput('')
+    setDraftOverride(null)
+    setPendingPermissionId(null)
+    setSessionAction(null)
+    setRestarting(false)
+    setCreating(false)
     setSessionsLoaded(false)
 
     if (!projectId) {
@@ -154,21 +336,35 @@ export function ChatView({
     void (async () => {
       try {
         const result = await window.placewright.chat.listSessions(projectId)
-        if (cancelled) return
+        if (cancelled || projectIdRef.current !== projectId) {
+          return
+        }
         if (result.ok) {
           setSessions(result.value)
-          if (result.value.length > 0) {
-            setSelectedSessionId(result.value[0].id)
+          const saved = selectedSessionByProject.get(projectId)
+          const nextId =
+            saved && result.value.some((session) => session.id === saved)
+              ? saved
+              : result.value[0]?.id ?? null
+          if (nextId) {
+            selectedRef.current = nextId
+            selectedSessionByProject.set(projectId, nextId)
+            pendingEventsRef.current = []
+            detailLoadingRef.current = true
+            setDetailLoading(true)
+            setSelectedSessionId(nextId)
+          } else {
+            selectedSessionByProject.delete(projectId)
           }
         } else {
           setComposerError(result.error)
         }
       } catch (caught) {
-        if (!cancelled) {
+        if (!cancelled && projectIdRef.current === projectId) {
           setComposerError(errorMessage(caught))
         }
       } finally {
-        if (!cancelled) {
+        if (!cancelled && projectIdRef.current === projectId) {
           setSessionsLoaded(true)
         }
       }
@@ -179,35 +375,84 @@ export function ChatView({
     }
   }, [projectId])
 
+  // Load the selected session, buffering and replaying events that arrive while
+  // the snapshot request is in flight so streaming deltas are never dropped.
   useEffect(() => {
-    if (!selectedSessionId) {
+    const sessionId = selectedSessionId
+    clearBufferedDeltas()
+
+    if (!sessionId) {
+      detailLoadingRef.current = false
+      detailRef.current = null
+      pendingEventsRef.current = []
       setDetail(null)
       setDetailLoading(false)
       return
     }
 
+    if (skipNextLoadSessionIdRef.current === sessionId) {
+      skipNextLoadSessionIdRef.current = null
+      const current = detailRef.current
+      const buffered = pendingEventsRef.current
+      pendingEventsRef.current = []
+      if (current && current.id === sessionId) {
+        const merged = buffered.length > 0 ? replayBufferedEvents(current, buffered, sessionId) : current
+        detailRef.current = merged
+        setDetail(merged)
+      }
+      detailLoadingRef.current = false
+      setDetailLoading(false)
+      return
+    }
+
     let cancelled = false
+    detailLoadingRef.current = true
     setDetailLoading(true)
     setComposerError(null)
     setChangeErrors({})
     stickToBottomRef.current = true
 
     void (async () => {
+      const projectIdAtStart = projectIdRef.current
       try {
-        const result = await window.placewright.chat.getSession(selectedSessionId)
-        if (cancelled) return
+        const result = await window.placewright.chat.getSession(sessionId)
+        if (
+          cancelled ||
+          selectedRef.current !== sessionId ||
+          projectIdRef.current !== projectIdAtStart
+        ) {
+          return
+        }
         if (result.ok) {
-          setDetail(result.value)
+          let loaded = result.value
+          const buffered = pendingEventsRef.current
+          pendingEventsRef.current = []
+          if (buffered.length > 0) {
+            loaded = replayBufferedEvents(loaded, buffered, sessionId)
+          }
+          detailRef.current = loaded
+          setDetail(loaded)
         } else {
+          detailRef.current = null
+          pendingEventsRef.current = []
           setDetail(null)
           setComposerError(result.error)
         }
       } catch (caught) {
-        if (!cancelled) {
+        if (
+          !cancelled &&
+          selectedRef.current === sessionId &&
+          projectIdRef.current === projectIdAtStart
+        ) {
           setComposerError(errorMessage(caught))
         }
       } finally {
-        if (!cancelled) {
+        if (
+          !cancelled &&
+          selectedRef.current === sessionId &&
+          projectIdRef.current === projectIdAtStart
+        ) {
+          detailLoadingRef.current = false
           setDetailLoading(false)
         }
       }
@@ -216,15 +461,77 @@ export function ChatView({
     return () => {
       cancelled = true
     }
-  }, [selectedSessionId])
+  }, [selectedSessionId, clearBufferedDeltas])
+
+  // Read project guidance (AGENTS.md) whenever the active project changes.
+  useEffect(() => {
+    setGuidance(null)
+    setGuidanceError(null)
+    setGuidanceOpen(false)
+
+    if (!projectId || !activeProject?.exists) {
+      setGuidanceLoaded(true)
+      return
+    }
+
+    setGuidanceLoaded(false)
+    let cancelled = false
+    void (async () => {
+      try {
+        const result = await window.placewright.chat.getGuidance(projectId)
+        if (cancelled || projectIdRef.current !== projectId) {
+          return
+        }
+        if (result.ok) {
+          setGuidance(result.value)
+        } else {
+          setGuidanceError(result.error)
+        }
+      } catch (caught) {
+        if (!cancelled && projectIdRef.current === projectId) {
+          setGuidanceError(errorMessage(caught))
+        }
+      } finally {
+        if (!cancelled && projectIdRef.current === projectId) {
+          setGuidanceLoaded(true)
+        }
+      }
+    })()
+
+    return () => {
+      cancelled = true
+    }
+  }, [projectId, activeProject?.exists])
 
   useEffect(() => {
     const unsubscribe = window.placewright.chat.onEvent((event) => {
       if (event.type === 'session_removed') {
         setSessions((previous) => previous.filter((session) => session.id !== event.sessionId))
         if (selectedRef.current === event.sessionId) {
+          const removedProjectId = projectIdRef.current
+          if (
+            removedProjectId &&
+            selectedSessionByProject.get(removedProjectId) === event.sessionId
+          ) {
+            selectedSessionByProject.delete(removedProjectId)
+          }
+          selectedRef.current = null
+          detailRef.current = null
+          detailLoadingRef.current = false
+          pendingEventsRef.current = []
+          clearBufferedDeltas()
+          pendingPermissionIdRef.current = null
+          changeActionRef.current = null
+          sessionActionRef.current = null
+          restartingRef.current = false
           setSelectedSessionId(null)
           setDetail(null)
+          setDetailLoading(false)
+          setDraftOverride(null)
+          setPendingPermissionId(null)
+          setChangeAction(null)
+          setSessionAction(null)
+          setRestarting(false)
         }
         return
       }
@@ -235,18 +542,48 @@ export function ChatView({
           return
         }
         setSessions((previous) => upsertSession(previous, summary))
-        if (selectedRef.current === summary.id) {
-          setDetail((previous) =>
-            previous && previous.id === summary.id ? { ...previous, ...summary } : previous
-          )
+        if (selectedRef.current !== summary.id) {
+          return
         }
+        if (detailLoadingRef.current) {
+          pendingEventsRef.current.push(event)
+          return
+        }
+        flushDeltas()
+        setDetail((previous) => {
+          if (!previous || previous.id !== summary.id) {
+            return previous
+          }
+          if (previous.updatedAt > summary.updatedAt) {
+            return previous
+          }
+          return { ...previous, ...summary }
+        })
         return
       }
 
       if (event.sessionId !== selectedRef.current) {
         return
       }
+      if (detailLoadingRef.current) {
+        pendingEventsRef.current.push(event)
+        return
+      }
 
+      if (event.type === 'part_delta') {
+        const buffered = bufferedDeltasRef.current
+        buffered.set(event.partId, (buffered.get(event.partId) ?? '') + event.delta)
+        if (rafRef.current === null) {
+          rafRef.current = requestAnimationFrame(() => {
+            rafRef.current = null
+            flushDeltas()
+          })
+        }
+        return
+      }
+
+      // Flush pending deltas before a structural/session event so ordering is exact.
+      flushDeltas()
       setDetail((previous) =>
         previous && previous.id === event.sessionId ? applyPartEvent(previous, event) : previous
       )
@@ -256,22 +593,24 @@ export function ChatView({
       if (typeof unsubscribe === 'function') {
         unsubscribe()
       }
+      if (rafRef.current !== null) {
+        cancelAnimationFrame(rafRef.current)
+        rafRef.current = null
+      }
     }
-  }, [])
+  }, [clearBufferedDeltas, flushDeltas])
 
   useEffect(() => {
     const element = timelineRef.current
     if (element && stickToBottomRef.current) {
       element.scrollTop = element.scrollHeight
     }
-  }, [detail?.parts])
+  }, [detail?.id, detail?.parts])
 
   const canUseProject = Boolean(activeProject?.exists)
-  const canType = Boolean(canUseProject) && detail?.state === 'ready' && !sending
-  const canSend = canType && input.trim().length > 0
-  const isRunning = detail?.state === 'running' || detail?.state === 'cancelling'
   const changesLocked =
-    detail !== null && detail.state !== 'ready' && detail.state !== 'detached'
+    detail !== null &&
+    (detail.state === 'starting' || detail.state === 'running' || detail.state === 'cancelling')
   const activeProjectLabel = useMemo(() => activeProject?.name ?? '', [activeProject?.name])
   const activeAgentName = agent?.name ?? agentDisplayName(activeAgentId)
   const sessionAgent = detail
@@ -281,6 +620,7 @@ export function ChatView({
     ? sessionAgent?.name ?? agentDisplayName(detail.agentId)
     : activeAgentName
   const agentOptions = agents.length > 0 ? agents : agent ? [agent] : []
+  const guidanceBadge = !guidanceLoaded ? '…' : guidance ? 'AGENTS.md' : 'No AGENTS.md'
 
   function handleTimelineScroll(): void {
     const element = timelineRef.current
@@ -290,13 +630,18 @@ export function ChatView({
   }
 
   async function handleNewChat(): Promise<void> {
-    if (!activeProject || !activeProject.exists || creating) {
+    if (!activeProject || !activeProject.exists || creatingRef.current) {
       return
     }
+    const projectIdAtStart = projectIdRef.current
+    creatingRef.current = true
     setCreating(true)
     setComposerError(null)
     try {
       const result = await window.placewright.chat.createSession(activeProject.id)
+      if (projectIdRef.current !== projectIdAtStart) {
+        return
+      }
       if (!result.ok) {
         setComposerError(result.error)
         return
@@ -304,223 +649,449 @@ export function ChatView({
       const created = result.value
       stickToBottomRef.current = true
       setSessions((previous) => upsertSession(previous, toSummary(created)))
+      selectedRef.current = created.id
+      selectedSessionByProject.set(projectIdAtStart, created.id)
+      skipNextLoadSessionIdRef.current = created.id
+      pendingEventsRef.current = []
+      clearBufferedDeltas()
+      detailRef.current = created
+      detailLoadingRef.current = true
+      pendingPermissionIdRef.current = null
+      changeActionRef.current = null
+      restartingRef.current = false
       setSelectedSessionId(created.id)
       setDetail(created)
-      setInput('')
-      requestAnimationFrame(() => textareaRef.current?.focus())
+      setDetailLoading(true)
+      setChangeErrors({})
+      setComposerError(null)
+      setDraftOverride(null)
     } catch (caught) {
-      setComposerError(errorMessage(caught))
+      if (projectIdRef.current === projectIdAtStart) {
+        setComposerError(errorMessage(caught))
+      }
     } finally {
-      setCreating(false)
+      if (projectIdRef.current === projectIdAtStart) {
+        creatingRef.current = false
+        setCreating(false)
+      }
     }
   }
 
-  function handleSelectSession(sessionId: string): void {
-    if (sessionId === selectedSessionId) {
+  const handleSelectSession = useCallback((sessionId: string) => {
+    if (sessionId === selectedRef.current) {
       return
     }
+    const projectIdAtStart = projectIdRef.current
+    selectedRef.current = sessionId
+    if (projectIdAtStart) {
+      selectedSessionByProject.set(projectIdAtStart, sessionId)
+    }
+    skipNextLoadSessionIdRef.current = null
+    pendingEventsRef.current = []
+    detailLoadingRef.current = true
+    if (rafRef.current !== null) {
+      cancelAnimationFrame(rafRef.current)
+      rafRef.current = null
+    }
+    bufferedDeltasRef.current = new Map()
+    detailRef.current = null
+    pendingPermissionIdRef.current = null
+    changeActionRef.current = null
+    sessionActionRef.current = null
+    restartingRef.current = false
     setSelectedSessionId(sessionId)
     setDetail(null)
+    setDetailLoading(true)
     setComposerError(null)
-    setInput('')
-  }
+    setChangeErrors({})
+    setChangeAction(null)
+    setPendingPermissionId(null)
+    setSessionAction(null)
+    setRestarting(false)
+    setDraftOverride(null)
+  }, [])
 
-  async function handleSend(): Promise<void> {
-    if (!detail || sending || detail.state !== 'ready') {
-      return
+  const sendText = useCallback(async (text: string): Promise<boolean> => {
+    const sessionId = selectedRef.current
+    const projectIdAtStart = projectIdRef.current
+    const content = text.trim()
+    if (!sessionId || !content || sendingRef.current) {
+      return false
     }
-    const content = input.trim()
-    if (!content) {
-      return
-    }
-
+    sendingRef.current = true
     setSending(true)
     setComposerError(null)
     try {
-      const result = await window.placewright.chat.sendMessage(detail.id, content)
+      const result = await window.placewright.chat.sendMessage(sessionId, content)
+      if (selectedRef.current !== sessionId || projectIdRef.current !== projectIdAtStart) {
+        return false
+      }
       if (!result.ok) {
         setComposerError(result.error)
-        return
+        return false
       }
-      setInput('')
+      return true
     } catch (caught) {
-      setComposerError(errorMessage(caught))
+      if (selectedRef.current === sessionId && projectIdRef.current === projectIdAtStart) {
+        setComposerError(errorMessage(caught))
+      }
+      return false
     } finally {
+      sendingRef.current = false
       setSending(false)
     }
-  }
+  }, [])
 
-  async function handleCancel(): Promise<void> {
-    if (!detail || stopping) {
+  const handleCancel = useCallback(async (): Promise<void> => {
+    const current = detailRef.current
+    if (!current || stoppingRef.current) {
       return
     }
+    const sessionId = current.id
+    const projectIdAtStart = projectIdRef.current
+    stoppingRef.current = true
     setStopping(true)
     setComposerError(null)
     try {
-      const result = await window.placewright.chat.cancelTurn(detail.id)
-      if (!result.ok) {
+      const result = await window.placewright.chat.cancelTurn(sessionId)
+      if (
+        !result.ok &&
+        selectedRef.current === sessionId &&
+        projectIdRef.current === projectIdAtStart
+      ) {
         setComposerError(result.error)
       }
     } catch (caught) {
-      setComposerError(errorMessage(caught))
+      if (selectedRef.current === sessionId && projectIdRef.current === projectIdAtStart) {
+        setComposerError(errorMessage(caught))
+      }
     } finally {
+      stoppingRef.current = false
       setStopping(false)
     }
-  }
+  }, [])
 
-  async function handleRespondPermission(
-    permissionId: string,
-    optionId: string
-  ): Promise<void> {
-    if (pendingPermissionId) {
-      return
-    }
-    setPendingPermissionId(permissionId)
-    setComposerError(null)
-    try {
-      const result = await window.placewright.chat.respondPermission(permissionId, optionId)
-      if (!result.ok) {
-        setComposerError(result.error)
-      }
-    } catch (caught) {
-      setComposerError(errorMessage(caught))
-    } finally {
-      setPendingPermissionId(null)
-    }
-  }
-
-  async function handleChangeAction(
-    part: ChangesPart,
-    action: 'accept' | 'revert',
-    path: string | null
-  ): Promise<void> {
-    if (!detail || changeAction) {
-      return
-    }
-
-    const pendingFiles = part.files.filter((file) => file.decision === 'pending')
-    const targets =
-      path === null ? pendingFiles : pendingFiles.filter((file) => file.path === path)
-    if (targets.length === 0) {
-      return
-    }
-
-    if (action === 'revert') {
-      const hasAdded = targets.some((file) => file.status === 'added')
-      const message =
-        path === null
-          ? `Revert ${targets.length} pending change${targets.length === 1 ? '' : 's'}?\n\n${
-              hasAdded ? 'New files created in this turn will be deleted. ' : ''
-            }Modified or deleted files will be restored to their state before this turn.`
-          : targets[0].status === 'added'
-            ? `Revert added file "${targets[0].path}"?\n\nThe file will be deleted from the project.`
-            : `Revert changes to "${targets[0].path}"?\n\nThe file will be restored to its state before this turn.`
-      if (!window.confirm(message)) {
+  const handleRespondPermission = useCallback(
+    async (permissionId: string, optionId: string | null): Promise<void> => {
+      if (pendingPermissionIdRef.current !== null) {
         return
       }
+      const sessionId = selectedRef.current
+      const projectIdAtStart = projectIdRef.current
+      pendingPermissionIdRef.current = permissionId
+      setPendingPermissionId(permissionId)
+      setComposerError(null)
+      try {
+        const result = await window.placewright.chat.respondPermission(permissionId, optionId)
+        if (
+          !result.ok &&
+          selectedRef.current === sessionId &&
+          projectIdRef.current === projectIdAtStart
+        ) {
+          setComposerError(result.error)
+        }
+      } catch (caught) {
+        if (selectedRef.current === sessionId && projectIdRef.current === projectIdAtStart) {
+          setComposerError(errorMessage(caught))
+        }
+      } finally {
+        if (selectedRef.current === sessionId && projectIdRef.current === projectIdAtStart) {
+          pendingPermissionIdRef.current = null
+          setPendingPermissionId(null)
+        }
+      }
+    },
+    []
+  )
+
+  const handleChangeAction = useCallback(
+    async (
+      part: ChangesPart,
+      action: 'accept' | 'revert',
+      path: string | null
+    ): Promise<void> => {
+      const current = detailRef.current
+      if (!current || changeActionRef.current) {
+        return
+      }
+      const sessionId = current.id
+      const projectIdAtStart = projectIdRef.current
+      const pendingFiles = part.files.filter((file) => file.decision === 'pending')
+      const targets =
+        path === null ? pendingFiles : pendingFiles.filter((file) => file.path === path)
+      if (targets.length === 0) {
+        return
+      }
+
+      if (action === 'revert') {
+        const hasAdded = targets.some((file) => file.status === 'added')
+        const message =
+          path === null
+            ? `Revert ${targets.length} pending change${targets.length === 1 ? '' : 's'}?\n\n${
+                hasAdded ? 'New files created in this turn will be deleted. ' : ''
+              }Modified or deleted files will be restored to their state before this turn.`
+            : targets[0].status === 'added'
+              ? `Revert added file "${targets[0].path}"?\n\nThe file will be deleted from the project.`
+              : `Revert changes to "${targets[0].path}"?\n\nThe file will be restored to its state before this turn.`
+        const confirmed = await confirm({
+          title: path === null ? 'Revert pending changes?' : 'Revert file change?',
+          message,
+          confirmLabel: 'Revert',
+          cancelLabel: 'Keep changes',
+          tone: 'danger'
+        })
+        if (!confirmed) {
+          return
+        }
+        if (
+          selectedRef.current !== sessionId ||
+          projectIdRef.current !== projectIdAtStart ||
+          detailRef.current?.id !== sessionId
+        ) {
+          return
+        }
+      }
+
+      if (changeActionRef.current) {
+        return
+      }
+      const actionKey = `${part.turnId}:${action}:${path ?? '*'}`
+      changeActionRef.current = actionKey
+      setChangeAction(actionKey)
+      setChangeErrors((previous) => {
+        if (!(part.id in previous)) return previous
+        const next = { ...previous }
+        delete next[part.id]
+        return next
+      })
+
+      try {
+        const result = await window.placewright.chat.decideChanges(
+          sessionId,
+          part.turnId,
+          action,
+          path === null ? null : [path]
+        )
+        if (selectedRef.current !== sessionId || projectIdRef.current !== projectIdAtStart) {
+          return
+        }
+        if (!result.ok) {
+          setChangeErrors((previous) => ({ ...previous, [part.id]: result.error }))
+          return
+        }
+        const updated = result.value
+        setDetail((previous) =>
+          previous
+            ? {
+                ...previous,
+                parts: previous.parts.map((item) => (item.id === updated.id ? updated : item))
+              }
+            : previous
+        )
+      } catch (caught) {
+        if (selectedRef.current === sessionId && projectIdRef.current === projectIdAtStart) {
+          setChangeErrors((previous) => ({ ...previous, [part.id]: errorMessage(caught) }))
+        }
+      } finally {
+        if (changeActionRef.current === actionKey) {
+          changeActionRef.current = null
+          setChangeAction(null)
+        }
+      }
+    },
+    [confirm]
+  )
+
+  const handleRestartSession = useCallback(async (): Promise<void> => {
+    const current = detailRef.current
+    if (!current || restartingRef.current) {
+      return
     }
-
-    setChangeAction(`${part.turnId}:${action}:${path ?? '*'}`)
-    setChangeErrors((previous) => {
-      if (!(part.id in previous)) return previous
-      const next = { ...previous }
-      delete next[part.id]
-      return next
-    })
-
+    const sessionId = current.id
+    const projectIdAtStart = projectIdRef.current
+    restartingRef.current = true
+    setRestarting(true)
+    setComposerError(null)
     try {
-      const result = await window.placewright.chat.decideChanges(
-        detail.id,
-        part.turnId,
-        action,
-        path === null ? null : [path]
-      )
+      const result = await window.placewright.chat.restartSession(sessionId)
+      if (selectedRef.current !== sessionId || projectIdRef.current !== projectIdAtStart) {
+        return
+      }
       if (!result.ok) {
-        setChangeErrors((previous) => ({ ...previous, [part.id]: result.error }))
+        setComposerError(result.error)
         return
       }
       const updated = result.value
-      setDetail((previous) =>
-        previous
-          ? {
-              ...previous,
-              parts: previous.parts.map((item) => (item.id === updated.id ? updated : item))
-            }
-          : previous
-      )
+      detailRef.current = updated
+      setDetail(updated)
+      setSessions((previous) => upsertSession(previous, toSummary(updated)))
     } catch (caught) {
-      setChangeErrors((previous) => ({ ...previous, [part.id]: errorMessage(caught) }))
+      if (selectedRef.current === sessionId && projectIdRef.current === projectIdAtStart) {
+        setComposerError(errorMessage(caught))
+      }
     } finally {
-      setChangeAction(null)
+      if (selectedRef.current === sessionId && projectIdRef.current === projectIdAtStart) {
+        restartingRef.current = false
+        setRestarting(false)
+      }
     }
-  }
+  }, [])
 
-  async function handleCloseSession(): Promise<void> {
-    if (!detail || sessionAction) {
+  const handleCloseSession = useCallback(async (): Promise<void> => {
+    const current = detailRef.current
+    if (!current || sessionActionRef.current) {
       return
     }
-    const confirmed = window.confirm(
-      'Close this chat?\n\nAny task in progress will be stopped. The transcript stays available in local history.'
-    )
+    const sessionId = current.id
+    const projectIdAtStart = projectIdRef.current
+    const confirmed = await confirm({
+      title: 'Close this chat?',
+      message:
+        'Close this chat?\n\nAny task in progress will be stopped. The transcript stays available in local history.',
+      confirmLabel: 'Close chat',
+      tone: 'primary'
+    })
     if (!confirmed) {
       return
     }
+    if (
+      selectedRef.current !== sessionId ||
+      projectIdRef.current !== projectIdAtStart ||
+      detailRef.current?.id !== sessionId ||
+      sessionActionRef.current
+    ) {
+      return
+    }
 
+    sessionActionRef.current = 'close'
     setSessionAction('close')
     setComposerError(null)
     try {
-      const result = await window.placewright.chat.closeSession(detail.id)
+      const result = await window.placewright.chat.closeSession(sessionId)
+      if (selectedRef.current !== sessionId || projectIdRef.current !== projectIdAtStart) {
+        return
+      }
       if (!result.ok) {
         setComposerError(result.error)
       }
     } catch (caught) {
-      setComposerError(errorMessage(caught))
+      if (selectedRef.current === sessionId && projectIdRef.current === projectIdAtStart) {
+        setComposerError(errorMessage(caught))
+      }
     } finally {
-      setSessionAction(null)
+      if (sessionActionRef.current === 'close' && selectedRef.current === sessionId) {
+        sessionActionRef.current = null
+        setSessionAction(null)
+      }
     }
-  }
+  }, [confirm])
 
-  async function handleDeleteSession(): Promise<void> {
-    if (!detail || sessionAction) {
+  const handleDeleteSession = useCallback(async (): Promise<void> => {
+    const current = detailRef.current
+    if (!current || sessionActionRef.current) {
       return
     }
-    const confirmed = window.confirm(
-      'Delete this chat and its local transcript?\n\nProject files are not affected.'
-    )
+    const sessionId = current.id
+    const projectIdAtStart = projectIdRef.current
+    const confirmed = await confirm({
+      title: 'Delete this chat?',
+      message: 'Delete this chat and its local transcript?\n\nProject files are not affected.',
+      confirmLabel: 'Delete chat',
+      tone: 'danger'
+    })
     if (!confirmed) {
       return
     }
+    if (
+      selectedRef.current !== sessionId ||
+      projectIdRef.current !== projectIdAtStart ||
+      detailRef.current?.id !== sessionId ||
+      sessionActionRef.current
+    ) {
+      return
+    }
 
+    sessionActionRef.current = 'delete'
     setSessionAction('delete')
     setComposerError(null)
     try {
-      const result = await window.placewright.chat.deleteSession(detail.id)
+      const result = await window.placewright.chat.deleteSession(sessionId)
+      if (selectedRef.current !== sessionId || projectIdRef.current !== projectIdAtStart) {
+        return
+      }
       if (!result.ok) {
         setComposerError(result.error)
         return
       }
-      setSessions((previous) => previous.filter((session) => session.id !== detail.id))
-      setSelectedSessionId((previous) => (previous === detail.id ? null : previous))
-      setDetail((previous) => (previous?.id === detail.id ? null : previous))
-    } catch (caught) {
-      setComposerError(errorMessage(caught))
-    } finally {
+      setSessions((previous) => previous.filter((session) => session.id !== sessionId))
+      if (selectedSessionByProject.get(projectIdAtStart) === sessionId) {
+        selectedSessionByProject.delete(projectIdAtStart)
+      }
+      sessionActionRef.current = null
       setSessionAction(null)
-    }
-  }
-
-  function handleUseSuggestion(suggestion: string): void {
-    setInput(suggestion)
-    requestAnimationFrame(() => textareaRef.current?.focus())
-  }
-
-  function handleKeyDown(event: ReactKeyboardEvent<HTMLTextAreaElement>): void {
-    if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
-      event.preventDefault()
-      if (canSend) {
-        void handleSend()
+      selectedRef.current = null
+      detailRef.current = null
+      detailLoadingRef.current = false
+      pendingEventsRef.current = []
+      clearBufferedDeltas()
+      pendingPermissionIdRef.current = null
+      changeActionRef.current = null
+      restartingRef.current = false
+      setSelectedSessionId(null)
+      setDetail(null)
+      setDetailLoading(false)
+      setDraftOverride(null)
+      setPendingPermissionId(null)
+      setChangeAction(null)
+      setRestarting(false)
+    } catch (caught) {
+      if (selectedRef.current === sessionId && projectIdRef.current === projectIdAtStart) {
+        setComposerError(errorMessage(caught))
+      }
+    } finally {
+      if (sessionActionRef.current === 'delete' && selectedRef.current === sessionId) {
+        sessionActionRef.current = null
+        setSessionAction(null)
       }
     }
+  }, [clearBufferedDeltas, confirm])
+
+  const handleEditMessage = useCallback((text: string) => {
+    draftNonceRef.current += 1
+    setDraftOverride({ text, nonce: draftNonceRef.current })
+  }, [])
+
+  const handleRetryMessage = useCallback(
+    (text: string) => {
+      const current = detailRef.current
+      if (!current) {
+        return
+      }
+      if (current.state !== 'ready' && current.state !== 'error') {
+        return
+      }
+      void sendText(text)
+    },
+    [sendText]
+  )
+
+  const handleDismissError = useCallback(() => setComposerError(null), [])
+
+  function handleUseSuggestion(suggestion: string): void {
+    draftNonceRef.current += 1
+    setDraftOverride({ text: suggestion, nonce: draftNonceRef.current })
+  }
+
+  function handleInsertGuidance(): void {
+    if (!guidance) {
+      return
+    }
+    const sessionId = selectedRef.current
+    const existing = sessionId ? getChatDraft(sessionId) : ''
+    const next =
+      existing.trim().length > 0 ? `${guidance.trimEnd()}\n\n${existing}` : guidance
+    draftNonceRef.current += 1
+    setDraftOverride({ text: next, nonce: draftNonceRef.current })
   }
 
   return (
@@ -564,6 +1135,30 @@ export function ChatView({
               </div>
             </div>
           ) : null}
+          {activeProject && activeProject.exists ? (
+            <button
+              type="button"
+              className={`btn btn--secondary btn--small chat-guidance-toggle ${
+                guidance ? 'has-guidance' : ''
+              }`}
+              aria-label="Guidance"
+              aria-expanded={guidanceOpen}
+              title={
+                guidance
+                  ? 'View project guidance (AGENTS.md)'
+                  : 'No AGENTS.md found in this project'
+              }
+              onClick={() => setGuidanceOpen((open) => !open)}
+            >
+              <Icon name="file" size={15} />
+              <span>Guidance</span>
+              <span
+                className={`chat-guidance-toggle__badge ${guidance ? 'is-present' : ''}`}
+              >
+                {guidanceBadge}
+              </span>
+            </button>
+          ) : null}
           <button
             type="button"
             className="btn btn--primary"
@@ -575,6 +1170,61 @@ export function ChatView({
           </button>
         </div>
       </header>
+
+      {guidanceOpen && activeProject && activeProject.exists ? (
+        <section className="chat-guidance-panel card" aria-label="Project guidance">
+          <div className="chat-guidance-panel__head">
+            <div className="chat-guidance-panel__titles">
+              <p className="eyebrow">Project guidance</p>
+              <h2>AGENTS.md</h2>
+            </div>
+            <div className="chat-guidance-panel__actions">
+              <button
+                type="button"
+                className="btn btn--primary btn--small"
+                onClick={handleInsertGuidance}
+                disabled={!guidance || !detail || !canUseProject}
+              >
+                <Icon name="plus" size={14} />
+                Insert into message
+              </button>
+              <button
+                type="button"
+                className="btn btn--secondary btn--small"
+                onClick={() => onOpenCodeFile?.('AGENTS.md')}
+                disabled={!guidance}
+                title={
+                  onOpenCodeFile
+                    ? 'Open AGENTS.md in the code editor'
+                    : 'Open the code editor to edit AGENTS.md'
+                }
+              >
+                <Icon name="code" size={14} />
+                Edit in Code
+              </button>
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label="Close guidance"
+                title="Close guidance"
+                onClick={() => setGuidanceOpen(false)}
+              >
+                <Icon name="close" size={15} />
+              </button>
+            </div>
+          </div>
+          {!guidanceLoaded ? (
+            <p className="chat-guidance-panel__empty">Loading guidance…</p>
+          ) : guidance ? (
+            <pre className="chat-guidance-panel__content">{guidance}</pre>
+          ) : (
+            <p className="chat-guidance-panel__empty">
+              {guidanceError ??
+                'No AGENTS.md found in this project. Add AGENTS.md to give the agent project-specific guidance.'}
+            </p>
+          )}
+        </section>
+      ) : null}
 
       {activeProject && !activeProject.exists ? (
         <div className="chat-inline-warning" role="alert">
@@ -644,7 +1294,9 @@ export function ChatView({
             {creating ? 'Creating chat…' : 'New chat'}
           </button>
           <div className="chat-empty__agent">
-            <span className={`status-dot status-dot--${agent?.status === 'ready' ? 'success' : 'warning'}`} />
+            <span
+              className={`status-dot status-dot--${agent?.status === 'ready' ? 'success' : 'warning'}`}
+            />
             <span>
               {agent?.status === 'ready'
                 ? `${agent.name} ${agent.version ?? ''} is ready`
@@ -732,18 +1384,39 @@ export function ChatView({
                 </div>
 
                 {detail.state === 'detached' ? (
-                  <div className="chat-history-banner">
+                  <div className="chat-history-banner chat-history-banner--reconnect">
                     <Icon name="info" size={15} />
                     <span>
-                      This transcript is from an earlier session. Start a new chat to talk to the
-                      agent again.
+                      This transcript is from an earlier session. Reconnect the agent to keep
+                      chatting in this chat.
                     </span>
+                    <button
+                      type="button"
+                      className="btn btn--secondary btn--small chat-reconnect-btn"
+                      onClick={() => void handleRestartSession()}
+                      disabled={restarting}
+                    >
+                      <Icon name={restarting ? 'refresh' : 'plug'} size={14} />
+                      {restarting ? 'Reconnecting…' : 'Reconnect agent'}
+                    </button>
                   </div>
                 ) : null}
-                {detail.state === 'error' && detail.error ? (
-                  <div className="chat-history-banner chat-history-banner--danger" role="alert">
+                {detail.state === 'error' ? (
+                  <div
+                    className="chat-history-banner chat-history-banner--danger chat-history-banner--reconnect"
+                    role="alert"
+                  >
                     <Icon name="alert" size={15} />
-                    <span>{detail.error}</span>
+                    <span>{detail.error ?? 'The agent disconnected. Reconnect to continue.'}</span>
+                    <button
+                      type="button"
+                      className="btn btn--secondary btn--small chat-reconnect-btn"
+                      onClick={() => void handleRestartSession()}
+                      disabled={restarting}
+                    >
+                      <Icon name={restarting ? 'refresh' : 'plug'} size={14} />
+                      {restarting ? 'Reconnecting…' : 'Reconnect agent'}
+                    </button>
                   </div>
                 ) : null}
 
@@ -793,96 +1466,34 @@ export function ChatView({
                     <ChatTimeline
                       parts={detail.parts}
                       agentName={sessionAgentName}
+                      projectPath={activeProject?.path ?? null}
+                      sessionState={detail.state}
                       pendingPermissionId={pendingPermissionId}
-                      onRespondPermission={(permissionId, optionId) =>
-                        void handleRespondPermission(permissionId, optionId)
-                      }
+                      onRespondPermission={handleRespondPermission}
                       changesLocked={changesLocked}
                       changeBusy={changeAction !== null}
                       changeErrors={changeErrors}
-                      onChangeAction={(part, action, path) =>
-                        void handleChangeAction(part, action, path)
-                      }
+                      onChangeAction={handleChangeAction}
+                      onEditMessage={handleEditMessage}
+                      onRetryMessage={handleRetryMessage}
                     />
                   )}
                 </div>
 
-                <div className="chat-composer">
-                  {composerError ? (
-                    <div className="chat-composer__error" role="alert">
-                      <Icon name="alert" size={15} />
-                      <span>{composerError}</span>
-                      <button
-                        type="button"
-                        aria-label="Dismiss error"
-                        onClick={() => setComposerError(null)}
-                      >
-                        <Icon name="close" size={13} />
-                      </button>
-                    </div>
-                  ) : null}
-                  <div className="chat-composer__box">
-                    <textarea
-                      ref={textareaRef}
-                      value={input}
-                      onChange={(event) => setInput(event.target.value)}
-                      onKeyDown={handleKeyDown}
-                      placeholder={
-                        detail.state === 'ready'
-                          ? `Ask ${sessionAgentName} to plan, explain, or change something…`
-                          : detail.state === 'detached'
-                            ? 'History only — start a new chat to continue'
-                            : detail.state === 'error'
-                              ? 'Agent disconnected — start a new chat'
-                              : detail.state === 'running'
-                                ? 'Agent is working…'
-                                : 'Connecting to the agent…'
-                      }
-                      rows={1}
-                      disabled={!canType}
-                      aria-label={`Message ${sessionAgentName}`}
-                    />
-                    {isRunning ? (
-                      <button
-                        type="button"
-                        className="btn btn--secondary chat-composer__send"
-                        onClick={() => void handleCancel()}
-                        disabled={stopping || detail.state === 'cancelling'}
-                      >
-                        <Icon name="stop" size={14} />
-                        {detail.state === 'cancelling' ? 'Cancelling…' : 'Stop'}
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        className="btn btn--primary chat-composer__send"
-                        onClick={() => void handleSend()}
-                        disabled={!canSend || sending}
-                      >
-                        <Icon name={sending ? 'refresh' : 'send'} size={15} />
-                        {sending ? 'Starting…' : 'Send'}
-                      </button>
-                    )}
-                  </div>
-                  <div className="chat-composer__hint">
-                    {detail.state === 'ready' && activeProject.exists ? (
-                      <>
-                        Working in <code>{activeProject.path}</code> · Enter to send, Shift+Enter
-                        for a new line
-                      </>
-                    ) : detail.state === 'detached' ? (
-                      'History only — create a new chat to continue.'
-                    ) : detail.state === 'error' ? (
-                      'Agent disconnected — create a new chat to continue.'
-                    ) : detail.state === 'running' ? (
-                      'Agent is working. Stop cancels the current turn.'
-                    ) : detail.state === 'starting' ? (
-                      `Starting ${sessionAgentName}…`
-                    ) : detail.state === 'cancelling' ? (
-                      'Waiting for the agent to cancel…'
-                    ) : null}
-                  </div>
-                </div>
+                <ChatComposer
+                  key={detail.id}
+                  sessionId={detail.id}
+                  state={detail.state}
+                  agentName={sessionAgentName}
+                  projectPath={activeProject?.exists ? activeProject.path : null}
+                  sending={sending}
+                  stopping={stopping}
+                  error={composerError}
+                  draftOverride={draftOverride}
+                  onSend={sendText}
+                  onCancel={handleCancel}
+                  onDismissError={handleDismissError}
+                />
               </>
             ) : (
               <div className="chat-panel__placeholder">
@@ -902,6 +1513,7 @@ export function ChatView({
           </section>
         </div>
       )}
+      {confirmDialog}
     </div>
   )
 }
