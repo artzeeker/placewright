@@ -10,12 +10,14 @@ import type {
   GitHubStatusResult,
   GitOperationState,
   GitRemoteInfo,
+  GitStashEntry,
   GitStatus,
   GitStatusResult,
   GitWorkingTreeDiff,
   IpcResult,
   Project
 } from '@shared/contracts'
+import { formatRelativeTime } from '../lib/format'
 import { useConfirmDialog } from './ConfirmDialog'
 import { GitBranchesPanel } from './GitBranchesPanel'
 import { GitHubPanel } from './GitHubPanel'
@@ -123,14 +125,15 @@ function sectionStatus(entry: GitFileEntry, section: ChangeSection): GitFileEntr
   return (code ? kindFromStatusCode(code) : null) ?? entry.status
 }
 
-function canCommitStatus(status: GitStatus): boolean {
+function canCommitStatus(status: GitStatus, amend = false): boolean {
   if (status.conflictedCount > 0) return false
   if (status.operation && status.operation !== 'merge') return false
+  if (amend) return status.hasCommits
   if (status.stagedCount === 0 && status.operation !== 'merge') return false
   return true
 }
 
-function commitHintFor(status: GitStatus): string {
+function commitHintFor(status: GitStatus, amend = false): string {
   if (status.conflictedCount > 0) {
     if (status.operation && status.operation !== 'merge') {
       return `Resolve conflicts, stage them, then Continue or Abort the ${OPERATION_LABELS[status.operation].toLowerCase()}.`
@@ -147,6 +150,13 @@ function commitHintFor(status: GitStatus): string {
       : `${status.stagedCount} staged file${
           status.stagedCount === 1 ? '' : 's'
         } — commit to finish the merge.`
+  }
+  if (amend) {
+    return status.stagedCount > 0
+      ? `${status.stagedCount} staged file${
+          status.stagedCount === 1 ? '' : 's'
+        } will be added to the last commit.`
+      : 'Update the last commit message (stage files first to add changes).'
   }
   if (status.stagedCount === 0) return 'Stage files to enable commit.'
   return `${status.stagedCount} staged file${status.stagedCount === 1 ? '' : 's'}`
@@ -350,6 +360,10 @@ export function GitView({
     projectId: string
     value: GitHubStatusResult
   } | null>(null)
+  const [stashesState, setStashesState] = useState<{
+    projectId: string
+    value: GitStashEntry[]
+  } | null>(null)
   const [tab, setTab] = useState<GitTab>('history')
   const [historyLimitState, setHistoryLimitState] = useState<HistoryLimitState>(() => ({
     projectId: project?.id ?? '',
@@ -375,6 +389,11 @@ export function GitView({
   const [showIdentityForm, setShowIdentityForm] = useState(false)
   const [identityName, setIdentityName] = useState('')
   const [identityEmail, setIdentityEmail] = useState('')
+  const [amendLastCommit, setAmendLastCommit] = useState(false)
+  const [stashesOpen, setStashesOpen] = useState(true)
+  const [stashFormOpen, setStashFormOpen] = useState(false)
+  const [stashMessage, setStashMessage] = useState('')
+  const [stashIncludeUntracked, setStashIncludeUntracked] = useState(false)
 
   const { confirm, dialog: confirmDialog } = useConfirmDialog()
 
@@ -395,6 +414,8 @@ export function GitView({
     branchesState && branchesState.projectId === projectId ? branchesState.value : []
   const remotes = remotesState && remotesState.projectId === projectId ? remotesState.value : []
   const github = githubState && githubState.projectId === projectId ? githubState.value : null
+  const stashes =
+    stashesState && stashesState.projectId === projectId ? stashesState.value : []
   const status = statusResult?.status ?? null
   const busy = busyAction !== null
   const effectiveHistoryLimit =
@@ -422,6 +443,7 @@ export function GitView({
     setBranchesState(null)
     setRemotesState(null)
     setGithubState(null)
+    setStashesState(null)
     setTab(draft?.activeTab ?? 'history')
     setHistoryLimitState((previous) =>
       previous.projectId === nextProjectId && previous.limit === HISTORY_PAGE_SIZE
@@ -445,6 +467,11 @@ export function GitView({
     setShowIdentityForm(false)
     setIdentityName('')
     setIdentityEmail('')
+    setAmendLastCommit(false)
+    setStashesOpen(true)
+    setStashFormOpen(false)
+    setStashMessage('')
+    setStashIncludeUntracked(false)
   }, [project?.exists, project?.id])
 
   // Load status, branches, remotes, and GitHub CLI status. History has its own effect.
@@ -475,15 +502,17 @@ export function GitView({
           setBranchesState(null)
           setRemotesState(null)
           setGithubState(null)
+          setStashesState(null)
           setSelectedRemote('')
           setDiffTarget(null)
           return
         }
 
-        const [branchesRes, remotesRes, githubRes] = await Promise.all([
+        const [branchesRes, remotesRes, githubRes, stashesRes] = await Promise.all([
           window.placewright.git.branches(projectId),
           window.placewright.git.remotes(projectId),
-          window.placewright.git.githubStatus(projectId)
+          window.placewright.git.githubStatus(projectId),
+          window.placewright.git.stashList(projectId)
         ])
         if (!active()) return
         const failures: string[] = []
@@ -509,6 +538,11 @@ export function GitView({
           setGithubState({ projectId, value: githubRes.value })
         } else {
           failures.push(githubRes.error)
+        }
+        if (stashesRes.ok) {
+          setStashesState({ projectId, value: stashesRes.value })
+        } else {
+          failures.push(stashesRes.error)
         }
         if (failures.length > 0) {
           setError(failures[0])
@@ -765,9 +799,13 @@ export function GitView({
     const pid = projectId
     const currentStatus = statusResult?.status
     if (!pid || !currentStatus) return
-    if (!canCommitStatus(currentStatus) || !commitMessage.trim()) return
+    const amend =
+      amendLastCommit && currentStatus.hasCommits && currentStatus.conflictedCount === 0
+    if (!canCommitStatus(currentStatus, amend) || !commitMessage.trim()) return
     const message = commitMessage
-    const result = await perform('commit', () => window.placewright.git.commit(pid, message))
+    const result = await perform('commit', () =>
+      window.placewright.git.commit(pid, message, amend ? { amend: true } : undefined)
+    )
     if (!result) return
     if (!result.ok) {
       if (isActiveProject(pid) && isIdentityError(result.error)) {
@@ -779,8 +817,72 @@ export function GitView({
     setStatusState({ projectId: pid, value: result.value })
     updateCommitMessage('')
     setDiffTarget(null)
-    setNotice('Commit created.')
+    if (amend) {
+      setAmendLastCommit(false)
+    }
+    setNotice(amend ? 'Last commit amended.' : 'Commit created.')
     triggerRefresh()
+  }
+
+  async function refreshStashes(pid: string): Promise<void> {
+    try {
+      const result = await window.placewright.git.stashList(pid)
+      if (result.ok && isActiveProject(pid)) {
+        setStashesState({ projectId: pid, value: result.value })
+      }
+    } catch {
+      // Stash listing is best-effort; explicit stash actions surface their own errors.
+    }
+  }
+
+  async function handleStashPush(): Promise<void> {
+    const pid = projectId
+    if (!pid) return
+    const message = stashMessage.trim()
+    const includeUntracked = stashIncludeUntracked
+    const result = await perform('stash-push', () =>
+      window.placewright.git.stashPush(pid, message || undefined, includeUntracked)
+    )
+    if (!result?.ok || !isActiveProject(pid)) return
+    setStatusState({ projectId: pid, value: result.value })
+    setStashFormOpen(false)
+    setStashMessage('')
+    setStashIncludeUntracked(false)
+    setDiffTarget(null)
+    setNotice('Stashed changes.')
+    await refreshStashes(pid)
+  }
+
+  async function handleStashPop(stash: GitStashEntry): Promise<void> {
+    const pid = projectId
+    if (!pid) return
+    const result = await perform('stash-pop', () =>
+      window.placewright.git.stashPop(pid, stash.ref)
+    )
+    if (!result?.ok || !isActiveProject(pid)) return
+    setStatusState({ projectId: pid, value: result.value })
+    setDiffTarget(null)
+    setNotice(`Restored ${stash.ref}.`)
+    await refreshStashes(pid)
+  }
+
+  async function handleStashDrop(stash: GitStashEntry): Promise<void> {
+    const pid = projectId
+    if (!pid) return
+    const confirmed = await confirm({
+      title: 'Drop stash?',
+      message: `Drop ${stash.ref}${stash.message ? ` ("${stash.message}")` : ''}?`,
+      detail: 'This permanently discards the stashed changes and cannot be undone.',
+      confirmLabel: 'Drop stash',
+      tone: 'danger'
+    })
+    if (!confirmed || !isActiveProject(pid)) return
+    const result = await perform('stash-drop', () =>
+      window.placewright.git.stashDrop(pid, stash.ref)
+    )
+    if (!result?.ok || !isActiveProject(pid)) return
+    setStashesState({ projectId: pid, value: result.value })
+    setNotice(`Dropped ${stash.ref}.`)
   }
 
   async function handleCreateBranch(name: string, switchTo: boolean): Promise<boolean> {
@@ -1108,8 +1210,18 @@ export function GitView({
 
   const stagedFiles = status?.files.filter((file) => file.staged) ?? []
   const unstagedFiles = status?.files.filter((file) => file.unstaged) ?? []
-  const canCommitNow = status ? canCommitStatus(status) : false
+  const amendAvailable = Boolean(status?.hasCommits && status.conflictedCount === 0)
+  const amendActive = amendLastCommit && amendAvailable
+  const canCommitNow = status ? canCommitStatus(status, amendActive) : false
   const canSubmitCommit = Boolean(status) && !busy && commitMessage.trim() !== '' && canCommitNow
+  const commitButtonLabel =
+    busyAction === 'commit'
+      ? amendActive
+        ? 'Amending…'
+        : 'Committing…'
+      : amendActive
+        ? 'Amend last commit'
+        : 'Commit staged changes'
   const visiblePullRequest =
     lastPullRequest && status && lastPullRequest.branch === status.branch
       ? lastPullRequest
@@ -1607,14 +1719,34 @@ export function GitView({
                       placeholder="Describe your changes… (Ctrl+Enter to commit)"
                       disabled={busy}
                     />
+                    <label
+                      className={`git-amend-toggle ${
+                        amendAvailable ? '' : 'is-disabled'
+                      }`}
+                      title={
+                        !status.hasCommits
+                          ? 'Create a commit before amending.'
+                          : status.conflictedCount > 0
+                            ? 'Resolve conflicts before amending.'
+                            : 'Replace the last commit with staged changes and this message.'
+                      }
+                    >
+                      <input
+                        type="checkbox"
+                        checked={amendActive}
+                        onChange={(event) => setAmendLastCommit(event.target.checked)}
+                        disabled={busy || !amendAvailable}
+                      />
+                      Amend last commit
+                    </label>
                     <div className="git-commit-form__footer">
-                      <span className="git-hint">{commitHintFor(status)}</span>
+                      <span className="git-hint">{commitHintFor(status, amendActive)}</span>
                       <button
                         type="submit"
                         className="btn btn--primary btn--small"
                         disabled={!canSubmitCommit}
                       >
-                        {busyAction === 'commit' ? 'Committing…' : 'Commit staged changes'}
+                        {commitButtonLabel}
                       </button>
                     </div>
                   </form>
@@ -1670,6 +1802,145 @@ export function GitView({
                       </div>
                     </form>
                   ) : null}
+                  <section
+                    className="git-stashes"
+                    data-testid="git-stashes"
+                    aria-label="Stashes"
+                  >
+                    <div className="git-stashes__head">
+                      <button
+                        type="button"
+                        className="git-stashes__toggle"
+                        aria-expanded={stashesOpen}
+                        aria-controls="git-stashes-list"
+                        onClick={() => setStashesOpen((open) => !open)}
+                      >
+                        <Icon
+                          name={stashesOpen ? 'chevronDown' : 'chevronRight'}
+                          size={13}
+                        />
+                        <span>
+                          Stashes <span className="git-stashes__count">({stashes.length})</span>
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn--secondary btn--small"
+                        onClick={() => setStashFormOpen((open) => !open)}
+                        disabled={busy}
+                        aria-expanded={stashFormOpen}
+                        aria-controls="git-stash-form"
+                      >
+                        Stash changes
+                      </button>
+                    </div>
+                    {stashFormOpen ? (
+                      <form
+                        id="git-stash-form"
+                        className="git-stash-form"
+                        data-testid="git-stash-form"
+                        onSubmit={(event) => {
+                          event.preventDefault()
+                          void handleStashPush()
+                        }}
+                      >
+                        <input
+                          type="text"
+                          aria-label="Stash message"
+                          placeholder="Stash message (optional)"
+                          value={stashMessage}
+                          onChange={(event) => setStashMessage(event.target.value)}
+                          disabled={busy}
+                          autoComplete="off"
+                          spellCheck={false}
+                        />
+                        <label className="git-stash-form__check">
+                          <input
+                            type="checkbox"
+                            checked={stashIncludeUntracked}
+                            onChange={(event) =>
+                              setStashIncludeUntracked(event.target.checked)
+                            }
+                            disabled={busy}
+                          />
+                          Include untracked
+                        </label>
+                        <div className="git-stash-form__actions">
+                          <button
+                            type="button"
+                            className="btn btn--ghost btn--small"
+                            onClick={() => {
+                              setStashFormOpen(false)
+                              setStashMessage('')
+                              setStashIncludeUntracked(false)
+                            }}
+                            disabled={busy}
+                          >
+                            Cancel
+                          </button>
+                          <button
+                            type="submit"
+                            className="btn btn--primary btn--small"
+                            disabled={busy}
+                          >
+                            {busyAction === 'stash-push' ? 'Stashing…' : 'Save stash'}
+                          </button>
+                        </div>
+                      </form>
+                    ) : null}
+                    {stashesOpen ? (
+                      <div
+                        id="git-stashes-list"
+                        className="git-stash-list"
+                        data-testid="git-stash-list"
+                      >
+                        {stashes.length === 0 ? (
+                          <p className="git-hint">No stashes saved.</p>
+                        ) : (
+                          stashes.map((stash) => (
+                            <div
+                              key={stash.ref}
+                              className="git-stash-row"
+                              data-testid={`git-stash-row-${stash.index}`}
+                            >
+                              <div className="git-stash-row__body">
+                                <span className="git-stash-row__ref">{stash.ref}</span>
+                                <span
+                                  className="git-stash-row__message"
+                                  title={stash.message || undefined}
+                                >
+                                  {stash.message || 'WIP'}
+                                </span>
+                                <span className="git-stash-row__date">
+                                  {formatRelativeTime(stash.date)}
+                                </span>
+                              </div>
+                              <div className="git-stash-row__actions">
+                                <button
+                                  type="button"
+                                  className="btn btn--ghost btn--small"
+                                  onClick={() => void handleStashPop(stash)}
+                                  disabled={busy}
+                                  title={`Pop ${stash.ref}`}
+                                >
+                                  Pop
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn btn--ghost btn--small git-stash-row__drop"
+                                  onClick={() => void handleStashDrop(stash)}
+                                  disabled={busy}
+                                  title={`Drop ${stash.ref}`}
+                                >
+                                  Drop
+                                </button>
+                              </div>
+                            </div>
+                          ))
+                        )}
+                      </div>
+                    ) : null}
+                  </section>
                 </aside>
 
                 <section className="git-main card">
