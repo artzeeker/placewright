@@ -1,0 +1,440 @@
+import { useEffect, useMemo, useState } from 'react'
+import type {
+  ChangeFileEntry,
+  ChangesPart,
+  ChatSessionState,
+  Project
+} from '@shared/contracts'
+import { Icon } from './Icon'
+import { SideBySideDiff } from './SideBySideDiff'
+import { StatusPill } from './StatusPill'
+import {
+  changeDecisionLabel,
+  changeDecisionTone,
+  changeStatusLabel,
+  changeStatusTone
+} from '../lib/chat'
+
+interface ReviewEntry {
+  sessionId: string
+  sessionTitle: string
+  sessionState: ChatSessionState
+  part: ChangesPart
+}
+
+interface SelectedFile {
+  sessionId: string
+  partId: string
+  path: string
+}
+
+interface ReviewPanelProps {
+  project: Project
+  onGoChat: () => void
+}
+
+async function fetchReviewEntries(projectId: string): Promise<ReviewEntry[]> {
+  const sessionsResult = await window.placewright.chat.listSessions(projectId)
+  if (!sessionsResult.ok) {
+    throw new Error(sessionsResult.error)
+  }
+
+  const details = await Promise.all(
+    sessionsResult.value.map((session) => window.placewright.chat.getSession(session.id))
+  )
+  const entries: ReviewEntry[] = []
+  for (const detailResult of details) {
+    if (!detailResult.ok) {
+      throw new Error(detailResult.error)
+    }
+    const detail = detailResult.value
+    for (const part of detail.parts) {
+      if (part.kind === 'changes') {
+        entries.push({
+          sessionId: detail.id,
+          sessionTitle: detail.title,
+          sessionState: detail.state,
+          part
+        })
+      }
+    }
+  }
+
+  entries.sort((left, right) => right.part.createdAt.localeCompare(left.part.createdAt))
+  return entries
+}
+
+function sessionIsRunning(state: ChatSessionState): boolean {
+  return state !== 'ready' && state !== 'detached'
+}
+
+function revertConfirmation(targets: ChangeFileEntry[], singlePath: string | null): string {
+  const hasAdded = targets.some((file) => file.status === 'added')
+  if (singlePath === null) {
+    return `Revert ${targets.length} pending change${targets.length === 1 ? '' : 's'}?\n\n${
+      hasAdded ? 'New files created in this turn will be deleted. ' : ''
+    }Modified or deleted files will be restored to their state before this turn.`
+  }
+  return targets[0].status === 'added'
+    ? `Revert added file "${singlePath}"?\n\nThe file will be deleted from the project.`
+    : `Revert changes to "${singlePath}"?\n\nThe file will be restored to its state before this turn.`
+}
+
+export function ReviewPanel({
+  project,
+  onGoChat
+}: ReviewPanelProps): React.JSX.Element {
+  const [entries, setEntries] = useState<ReviewEntry[]>([])
+  const [selected, setSelected] = useState<SelectedFile | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
+  const [actionError, setActionError] = useState<string | null>(null)
+  const [busyKey, setBusyKey] = useState<string | null>(null)
+  const [refreshTick, setRefreshTick] = useState(0)
+
+  useEffect(() => {
+    return window.placewright.chat.onEvent((event) => {
+      if (
+        (event.type === 'part_created' || event.type === 'part_updated') &&
+        event.part.kind === 'changes'
+      ) {
+        setRefreshTick((tick) => tick + 1)
+      }
+    })
+  }, [])
+
+  useEffect(() => {
+    let cancelled = false
+    setLoading(true)
+    setError(null)
+
+    void (async () => {
+      try {
+        const next = await fetchReviewEntries(project.id)
+        if (cancelled) return
+        setEntries(next)
+        setSelected((previous) => {
+          if (
+            previous &&
+            next.some(
+              (entry) =>
+                entry.sessionId === previous.sessionId &&
+                entry.part.id === previous.partId &&
+                entry.part.files.some((file) => file.path === previous.path)
+            )
+          ) {
+            return previous
+          }
+          const firstEntry = next[0]
+          const firstFile = firstEntry?.part.files[0]
+          return firstEntry && firstFile
+            ? {
+                sessionId: firstEntry.sessionId,
+                partId: firstEntry.part.id,
+                path: firstFile.path
+              }
+            : null
+        })
+      } catch (caught) {
+        if (!cancelled) {
+          setError(caught instanceof Error ? caught.message : 'Could not load agent changes.')
+        }
+      } finally {
+        if (!cancelled) {
+          setLoading(false)
+        }
+      }
+    })()
+
+    return () => {
+      cancelled = true
+    }
+  }, [project.id, refreshTick])
+
+  const selectedEntry = useMemo(
+    () =>
+      selected
+        ? entries.find(
+            (entry) =>
+              entry.sessionId === selected.sessionId && entry.part.id === selected.partId
+          )
+        : undefined,
+    [entries, selected]
+  )
+  const selectedFile = selectedEntry?.part.files.find((file) => file.path === selected?.path)
+  const selectedLocked = selectedEntry ? sessionIsRunning(selectedEntry.sessionState) : false
+
+  async function handleDecide(
+    entry: ReviewEntry,
+    action: 'accept' | 'revert',
+    singlePath: string | null
+  ): Promise<void> {
+    if (busyKey || sessionIsRunning(entry.sessionState)) {
+      return
+    }
+    const pendingFiles = entry.part.files.filter((file) => file.decision === 'pending')
+    const targets =
+      singlePath === null
+        ? pendingFiles
+        : pendingFiles.filter((file) => file.path === singlePath)
+    if (targets.length === 0) {
+      return
+    }
+    if (action === 'revert') {
+      if (!window.confirm(revertConfirmation(targets, singlePath))) {
+        return
+      }
+    }
+
+    setBusyKey(`${entry.part.id}:${action}:${singlePath ?? '*'}`)
+    setActionError(null)
+    try {
+      const result = await window.placewright.chat.decideChanges(
+        entry.sessionId,
+        entry.part.turnId,
+        action,
+        singlePath === null ? null : [singlePath]
+      )
+      if (!result.ok) {
+        setActionError(result.error)
+        return
+      }
+      const updated = result.value
+      setEntries((previous) =>
+        previous.map((item) =>
+          item.sessionId === entry.sessionId && item.part.id === updated.id
+            ? { ...item, part: updated }
+            : item
+        )
+      )
+    } catch (caught) {
+      setActionError(caught instanceof Error ? caught.message : 'The review action failed.')
+    } finally {
+      setBusyKey(null)
+    }
+  }
+
+  const busy = busyKey !== null
+
+  return (
+    <div className="review-panel" data-testid="review-panel">
+      <div className="review-panel__head">
+        <div>
+          <h2>Agent changes</h2>
+          <p>Review each turn side by side, then accept or revert individual files or the turn.</p>
+        </div>
+        <button
+          type="button"
+          className="btn btn--secondary btn--small"
+          onClick={() => setRefreshTick((tick) => tick + 1)}
+          disabled={loading || busy}
+        >
+          <Icon name="refresh" size={14} />
+          {loading ? 'Refreshing…' : 'Refresh'}
+        </button>
+      </div>
+
+      {actionError ? (
+        <div className="notice notice--danger" role="alert">
+          <Icon name="alert" size={16} />
+          <span>{actionError}</span>
+          <button
+            type="button"
+            className="global-error__close"
+            aria-label="Dismiss review error"
+            onClick={() => setActionError(null)}
+          >
+            <Icon name="close" size={14} />
+          </button>
+        </div>
+      ) : null}
+
+      {loading && entries.length === 0 ? (
+        <div className="review-loading" role="status">
+          <span className="spinner" aria-hidden="true" />
+          <p>Loading agent changes…</p>
+        </div>
+      ) : error && entries.length === 0 ? (
+        <div className="notice notice--danger" role="alert">
+          <Icon name="alert" size={16} />
+          <span>{error}</span>
+        </div>
+      ) : entries.length === 0 ? (
+        <div className="review-empty" data-testid="review-empty">
+          <div className="chat-empty__glyph" aria-hidden="true">
+            <Icon name="columns" size={26} />
+          </div>
+          <h3>No agent changes to review yet</h3>
+          <p>
+            Ask an agent in Chat to edit files. Each turn&apos;s changes appear here with a
+            side-by-side before/after diff you can accept or revert.
+          </p>
+          <button type="button" className="btn btn--primary" onClick={onGoChat}>
+            <Icon name="message" size={16} />
+            Open Chat
+          </button>
+        </div>
+      ) : (
+        <div className="review-content">
+          <div className="review-list" data-testid="review-list">
+            {error ? (
+              <div className="notice notice--danger" role="alert">
+                <Icon name="alert" size={15} />
+                <span>{error}</span>
+              </div>
+            ) : null}
+            {entries.map((entry) => {
+              const pending = entry.part.files.filter((file) => file.decision === 'pending')
+              const locked = sessionIsRunning(entry.sessionState)
+              return (
+                <section
+                  className="review-set"
+                  key={`${entry.sessionId}:${entry.part.id}`}
+                  data-testid="review-set"
+                >
+                  <div className="review-set__head">
+                    <div className="review-set__title">
+                      <strong>{entry.sessionTitle}</strong>
+                      <span>
+                        {new Date(entry.part.createdAt).toLocaleString()} ·{' '}
+                        {pending.length > 0
+                          ? `${pending.length} pending`
+                          : 'All reviewed'}
+                      </span>
+                    </div>
+                    {pending.length > 0 && !locked ? (
+                      <div className="review-actions">
+                        <button
+                          type="button"
+                          className="btn btn--secondary btn--small"
+                          onClick={() => void handleDecide(entry, 'accept', null)}
+                          disabled={busy}
+                        >
+                          Accept all
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn--ghost btn--small"
+                          onClick={() => void handleDecide(entry, 'revert', null)}
+                          disabled={busy}
+                        >
+                          Revert all
+                        </button>
+                      </div>
+                    ) : null}
+                  </div>
+
+                  {locked ? (
+                    <p className="review-set__lock">
+                      <Icon name="info" size={14} />
+                      This session is busy. Refresh after the current turn finishes to review.
+                    </p>
+                  ) : null}
+
+                  <div className="review-files">
+                    {entry.part.files.map((file) => {
+                      const isSelected =
+                        selected?.sessionId === entry.sessionId &&
+                        selected.partId === entry.part.id &&
+                        selected.path === file.path
+                      return (
+                        <button
+                          type="button"
+                          key={file.path}
+                          className={`review-file ${isSelected ? 'is-selected' : ''}`}
+                          aria-pressed={isSelected}
+                          data-testid={`review-file-${file.path}`}
+                          data-path={file.path}
+                          onClick={() =>
+                            setSelected({
+                              sessionId: entry.sessionId,
+                              partId: entry.part.id,
+                              path: file.path
+                            })
+                          }
+                        >
+                          <span
+                            className={`review-file__status review-file__status--${file.status}`}
+                          >
+                            {changeStatusLabel(file.status)}
+                          </span>
+                          <span className="review-file__path">{file.path}</span>
+                          <span className="review-file__stats">
+                            <span className="diff-stat diff-stat--add">+{file.additions}</span>
+                            <span className="diff-stat diff-stat--del">-{file.deletions}</span>
+                          </span>
+                          <StatusPill tone={changeDecisionTone(file.decision)}>
+                            {changeDecisionLabel(file.decision)}
+                          </StatusPill>
+                        </button>
+                      )
+                    })}
+                  </div>
+                </section>
+              )
+            })}
+          </div>
+
+          <div
+            className="review-detail"
+            data-testid="review-detail"
+            data-path={selectedFile?.path ?? ''}
+          >
+            {selectedEntry && selectedFile ? (
+              <>
+                <div className="review-detail__head">
+                  <div className="review-detail__title">
+                    <strong>{selectedFile.path}</strong>
+                    <div className="review-detail__pills">
+                      <StatusPill tone={changeStatusTone(selectedFile.status)}>
+                        {changeStatusLabel(selectedFile.status)}
+                      </StatusPill>
+                      <StatusPill tone={changeDecisionTone(selectedFile.decision)}>
+                        {changeDecisionLabel(selectedFile.decision)}
+                      </StatusPill>
+                      <span className="diff-stat diff-stat--add">
+                        +{selectedFile.additions}
+                      </span>
+                      <span className="diff-stat diff-stat--del">
+                        -{selectedFile.deletions}
+                      </span>
+                    </div>
+                  </div>
+                  {selectedFile.decision === 'pending' && !selectedLocked ? (
+                    <div className="review-actions">
+                      <button
+                        type="button"
+                        className="btn btn--secondary btn--small"
+                        onClick={() => void handleDecide(selectedEntry, 'accept', selectedFile.path)}
+                        disabled={busy}
+                      >
+                        <Icon name="check" size={14} />
+                        Accept
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn--ghost btn--small"
+                        onClick={() => void handleDecide(selectedEntry, 'revert', selectedFile.path)}
+                        disabled={busy}
+                      >
+                        Revert
+                      </button>
+                    </div>
+                  ) : null}
+                </div>
+                <div className="review-detail__diff">
+                  <SideBySideDiff file={selectedFile} />
+                </div>
+              </>
+            ) : (
+              <div className="review-detail__placeholder">
+                <Icon name="columns" size={24} />
+                <p>Select a changed file to view its side-by-side diff.</p>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}

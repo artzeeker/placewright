@@ -1,0 +1,286 @@
+import fs from 'node:fs'
+import path from 'node:path'
+
+let buffer = ''
+let nextRequestId = 1000
+let activeCancelledPrompt = null
+const pendingRequests = new Map()
+const isOmp = process.argv.includes('acp') && !process.argv.includes('--profile')
+let authenticated = !isOmp
+
+if (process.argv.includes('--version')) {
+  console.log('1.2.3')
+  process.exit(0)
+}
+
+function send(message) {
+  process.stdout.write(`${JSON.stringify(message)}\n`)
+}
+
+function sendUpdate(sessionId, update) {
+  send({
+    jsonrpc: '2.0',
+    method: 'session/update',
+    params: { sessionId, update }
+  })
+}
+
+async function handlePrompt(message) {
+  const { sessionId, prompt } = message.params
+  const text = prompt?.[0]?.text ?? ''
+
+  if (text.startsWith('fail-auth')) {
+    send({
+      jsonrpc: '2.0',
+      id: message.id,
+      error: {
+        code: -32603,
+        message:
+          'Internal error: turn failed: Authentication Fails, Your api key: ****1234 is invalid'
+      }
+    })
+    return
+  }
+
+  if (text.startsWith('markdown')) {
+    sendUpdate(sessionId, {
+      sessionUpdate: 'agent_message_chunk',
+      content: {
+        type: 'text',
+        text: '**Bold** answer with `inline` code:\n\n- one\n- two\n\n```lua\nprint("hi")\n```'
+      }
+    })
+    send({
+      jsonrpc: '2.0',
+      id: message.id,
+      result: { stopReason: 'end_turn' }
+    })
+    return
+  }
+
+  if (text.startsWith('edit-files')) {
+    const cwd = process.cwd()
+    fs.mkdirSync(path.join(cwd, 'src'), { recursive: true })
+    fs.writeFileSync(
+      path.join(cwd, 'src', 'init.luau'),
+      'local version = 2\nprint(version)\n'
+    )
+    fs.writeFileSync(
+      path.join(cwd, 'local-edit.luau'),
+      '-- agent overwrote\nlocal value = 20\n'
+    )
+    fs.writeFileSync(path.join(cwd, 'notes.luau'), '-- added by agent\n')
+    fs.rmSync(path.join(cwd, 'obsolete.luau'), { force: true })
+    sendUpdate(sessionId, {
+      sessionUpdate: 'agent_message_chunk',
+      content: { type: 'text', text: 'Files updated.' }
+    })
+    send({
+      jsonrpc: '2.0',
+      id: message.id,
+      result: { stopReason: 'end_turn' }
+    })
+    return
+  }
+
+  sendUpdate(sessionId, {
+    sessionUpdate: 'agent_thought_chunk',
+    content: { type: 'text', text: 'Checking the request.' }
+  })
+
+  sendUpdate(sessionId, {
+    sessionUpdate: 'agent_message_chunk',
+    content: { type: 'text', text: 'Reading...' }
+  })
+
+  if (text.startsWith('slow')) {
+    activeCancelledPrompt = message.id
+    sendUpdate(sessionId, {
+      sessionUpdate: 'agent_message_chunk',
+      content: { type: 'text', text: 'Working' }
+    })
+    return
+  }
+
+  const requestId = nextRequestId++
+
+  sendUpdate(sessionId, {
+    sessionUpdate: 'tool_call',
+    toolCallId: 'tool-1',
+    title: 'Run test command',
+    name: 'shell',
+    kind: 'execute',
+    status: 'pending',
+    rawInput: { command: 'echo hello' }
+  })
+
+  const answer = new Promise((resolve) => {
+    pendingRequests.set(requestId, resolve)
+  })
+
+  send({
+    jsonrpc: '2.0',
+    id: requestId,
+    method: 'session/request_permission',
+    params: {
+      sessionId,
+      toolCall: { toolCallId: 'tool-1' },
+      options: [
+        { optionId: 'allow', name: 'Allow once', kind: 'allow_once' },
+        { optionId: 'reject', name: 'Reject', kind: 'reject_once' }
+      ]
+    }
+  })
+
+  const response = await answer
+  const allowed =
+    response.result?.outcome?.outcome === 'selected' &&
+    response.result?.outcome?.optionId === 'allow'
+
+  sendUpdate(sessionId, {
+    sessionUpdate: 'tool_call_update',
+    toolCallId: 'tool-1',
+    status: 'in_progress'
+  })
+
+  if (allowed) {
+    sendUpdate(sessionId, {
+      sessionUpdate: 'tool_call_update',
+      toolCallId: 'tool-1',
+      status: 'completed',
+      rawOutput: { ok: true, output: 'hello' },
+      content: [{ type: 'content', content: { type: 'text', text: 'hello from tool' } }]
+    })
+  } else {
+    sendUpdate(sessionId, {
+      sessionUpdate: 'tool_call_update',
+      toolCallId: 'tool-1',
+      status: 'failed',
+      rawOutput: { ok: false, error: 'Permission denied' }
+    })
+  }
+
+  sendUpdate(sessionId, {
+    sessionUpdate: 'agent_message_chunk',
+    content: { type: 'text', text: allowed ? ' Allowed' : ' Rejected' }
+  })
+  sendUpdate(sessionId, {
+    sessionUpdate: 'agent_message_chunk',
+    content: { type: 'text', text: allowed ? '!' : '.' }
+  })
+
+  send({
+    jsonrpc: '2.0',
+    id: message.id,
+    result: { stopReason: 'end_turn' }
+  })
+}
+
+async function handleMessage(message) {
+  if (message.method === 'initialize') {
+    send({
+      jsonrpc: '2.0',
+      id: message.id,
+      result: {
+        protocolVersion: 1,
+        agentInfo: { name: 'Mock Agent', version: '1.2.3' },
+        agentCapabilities: {
+          sessionCapabilities: { resume: {}, close: {}, list: {} },
+          promptCapabilities: { image: false, audio: false, embeddedContext: false },
+          mcpCapabilities: { http: true }
+        },
+        authMethods: [
+          {
+            id: 'agent',
+            name: 'Use existing local credentials',
+            description: 'Mock local credentials'
+          }
+        ]
+      }
+    })
+    return
+  }
+
+  if (message.method === 'authenticate') {
+    authenticated = true
+    send({ jsonrpc: '2.0', id: message.id, result: {} })
+    return
+  }
+
+  if (
+    (message.method === 'session/new' || message.method === 'session/prompt') &&
+    !authenticated
+  ) {
+    send({
+      jsonrpc: '2.0',
+      id: message.id,
+      error: { code: -32000, message: 'Authentication required' }
+    })
+    return
+  }
+
+  if (message.method === 'session/new') {
+    send({
+      jsonrpc: '2.0',
+      id: message.id,
+      result: {
+        sessionId: 'mock-session',
+        configOptions: [
+          {
+            id: 'model',
+            name: 'Model',
+            type: 'select',
+            currentValue: 'mock-model',
+            options: [{ value: 'mock-model', name: 'Mock Model' }]
+          }
+        ]
+      }
+    })
+    return
+  }
+
+  if (message.method === 'session/prompt') {
+    await handlePrompt(message)
+    return
+  }
+
+  if (message.method === 'session/cancel') {
+    if (activeCancelledPrompt !== null) {
+      send({
+        jsonrpc: '2.0',
+        id: activeCancelledPrompt,
+        result: { stopReason: 'cancelled' }
+      })
+      activeCancelledPrompt = null
+    }
+    return
+  }
+
+  if (message.id !== undefined && pendingRequests.has(message.id)) {
+    const resolve = pendingRequests.get(message.id)
+    pendingRequests.delete(message.id)
+    resolve(message)
+  }
+}
+
+process.stdin.setEncoding('utf8')
+process.stdin.on('data', (chunk) => {
+  buffer += chunk
+  let newlineIndex
+  while ((newlineIndex = buffer.indexOf('\n')) >= 0) {
+    const line = buffer.slice(0, newlineIndex).trim()
+    buffer = buffer.slice(newlineIndex + 1)
+    if (!line) continue
+    let message
+    try {
+      message = JSON.parse(line)
+    } catch {
+      continue
+    }
+    void handleMessage(message)
+  }
+})
+
+process.stdin.on('end', () => {
+  process.exit(0)
+})

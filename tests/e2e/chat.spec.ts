@@ -1,0 +1,277 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync, chmodSync } from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import {
+  _electron as electron,
+  expect,
+  test,
+  type ElectronApplication,
+  type Page
+} from '@playwright/test'
+
+interface Fixture {
+  tempRoot: string
+  userDataDir: string
+  projectDir: string
+  projectName: string
+  launcher: string
+}
+
+function createFixture(): Fixture {
+  const tempRoot = mkdtempSync(path.join(os.tmpdir(), 'placewright-chat-e2e-'))
+  const userDataDir = path.join(tempRoot, 'user-data')
+  const projectName = 'Neon Runners'
+  const projectDir = path.join(tempRoot, projectName)
+  mkdirSync(path.join(projectDir, '.git'), { recursive: true })
+
+  const mockScript = path.resolve(process.cwd(), 'tests', 'fixtures', 'mock-acp-agent.mjs')
+  let launcher: string
+
+  if (process.platform === 'win32') {
+    launcher = path.join(tempRoot, 'mock-dsh.cmd')
+    writeFileSync(launcher, `@echo off\r\n"${process.execPath}" "${mockScript}" %*\r\n`)
+  } else {
+    launcher = path.join(tempRoot, 'mock-dsh.sh')
+    writeFileSync(launcher, `#!/bin/sh\nexec "${process.execPath}" "${mockScript}" "$@"\n`)
+    chmodSync(launcher, 0o755)
+  }
+
+  return { tempRoot, userDataDir, projectDir, projectName, launcher }
+}
+
+async function launchApp(userDataDir: string): Promise<{ app: ElectronApplication; page: Page }> {
+  const app = await electron.launch({
+    args: ['.'],
+    cwd: process.cwd(),
+    env: {
+      ...process.env,
+      PLACEWRIGHT_USER_DATA: userDataDir,
+      PLACEWRIGHT_ALLOW_MULTIPLE_INSTANCES: '1',
+      ELECTRON_DISABLE_SECURITY_WARNINGS: '1'
+    }
+  })
+  const page = await app.firstWindow()
+  await page.waitForLoadState('domcontentloaded')
+  return { app, page }
+}
+
+async function addProject(app: ElectronApplication, page: Page, fixture: Fixture): Promise<void> {
+  await expect(page.getByRole('heading', { name: 'Projects' })).toBeVisible()
+  await app.evaluate(
+    ({ dialog }, folder) => {
+      dialog.showOpenDialog = (async () => ({
+        canceled: false,
+        filePaths: [folder]
+      })) as typeof dialog.showOpenDialog
+    },
+    fixture.projectDir
+  )
+  await page.getByRole('button', { name: 'Add project' }).click()
+  await expect(
+    page.getByTestId('project-card').filter({ hasText: fixture.projectName })
+  ).toBeVisible()
+}
+
+async function configureMockAgent(page: Page, fixture: Fixture): Promise<void> {
+  await page.getByRole('button', { name: 'Agent & Settings' }).click()
+  await expect(page.getByRole('heading', { name: 'Agent & Settings' })).toBeVisible()
+  const input = page.getByLabel('Custom launcher path (optional)')
+  await input.fill(fixture.launcher)
+  await page.getByRole('button', { name: 'Save' }).click()
+  await expect(
+    page.getByTestId('active-agent-details').getByText('1.2.3', { exact: true })
+  ).toBeVisible({ timeout: 15_000 })
+}
+
+async function openChatView(page: Page): Promise<void> {
+  await page.getByRole('button', { name: 'Chat', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'Chat', exact: true })).toBeVisible()
+}
+
+async function createNewChat(page: Page): Promise<void> {
+  await page.getByRole('button', { name: 'New chat' }).first().click()
+  const textarea = page.getByLabel('Message DeepSeek Harness')
+  await expect(textarea).toBeEnabled()
+}
+
+test('chats with an ACP agent, approves tool permission, and persists the transcript after relaunch', async () => {
+  const fixture = createFixture()
+  let app: ElectronApplication | null = null
+  let page: Page | null = null
+
+  try {
+    ;({ app, page } = await launchApp(fixture.userDataDir))
+    await addProject(app, page, fixture)
+    await configureMockAgent(page, fixture)
+    await openChatView(page)
+
+    await expect(page.getByRole('heading', { name: /Start a chat in/ })).toBeVisible()
+    await createNewChat(page)
+
+    const textarea = page.getByLabel('Message DeepSeek Harness')
+    await expect(page.getByText('What are we building?')).toBeVisible()
+    await textarea.fill('hello agent')
+    await page.getByRole('button', { name: 'Send' }).click()
+
+    const timeline = page.getByTestId('chat-timeline')
+    await expect(timeline.getByText('hello agent')).toBeVisible()
+    await expect(timeline.getByText('Run test command').first()).toBeVisible()
+    await expect(timeline.getByText('Permission required')).toBeVisible()
+    await expect(page.locator('.chat-panel__sub .pill')).toHaveText('Working')
+
+    await timeline.getByRole('button', { name: 'Allow once' }).click()
+    await expect(timeline.getByText('Allowed!')).toBeVisible({ timeout: 15_000 })
+    await expect(timeline.getByText('Reading...')).toBeVisible()
+    await expect(timeline.getByText('Selected:')).toBeVisible()
+    await expect(
+      page.locator('.chat-tool').filter({ hasText: 'Run test command' }).getByText('Completed')
+    ).toBeVisible()
+    await expect(textarea).toBeEnabled()
+    await expect(page.locator('.chat-panel__sub .pill')).toHaveText('Ready')
+    await expect(page.locator('.chat-session__title')).toHaveText('hello agent')
+
+    // Leaving and re-entering Chat should resubscribe cleanly and restore the
+    // live session transcript from the main process.
+    await page.getByRole('button', { name: /^Projects/ }).click()
+    await expect(page.getByRole('heading', { name: 'Projects' })).toBeVisible()
+    await page.getByRole('button', { name: 'Chat', exact: true }).click()
+    await expect(page.getByTestId('chat-timeline').getByText('Allowed!')).toBeVisible()
+
+    await app.close()
+    ;({ app, page } = await launchApp(fixture.userDataDir))
+    await openChatView(page)
+
+    await expect(page.locator('.chat-session__title')).toHaveText('hello agent')
+    const persistedTimeline = page.getByTestId('chat-timeline')
+    await expect(persistedTimeline.getByText('hello agent')).toBeVisible()
+    await expect(persistedTimeline.getByText('Run test command').first()).toBeVisible()
+    await expect(persistedTimeline.getByText('Allowed!')).toBeVisible()
+    await expect(page.locator('.chat-history-banner')).toContainText('earlier session')
+    await expect(page.getByLabel('Message DeepSeek Harness')).toBeDisabled()
+  } finally {
+    if (app) {
+      await app.close().catch(() => undefined)
+    }
+    rmSync(fixture.tempRoot, { recursive: true, force: true })
+  }
+})
+
+test('rejects permission and cancels an in-flight turn from the chat composer', async () => {
+  const fixture = createFixture()
+  let app: ElectronApplication | null = null
+  let page: Page | null = null
+
+  try {
+    ;({ app, page } = await launchApp(fixture.userDataDir))
+    await addProject(app, page, fixture)
+    await configureMockAgent(page, fixture)
+    await openChatView(page)
+    await createNewChat(page)
+
+    const timeline = page.getByTestId('chat-timeline')
+    const textarea = page.getByLabel('Message DeepSeek Harness')
+
+    await textarea.fill('run command')
+    await page.getByRole('button', { name: 'Send' }).click()
+    await expect(timeline.getByText('Permission required')).toBeVisible()
+    await timeline.getByRole('button', { name: 'Reject' }).click()
+    await expect(timeline.getByText('Rejected.')).toBeVisible({ timeout: 15_000 })
+    await expect(
+      page.locator('.chat-tool').filter({ hasText: 'Run test command' }).getByText('Failed')
+    ).toBeVisible()
+    await expect(timeline.getByRole('button', { name: 'Reject' })).toHaveCount(0)
+    await expect(textarea).toBeEnabled()
+
+    await page.getByRole('button', { name: 'New chat' }).first().click()
+    await expect(textarea).toBeEnabled()
+    await textarea.fill('slow task')
+    await page.getByRole('button', { name: 'Send' }).click()
+    await expect(timeline.getByText('Working')).toBeVisible()
+    await expect(page.locator('.chat-panel__sub .pill')).toHaveText('Working')
+
+    await page.getByRole('button', { name: 'Stop' }).click()
+    await expect(textarea).toBeEnabled({ timeout: 15_000 })
+    await expect(page.locator('.chat-panel__sub .pill')).toHaveText('Ready')
+    await expect(timeline.getByText('Working')).toBeVisible()
+    await expect(page.locator('.chat-error-part')).toHaveCount(0)
+
+    await page.getByRole('button', { name: 'New chat' }).first().click()
+    await expect(textarea).toBeEnabled()
+    await textarea.fill('markdown sample')
+    await page.getByRole('button', { name: 'Send' }).click()
+    await expect(timeline.locator('strong', { hasText: 'Bold' })).toBeVisible()
+    await expect(timeline.locator('code', { hasText: 'inline' })).toBeVisible()
+    await expect(timeline.locator('pre code').first()).toContainText('print("hi")')
+    await expect(textarea).toBeEnabled()
+  } finally {
+    if (app) {
+      await app.close().catch(() => undefined)
+    }
+    rmSync(fixture.tempRoot, { recursive: true, force: true })
+  }
+})
+
+test('selects omp as the active agent, authenticates it, and uses it for new chats', async () => {
+  const fixture = createFixture()
+  let app: ElectronApplication | null = null
+  let page: Page | null = null
+
+  try {
+    ;({ app, page } = await launchApp(fixture.userDataDir))
+    await addProject(app, page, fixture)
+
+    await page.getByRole('button', { name: 'Agent & Settings' }).click()
+    await expect(page.getByRole('heading', { name: 'Agent & Settings' })).toBeVisible()
+    const ompChoice = page.getByTestId('agent-choice-omp')
+    await expect(ompChoice).toBeVisible()
+    await ompChoice.getByRole('radio').check()
+
+    const details = page.getByTestId('active-agent-details')
+    await expect(details.getByRole('heading', { name: 'omp' })).toBeVisible()
+    await details.getByLabel('Custom launcher path (optional)').fill(fixture.launcher)
+    await page.getByRole('button', { name: 'Save' }).click()
+    await expect(details.getByText('1.2.3', { exact: true })).toBeVisible({
+      timeout: 15_000
+    })
+
+    // The omp probe exercises the automatic "agent" auth method before session/new.
+    await page.getByRole('button', { name: 'Test ACP connection' }).click()
+    const probe = page.getByTestId('probe-result')
+    await expect(probe).toBeVisible({ timeout: 20_000 })
+    await expect(probe).toContainText('Connected')
+    await expect(probe).toContainText('Mock Agent')
+    await expect(probe).toContainText('ACP v1')
+
+    await openChatView(page)
+    const agentSelect = page.getByRole('combobox', { name: 'Agent for new chats' })
+    await expect(agentSelect).toHaveValue('omp')
+
+    await page.getByRole('button', { name: 'New chat' }).first().click()
+    const textarea = page.getByLabel('Message omp')
+    await expect(textarea).toBeEnabled()
+    await expect(page.locator('.chat-welcome')).toContainText('Ask omp')
+    await textarea.fill('hello from omp')
+    await page.getByRole('button', { name: 'Send' }).click()
+
+    const timeline = page.getByTestId('chat-timeline')
+    await expect(timeline.getByText('hello from omp')).toBeVisible()
+    await timeline.getByRole('button', { name: 'Allow once' }).click()
+    await expect(timeline.getByText('Allowed!')).toBeVisible({ timeout: 20_000 })
+    await expect(textarea).toBeEnabled()
+    await expect(page.locator('.agent-card__name')).toHaveText('omp')
+
+    await app.close()
+    ;({ app, page } = await launchApp(fixture.userDataDir))
+    await openChatView(page)
+    await expect(page.getByRole('combobox', { name: 'Agent for new chats' })).toHaveValue(
+      'omp'
+    )
+    await expect(page.getByTestId('chat-timeline').getByText('Allowed!')).toBeVisible()
+    await expect(page.getByLabel('Message omp')).toBeDisabled()
+  } finally {
+    if (app) {
+      await app.close().catch(() => undefined)
+    }
+    rmSync(fixture.tempRoot, { recursive: true, force: true })
+  }
+})

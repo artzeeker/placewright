@@ -1,0 +1,420 @@
+import {
+  AGENT_IDS,
+  AGENT_PROVIDER_INFO,
+  type AcpProbeResult,
+  type AgentDetection,
+  type AgentId,
+  type AppInfo,
+  type Project,
+  type Settings
+} from '@shared/contracts'
+import { Icon } from './Icon'
+import { StatusPill } from './StatusPill'
+import {
+  agentSourceLabel,
+  agentStatusLabel,
+  agentStatusTone
+} from '../lib/format'
+
+interface SettingsViewProps {
+  settings: Settings | null
+  agents: AgentDetection[]
+  activeAgentId: AgentId
+  activeAgent: AgentDetection | null
+  appInfo: AppInfo | null
+  activeProject: Project | null
+  overrideInput: string
+  probeResult: AcpProbeResult | null
+  probeError: string | null
+  busyAction: string | null
+  onOverrideInputChange: (value: string) => void
+  onSaveOverride: (launcherPath: string) => void
+  onSelectAgent: (agentId: AgentId) => void
+  onRefreshAgent: () => void
+  onProbe: () => void
+}
+
+export function SettingsView({
+  settings,
+  agents,
+  activeAgentId,
+  activeAgent,
+  appInfo,
+  activeProject,
+  overrideInput,
+  probeResult,
+  probeError,
+  busyAction,
+  onOverrideInputChange,
+  onSaveOverride,
+  onSelectAgent,
+  onRefreshAgent,
+  onProbe
+}: SettingsViewProps) {
+  const refreshing = busyAction === 'agent-refresh'
+  const saving = busyAction === 'save-override'
+  const probing = busyAction === 'probe'
+  const activeProviderInfo = AGENT_PROVIDER_INFO[activeAgentId]
+  const savedOverridePath = settings?.agentOverridePaths[activeAgentId] ?? ''
+  const overrideDirty = overrideInput.trim() !== savedOverridePath
+  const probeCwd = activeProject?.exists ? activeProject.path : appInfo?.userDataPath ?? '—'
+  const probeDisabled =
+    probing || busyAction !== null || activeAgent?.status !== 'ready'
+  const isOmp = activeAgentId === AGENT_IDS.omp
+  const activeAgentName = activeAgent?.name ?? activeProviderInfo.name
+
+  return (
+    <div className="view">
+      <header className="page-header">
+        <div>
+          <p className="eyebrow">Configuration</p>
+          <h1>Agent &amp; Settings</h1>
+          <p className="page-subtitle">
+            Placewright connects to AI agents installed on your machine through ACP. It does not run
+            a model or store model API keys.
+          </p>
+        </div>
+        <button
+          type="button"
+          className="btn btn--secondary"
+          onClick={() => onRefreshAgent()}
+          disabled={refreshing || busyAction !== null}
+        >
+          <Icon name="refresh" size={16} />
+          {refreshing ? 'Checking…' : 'Re-check'}
+        </button>
+      </header>
+
+      <div className="settings-grid">
+        <section className="card settings-card settings-card--wide">
+          <div className="settings-card__head">
+            <div className="settings-card__icon" aria-hidden="true">
+              <Icon name="spark" size={20} />
+            </div>
+            <div className="settings-card__titles">
+              <h2>AI agents</h2>
+              <p>
+                Choose which installed agent Placewright uses for new chats. Each chat keeps the
+                agent it was created with.
+              </p>
+            </div>
+          </div>
+
+          <div className="agent-choice-list" role="radiogroup" aria-label="Agent for new chats">
+            {agents.map((candidate) => {
+              const info = AGENT_PROVIDER_INFO[candidate.id]
+              const active = candidate.id === activeAgentId
+              return (
+                <label
+                  key={candidate.id}
+                  className={`agent-choice ${active ? 'is-active' : ''} ${
+                    busyAction !== null ? 'is-busy' : ''
+                  }`}
+                  data-testid={`agent-choice-${candidate.id}`}
+                >
+                  <input
+                    type="radio"
+                    name="active-agent"
+                    value={candidate.id}
+                    checked={active}
+                    onChange={() => onSelectAgent(candidate.id)}
+                    disabled={busyAction !== null}
+                  />
+                  <div className="agent-choice__body">
+                    <div className="agent-choice__top">
+                      <strong>{candidate.name}</strong>
+                      {active ? <StatusPill tone="accent">Active for new chats</StatusPill> : null}
+                      <StatusPill tone={agentStatusTone(candidate.status)} dot>
+                        {agentStatusLabel(candidate.status)}
+                      </StatusPill>
+                    </div>
+                    <p>{info?.description ?? 'ACP agent installed separately on your PC'}</p>
+                    <div className="agent-choice__meta">
+                      <span>{candidate.version ?? 'Version unavailable'}</span>
+                      <code title={candidate.commandPath ?? undefined}>
+                        {candidate.commandPath ?? 'Not detected'}
+                      </code>
+                    </div>
+                  </div>
+                </label>
+              )
+            })}
+            {agents.length === 0 ? (
+              <p className="field-hint">Checking installed agents…</p>
+            ) : null}
+          </div>
+        </section>
+
+        <section className="card settings-card" data-testid="active-agent-details">
+          <div className="settings-card__head">
+            <div className="settings-card__icon" aria-hidden="true">
+              <Icon name="spark" size={20} />
+            </div>
+            <div className="settings-card__titles">
+              <h2>{activeAgentName}</h2>
+              <p>{activeProviderInfo.description} · active for new chats</p>
+            </div>
+            <StatusPill tone={agentStatusTone(activeAgent?.status)} dot>
+              {agentStatusLabel(activeAgent?.status)}
+            </StatusPill>
+          </div>
+
+          <dl className="detail-grid">
+            <div>
+              <dt>Status</dt>
+              <dd>
+                {agentStatusLabel(activeAgent?.status)}
+                {activeAgent?.checkedAt ? (
+                  <span className="detail-sub">
+                    {' '}
+                    · checked {new Date(activeAgent.checkedAt).toLocaleTimeString()}
+                  </span>
+                ) : null}
+              </dd>
+            </div>
+            <div>
+              <dt>Version</dt>
+              <dd>{activeAgent?.version ?? '—'}</dd>
+            </div>
+            <div>
+              <dt>Detected from</dt>
+              <dd>{agentSourceLabel(activeAgent?.source)}</dd>
+            </div>
+            <div>
+              <dt>Agent ID</dt>
+              <dd className="mono">{activeAgentId}</dd>
+            </div>
+            <div className="detail-grid__wide">
+              <dt>Launcher</dt>
+              <dd>
+                <code>{activeAgent?.commandPath ?? 'Not found'}</code>
+              </dd>
+            </div>
+          </dl>
+
+          {activeAgent?.message ? (
+            <div
+              className={`notice ${
+                activeAgent.status === 'ready' ? 'notice--info' : 'notice--warning'
+              }`}
+            >
+              <Icon name="alert" size={16} />
+              <span>{activeAgent.message}</span>
+            </div>
+          ) : null}
+
+          <form
+            className="override-form"
+            onSubmit={(event) => {
+              event.preventDefault()
+              if (!saving && overrideDirty) {
+                onSaveOverride(overrideInput)
+              }
+            }}
+          >
+            <label htmlFor="agent-override">
+              Custom launcher path <span>(optional)</span>
+            </label>
+            <div className="input-group">
+              <input
+                id="agent-override"
+                type="text"
+                value={overrideInput}
+                onChange={(event) => onOverrideInputChange(event.target.value)}
+                placeholder={
+                  isOmp
+                    ? 'Auto-detect — paste path to omp.exe or the install folder'
+                    : 'Auto-detect — paste path to dsh.cmd or the install folder'
+                }
+                spellCheck={false}
+                autoComplete="off"
+              />
+              <button
+                type="submit"
+                className="btn btn--secondary"
+                disabled={saving || !overrideDirty || busyAction !== null}
+              >
+                {saving ? 'Saving…' : 'Save'}
+              </button>
+              {savedOverridePath ? (
+                <button
+                  type="button"
+                  className="btn btn--ghost"
+                  onClick={() => onSaveOverride('')}
+                  disabled={saving || busyAction !== null}
+                >
+                  Clear
+                </button>
+              ) : null}
+            </div>
+            <p className="field-hint">
+              {isOmp
+                ? 'Leave blank to search PATH and the local omp install folder. Select omp.exe or the folder containing it.'
+                : 'Leave blank to search PATH and the default install location. If you point at the installation folder, Placewright locates its dsh launcher automatically.'}
+            </p>
+          </form>
+        </section>
+
+        <section className="card settings-card">
+          <div className="settings-card__head">
+            <div className="settings-card__icon" aria-hidden="true">
+              <Icon name="plug" size={20} />
+            </div>
+            <div className="settings-card__titles">
+              <h2>ACP connection test</h2>
+              <p>Checks handshake and session creation without sending a prompt</p>
+            </div>
+          </div>
+
+          <p className="probe-context">
+            Active agent: <strong>{activeAgentName}</strong>
+            <br />
+            Working directory: <code>{probeCwd}</code>
+            <span>{activeProject?.exists ? ' · active project' : ' · app data folder'}</span>
+          </p>
+
+          <div className="probe-actions">
+            <button
+              type="button"
+              className="btn btn--primary"
+              onClick={() => onProbe()}
+              disabled={probeDisabled}
+            >
+              <Icon name={probing ? 'refresh' : 'terminal'} size={16} />
+              {probing ? 'Testing connection…' : 'Test ACP connection'}
+            </button>
+          </div>
+
+          {probeError ? (
+            <div className="notice notice--danger" role="alert">
+              <Icon name="alert" size={16} />
+              <span>{probeError}</span>
+            </div>
+          ) : null}
+
+          {probeResult ? (
+            <div
+              className={`probe-result ${probeResult.ok ? 'is-ok' : 'is-error'}`}
+              data-testid="probe-result"
+            >
+              <div className="probe-result__top">
+                <StatusPill tone={probeResult.ok ? 'success' : 'danger'} dot>
+                  {probeResult.ok ? 'Connected' : 'Connection failed'}
+                </StatusPill>
+                <span className="probe-result__time">{probeResult.durationMs} ms</span>
+              </div>
+
+              {probeResult.ok ? (
+                <>
+                  <dl className="detail-grid detail-grid--compact">
+                    <div>
+                      <dt>Protocol</dt>
+                      <dd>ACP v{probeResult.protocolVersion ?? '—'}</dd>
+                    </div>
+                    <div>
+                      <dt>Agent</dt>
+                      <dd>
+                        {probeResult.agentName ?? 'Unknown'}
+                        {probeResult.agentVersion ? ` ${probeResult.agentVersion}` : ''}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt>Session</dt>
+                      <dd>{probeResult.sessionCreated ? 'Created' : 'Not created'}</dd>
+                    </div>
+                    <div>
+                      <dt>Auth methods</dt>
+                      <dd>
+                        {probeResult.authMethodCount > 0
+                          ? probeResult.authMethodCount
+                          : 'None advertised'}
+                      </dd>
+                    </div>
+                    <div className="detail-grid__wide">
+                      <dt>Config options</dt>
+                      <dd>
+                        {probeResult.configOptionNames.length > 0
+                          ? probeResult.configOptionNames.join(', ')
+                          : 'None advertised'}
+                      </dd>
+                    </div>
+                  </dl>
+
+                  <div className="capability-block">
+                    <span className="capability-block__label">Advertised capabilities</span>
+                    <div className="chips">
+                      {probeResult.capabilities.length > 0 ? (
+                        probeResult.capabilities.map((capability) => (
+                          <span className="chip" key={capability}>
+                            {capability}
+                          </span>
+                        ))
+                      ) : (
+                        <span className="chip chip--muted">No optional capabilities</span>
+                      )}
+                    </div>
+                  </div>
+                </>
+              ) : (
+                <p className="probe-result__error" role="alert">
+                  {probeResult.error ?? 'The agent did not complete the handshake.'}
+                </p>
+              )}
+            </div>
+          ) : null}
+
+          <p className="field-hint">
+            A successful test only validates ACP transport, optional local authentication, and
+            session creation. Model credentials are owned by the agent and are checked when a
+            prompt is sent.
+          </p>
+        </section>
+
+        <section className="card settings-card settings-card--wide">
+          <div className="settings-card__head">
+            <div className="settings-card__icon" aria-hidden="true">
+              <Icon name="database" size={20} />
+            </div>
+            <div className="settings-card__titles">
+              <h2>Application</h2>
+              <p>Local metadata and runtime information</p>
+            </div>
+          </div>
+
+          <dl className="detail-grid detail-grid--three">
+            <div>
+              <dt>Version</dt>
+              <dd>{appInfo?.version ?? '—'}</dd>
+            </div>
+            <div>
+              <dt>Platform</dt>
+              <dd>{appInfo ? `${appInfo.platform} · ${appInfo.arch}` : '—'}</dd>
+            </div>
+            <div>
+              <dt>Electron</dt>
+              <dd>{appInfo?.electronVersion ?? '—'}</dd>
+            </div>
+            <div className="detail-grid__wide">
+              <dt>Data folder</dt>
+              <dd>
+                <code>{appInfo?.userDataPath ?? '—'}</code>
+              </dd>
+            </div>
+            <div className="detail-grid__wide">
+              <dt>Database</dt>
+              <dd>
+                <code>{appInfo?.databasePath ?? '—'}</code>
+              </dd>
+            </div>
+            <div className="detail-grid__wide">
+              <dt>Log file</dt>
+              <dd>
+                <code>{appInfo?.logPath ?? '—'}</code>
+              </dd>
+            </div>
+          </dl>
+        </section>
+      </div>
+    </div>
+  )
+}

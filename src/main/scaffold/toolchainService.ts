@@ -1,0 +1,500 @@
+import { randomUUID } from 'node:crypto'
+import { existsSync, rmSync, statSync } from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import type {
+  RbxSetupManifest,
+  ScaffoldPreflight,
+  ToolAvailability,
+  ToolchainOutcome
+} from '@shared/contracts'
+import { captureCommand } from '../process/command'
+import { redactText } from '../logging/logger'
+
+export interface ToolCommandResult {
+  ok: boolean
+  code: number | null
+  stdout: string
+  stderr: string
+  error: string | null
+}
+
+export interface ToolCommandOptions {
+  cwd?: string
+  env?: NodeJS.ProcessEnv
+  timeoutMs?: number
+}
+
+export type ToolCommandRunner = (
+  commandPath: string,
+  args: string[],
+  options: ToolCommandOptions
+) => Promise<ToolCommandResult>
+
+export interface ToolchainServiceOptions {
+  env?: NodeJS.ProcessEnv
+  platform?: NodeJS.Platform
+  runner?: ToolCommandRunner
+}
+
+export interface ScaffoldToolchain {
+  preflight(): Promise<ScaffoldPreflight>
+  initGit(projectDir: string): Promise<void>
+  install(projectDir: string, manifest: RbxSetupManifest): Promise<ToolchainOutcome>
+}
+
+const ROKIT_INSTALL_TIMEOUT_MS = 300_000
+const ROKIT_VERIFY_TIMEOUT_MS = 30_000
+const ROJO_BUILD_TIMEOUT_MS = 120_000
+
+function getEnv(env: NodeJS.ProcessEnv, name: string): string | undefined {
+  if (env[name] !== undefined) {
+    return env[name]
+  }
+  const lower = name.toLowerCase()
+  for (const [key, value] of Object.entries(env)) {
+    if (key.toLowerCase() === lower) {
+      return value
+    }
+  }
+  return undefined
+}
+
+function executableNames(base: string, platform: NodeJS.Platform): string[] {
+  return platform === 'win32'
+    ? [`${base}.exe`, `${base}.cmd`, `${base}.bat`, base]
+    : [base]
+}
+
+function isFile(candidate: string): boolean {
+  try {
+    return existsSync(candidate) && statSync(candidate).isFile()
+  } catch {
+    return false
+  }
+}
+
+function findInDirectory(directory: string, names: string[]): string | null {
+  for (const name of names) {
+    const candidate = path.join(directory, name)
+    if (isFile(candidate)) {
+      return path.resolve(candidate)
+    }
+  }
+  return null
+}
+
+function findOnPath(
+  env: NodeJS.ProcessEnv,
+  base: string,
+  platform: NodeJS.Platform
+): string | null {
+  const pathValue = getEnv(env, 'PATH')
+  if (!pathValue) {
+    return null
+  }
+  const delimiter = platform === 'win32' ? ';' : ':'
+  const names = executableNames(base, platform)
+  for (const rawEntry of pathValue.split(delimiter)) {
+    const entry = rawEntry.trim().replace(/^"(.*)"$/, '$1')
+    if (!entry) continue
+    const found = findInDirectory(entry, names)
+    if (found) {
+      return found
+    }
+  }
+  return null
+}
+
+function stripAnsi(text: string): string {
+  return text.replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, '')
+}
+
+function firstNonEmptyLine(text: string): string {
+  return (
+    stripAnsi(text)
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .find((line) => line.length > 0) ?? ''
+  )
+}
+
+function summarizeOutput(result: ToolCommandResult, maxLength = 320): string {
+  const combined = redactText(
+    stripAnsi([result.stderr, result.stdout, result.error].filter(Boolean).join('\n'))
+  )
+  const lines = combined
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean)
+  const summary = lines.slice(-4).join(' · ')
+  if (!summary) {
+    return result.code !== null ? `exit code ${result.code}` : 'command failed'
+  }
+  return summary.length > maxLength ? `${summary.slice(0, maxLength)}…` : summary
+}
+
+function extractVersion(output: string, pattern: RegExp): string | null {
+  const line = firstNonEmptyLine(output)
+  if (!line) return null
+  const match = line.match(pattern)
+  return match?.[1] ?? line
+}
+
+function withPathPrefix(env: NodeJS.ProcessEnv, directory: string): NodeJS.ProcessEnv {
+  const next: NodeJS.ProcessEnv = { ...env }
+  const pathKey =
+    Object.keys(next).find((key) => key.toLowerCase() === 'path') ?? 'PATH'
+  const delimiter = process.platform === 'win32' ? ';' : ':'
+  const existing = next[pathKey] ?? ''
+  next[pathKey] = existing ? `${directory}${delimiter}${existing}` : directory
+  return next
+}
+
+function uniqueStrings(values: string[]): string[] {
+  return [...new Set(values.filter(Boolean))]
+}
+
+export class ToolchainService implements ScaffoldToolchain {
+  private readonly env: NodeJS.ProcessEnv
+  private readonly platform: NodeJS.Platform
+  private readonly runner: ToolCommandRunner
+
+  constructor(options: ToolchainServiceOptions = {}) {
+    this.env = options.env ?? process.env
+    this.platform = options.platform ?? process.platform
+    this.runner = options.runner ?? defaultRunner
+  }
+
+  async preflight(): Promise<ScaffoldPreflight> {
+    const [rokit, git] = await Promise.all([this.checkRokit(), this.checkGit()])
+    return { rokit, git }
+  }
+
+  async initGit(projectDir: string): Promise<void> {
+    const gitPath = this.findGit()
+    if (!gitPath) {
+      throw new Error(
+        'Git was not found on PATH. Install Git for Windows to initialize a repository, or uncheck the Git option.'
+      )
+    }
+
+    const result = await this.run(gitPath, ['init'], {
+      cwd: projectDir,
+      env: this.env,
+      timeoutMs: 30_000
+    })
+
+    if (!result.ok) {
+      throw new Error(`Could not initialize Git: ${summarizeOutput(result)}`)
+    }
+  }
+
+  async install(projectDir: string, manifest: RbxSetupManifest): Promise<ToolchainOutcome> {
+    const rokitPath = this.findRokit()
+    if (!rokitPath) {
+      return {
+        attempted: true,
+        toolsInstalled: false,
+        buildVerified: false,
+        error: 'Rokit was not found, so the pinned toolchain could not be installed.',
+        guidance: uniqueStrings([
+          'Install Rokit from https://github.com/rojo-rbx/rokit and restart Placewright.',
+          `Manual fallback: open a terminal in "${projectDir}", run "rokit install", then "rojo build default.project.json -o build/game.rbxlx".`
+        ])
+      }
+    }
+
+    const installResult = await this.run(rokitPath, ['install'], {
+      cwd: projectDir,
+      env: this.env,
+      timeoutMs: ROKIT_INSTALL_TIMEOUT_MS
+    })
+    if (!installResult.ok) {
+      return {
+        attempted: true,
+        toolsInstalled: false,
+        buildVerified: false,
+        error: `Rokit could not install the pinned toolchain: ${summarizeOutput(installResult)}`,
+        guidance: guidanceForInstallFailure(projectDir, installResult)
+      }
+    }
+
+    const binDir = path.dirname(rokitPath)
+    const env = withPathPrefix(this.env, binDir)
+    const tools: string[] = ['rojo', 'wally']
+    if (manifest.toolchain.tools.selene) tools.push('selene')
+    if (manifest.toolchain.tools.stylua) tools.push('stylua')
+    if (manifest.toolchain.tools.lune) tools.push('lune')
+
+    const shims = new Map<string, string>()
+    for (const tool of tools) {
+      const shim = this.findShim(tool, binDir)
+      if (!shim) {
+        return {
+          attempted: true,
+          toolsInstalled: false,
+          buildVerified: false,
+          error: `Rokit finished, but the "${tool}" launcher was not found in ${binDir}.`,
+          guidance: [
+            `Re-run "rokit install --force" in "${projectDir}" and restart Placewright.`
+          ]
+        }
+      }
+
+      const check = await this.run(shim, ['--version'], {
+        cwd: projectDir,
+        env,
+        timeoutMs: ROKIT_VERIFY_TIMEOUT_MS
+      })
+      if (!check.ok) {
+        return {
+          attempted: true,
+          toolsInstalled: false,
+          buildVerified: false,
+          error: `Toolchain tool "${tool}" could not be started after installing: ${summarizeOutput(check)}`,
+          guidance: [
+            `Run "rokit install --force" in "${projectDir}", then retry.`,
+            `Manual check: run "${tool} --version" in "${projectDir}".`
+          ]
+        }
+      }
+      shims.set(tool, shim)
+    }
+
+    const rojoShim = shims.get('rojo')
+    if (!rojoShim) {
+      return {
+        attempted: true,
+        toolsInstalled: false,
+        buildVerified: false,
+        error: 'The Rojo launcher was not resolved after installation.',
+        guidance: [`Run "rokit install" in "${projectDir}".`]
+      }
+    }
+
+    const outputPath = path.join(
+      os.tmpdir(),
+      `placewright-scaffold-build-${randomUUID()}.rbxlx`
+    )
+    let buildResult: ToolCommandResult
+    let outputSize = 0
+    try {
+      buildResult = await this.run(
+        rojoShim,
+        ['build', 'default.project.json', '-o', outputPath],
+        { cwd: projectDir, env, timeoutMs: ROJO_BUILD_TIMEOUT_MS }
+      )
+      try {
+        outputSize = statSync(outputPath).size
+      } catch {
+        outputSize = 0
+      }
+    } finally {
+      try {
+        rmSync(outputPath, { force: true })
+      } catch {
+        // Ignore temporary build cleanup failures.
+      }
+    }
+
+    if (!buildResult.ok || outputSize === 0) {
+      return {
+        attempted: true,
+        toolsInstalled: true,
+        buildVerified: false,
+        error: `Tools were installed, but the starter project failed the Rojo build check: ${summarizeOutput(buildResult)}`,
+        guidance: [
+          `Open a terminal in "${projectDir}" and run "rojo build default.project.json -o build/game.rbxlx" to inspect the error.`
+        ]
+      }
+    }
+
+    return {
+      attempted: true,
+      toolsInstalled: true,
+      buildVerified: true,
+      error: null,
+      guidance: []
+    }
+  }
+
+  private async checkRokit(): Promise<ToolAvailability> {
+    const rokitPath = this.findRokit()
+    if (!rokitPath) {
+      return {
+        available: false,
+        version: null,
+        path: null,
+        message:
+          'Rokit was not found. Install Rokit (https://github.com/rojo-rbx/rokit) or run "rokit install" manually after creating the project.'
+      }
+    }
+
+    const result = await this.run(rokitPath, ['--version'], {
+      env: this.env,
+      timeoutMs: 10_000
+    })
+    if (!result.ok) {
+      return {
+        available: false,
+        version: null,
+        path: rokitPath,
+        message: `Rokit was found at ${rokitPath} but could not be run: ${summarizeOutput(result)}`
+      }
+    }
+
+    return {
+      available: true,
+      version: extractVersion(`${result.stdout}\n${result.stderr}`, /(\d+\.\d+(?:\.\d+)?(?:[-+][0-9A-Za-z.-]+)?)/),
+      path: rokitPath,
+      message: null
+    }
+  }
+
+  private async checkGit(): Promise<ToolAvailability> {
+    const gitPath = this.findGit()
+    if (!gitPath) {
+      return {
+        available: false,
+        version: null,
+        path: null,
+        message:
+          'Git was not found on PATH. Install Git for Windows to initialize a repository, or uncheck the Git option.'
+      }
+    }
+
+    const result = await this.run(gitPath, ['--version'], {
+      env: this.env,
+      timeoutMs: 10_000
+    })
+    if (!result.ok) {
+      return {
+        available: false,
+        version: null,
+        path: gitPath,
+        message: `Git was found at ${gitPath} but could not be run: ${summarizeOutput(result)}`
+      }
+    }
+
+    return {
+      available: true,
+      version: extractVersion(`${result.stdout}\n${result.stderr}`, /git version\s+(\S+)/i),
+      path: gitPath,
+      message: null
+    }
+  }
+
+  private findRokit(): string | null {
+    const fromPath = findOnPath(this.env, 'rokit', this.platform)
+    if (fromPath) {
+      return fromPath
+    }
+    const home =
+      getEnv(this.env, 'USERPROFILE') ?? getEnv(this.env, 'HOME') ?? os.homedir()
+    return findInDirectory(
+      path.join(home, '.rokit', 'bin'),
+      executableNames('rokit', this.platform)
+    )
+  }
+
+  private findGit(): string | null {
+    const fromPath = findOnPath(this.env, 'git', this.platform)
+    if (fromPath) {
+      return fromPath
+    }
+    if (this.platform !== 'win32') {
+      return null
+    }
+    const programFiles = getEnv(this.env, 'ProgramFiles')
+    const localAppData = getEnv(this.env, 'LOCALAPPDATA')
+    const candidates: string[] = []
+    if (programFiles) {
+      candidates.push(path.join(programFiles, 'Git', 'cmd', 'git.exe'))
+      candidates.push(path.join(programFiles, 'Git', 'bin', 'git.exe'))
+    }
+    if (localAppData) {
+      candidates.push(path.join(localAppData, 'Programs', 'Git', 'cmd', 'git.exe'))
+    }
+    for (const candidate of candidates) {
+      if (isFile(candidate)) {
+        return path.resolve(candidate)
+      }
+    }
+    return null
+  }
+
+  private findShim(tool: string, binDir: string): string | null {
+    return findInDirectory(binDir, executableNames(tool, this.platform))
+  }
+
+  private async run(
+    commandPath: string,
+    args: string[],
+    options: ToolCommandOptions
+  ): Promise<ToolCommandResult> {
+    try {
+      return await this.runner(commandPath, args, options)
+    } catch (error) {
+      return {
+        ok: false,
+        code: null,
+        stdout: '',
+        stderr: '',
+        error: error instanceof Error ? error.message : String(error)
+      }
+    }
+  }
+}
+
+function guidanceForInstallFailure(
+  projectDir: string,
+  result: ToolCommandResult
+): string[] {
+  const combined = stripAnsi(
+    [result.stdout, result.stderr, result.error].filter(Boolean).join('\n')
+  )
+  const guidance: string[] = []
+
+  const trustedMatch =
+    combined.match(/not (?:yet )?(?:been )?(?:marked as )?trusted:\s*([^\s]+)/i) ??
+    combined.match(/trusted[^:]*:\s*([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)/i)
+
+  if (trustedMatch?.[1]) {
+    const tool = trustedMatch[1].replace(/[),.;]+$/g, '')
+    guidance.push(
+      `Rokit has not approved ${tool} yet. Review it, then run "rokit trust ${tool}" and "rokit install" in "${projectDir}".`
+    )
+  } else if (/trust/i.test(combined)) {
+    guidance.push(
+      `Rokit requires approval for first-time tools. In "${projectDir}", run "rokit install" and follow the trust instructions (for example "rokit trust <owner>/<repo>").`
+    )
+  }
+
+  if (/network|timed? ?out|download|failed to fetch|dns|connection|proxy/i.test(combined)) {
+    guidance.push(
+      `Check your network connection, then run "rokit install" in "${projectDir}".`
+    )
+  }
+
+  guidance.push(
+    `Manual fallback: open a terminal in "${projectDir}", run "rokit install", then "rojo build default.project.json -o build/game.rbxlx".`
+  )
+
+  return uniqueStrings(guidance)
+}
+
+const defaultRunner: ToolCommandRunner = async (commandPath, args, options) => {
+  const result = await captureCommand(commandPath, args, {
+    cwd: options.cwd,
+    env: options.env,
+    timeoutMs: options.timeoutMs
+  })
+  return {
+    ok: result.code === 0 && !result.error,
+    code: result.code,
+    stdout: result.stdout,
+    stderr: result.stderr,
+    error: result.error ? result.error.message : null
+  }
+}

@@ -1,0 +1,86 @@
+import {
+  AGENT_IDS,
+  isAgentId,
+  type AgentId,
+  type Settings
+} from '@shared/contracts'
+import type { SettingsRepository } from '../database/settingsRepository'
+
+export const SETTING_KEYS = {
+  legacyAgentOverridePath: 'agent.overridePath',
+  overridePrefix: 'agent.overridePath.',
+  activeAgentId: 'agent.activeId',
+  activeProjectId: 'ui.activeProjectId'
+} as const
+
+function overrideKey(agentId: AgentId): string {
+  return `${SETTING_KEYS.overridePrefix}${agentId}`
+}
+
+export class SettingsService {
+  constructor(private readonly repository: SettingsRepository) {}
+
+  getSettings(): Settings {
+    const overridePaths = {} as Record<AgentId, string>
+    for (const agentId of Object.values(AGENT_IDS)) {
+      overridePaths[agentId] = this.getAgentOverridePath(agentId)
+    }
+
+    const storedActive = this.repository.get(SETTING_KEYS.activeAgentId)
+    return {
+      activeAgentId: isAgentId(storedActive) ? storedActive : AGENT_IDS.deepseekHarness,
+      agentOverridePaths: overridePaths,
+      activeProjectId: this.repository.get(SETTING_KEYS.activeProjectId) ?? ''
+    }
+  }
+
+  getActiveAgentId(): AgentId {
+    const stored = this.repository.get(SETTING_KEYS.activeAgentId)
+    return isAgentId(stored) ? stored : AGENT_IDS.deepseekHarness
+  }
+
+  getAgentOverridePath(agentId: AgentId): string {
+    const stored = this.repository.get(overrideKey(agentId))
+    if (stored !== undefined) {
+      return stored
+    }
+    // Before P3 multi-agent support, only DeepSeek Harness had an override key.
+    if (agentId === AGENT_IDS.deepseekHarness) {
+      return this.repository.get(SETTING_KEYS.legacyAgentOverridePath) ?? ''
+    }
+    return ''
+  }
+
+  setAgentOverridePath(agentId: AgentId, launcherPath: string): Settings {
+    if (!isAgentId(agentId)) {
+      throw new Error('Unknown agent id.')
+    }
+    const cleaned = launcherPath.trim()
+    if (cleaned) {
+      this.repository.set(overrideKey(agentId), cleaned)
+    } else {
+      this.repository.delete(overrideKey(agentId))
+    }
+    if (agentId === AGENT_IDS.deepseekHarness) {
+      this.repository.delete(SETTING_KEYS.legacyAgentOverridePath)
+    }
+    return this.getSettings()
+  }
+
+  setActiveAgentId(agentId: AgentId): Settings {
+    if (!isAgentId(agentId)) {
+      throw new Error('Unknown agent id.')
+    }
+    this.repository.set(SETTING_KEYS.activeAgentId, agentId)
+    return this.getSettings()
+  }
+
+  setActiveProjectId(projectId: string): Settings {
+    if (projectId) {
+      this.repository.set(SETTING_KEYS.activeProjectId, projectId)
+    } else {
+      this.repository.delete(SETTING_KEYS.activeProjectId)
+    }
+    return this.getSettings()
+  }
+}
