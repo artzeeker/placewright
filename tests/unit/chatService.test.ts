@@ -3,6 +3,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync
@@ -107,7 +108,8 @@ describe('ChatService', () => {
 
   function createChatService(
     serviceEvents: ChatEvent[] = events,
-    serviceAgents: AgentService = agents
+    serviceAgents: AgentService = agents,
+    options: { cancelGraceMs?: number; shutdownTimeoutMs?: number } = {}
   ): ChatService {
     return new ChatService({
       repository,
@@ -121,8 +123,264 @@ describe('ChatService', () => {
         serviceEvents.push(event)
       },
       flushDelayMs: 10,
+      ...options,
       snapshotRoot
     })
+  }
+
+  function writeCustomAgent(
+    name: string,
+    options: {
+      advertiseResume?: boolean
+      advertiseLoad?: boolean
+      logPath?: string
+    } = {}
+  ): string {
+    const scriptPath = path.join(tempRoot, `${name}.mjs`)
+    const logPath = options.logPath ?? path.join(tempRoot, `${name}.log`)
+    const source = `
+import fs from 'node:fs'
+import path from 'node:path'
+
+const advertiseResume = ${JSON.stringify(Boolean(options.advertiseResume))}
+const advertiseLoad = ${JSON.stringify(Boolean(options.advertiseLoad))}
+const logPath = ${JSON.stringify(logPath)}
+let sessionCount = 0
+let nextRequestId = 1000
+const pendingRequests = new Map()
+let buffer = ''
+
+function log(entry) {
+  fs.appendFileSync(logPath, entry + '\\n')
+}
+function send(message) {
+  process.stdout.write(JSON.stringify(message) + '\\n')
+}
+function sendResult(id, result) {
+  send({ jsonrpc: '2.0', id, result })
+}
+function sendError(id, message) {
+  send({ jsonrpc: '2.0', id, error: { code: -32603, message } })
+}
+function sendUpdate(sessionId, update) {
+  send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId, update } })
+}
+
+async function handlePrompt(message) {
+  const { sessionId, prompt } = message.params
+  const text = prompt?.[0]?.text ?? ''
+  log('prompt:' + text)
+  if (text === 'simple') {
+    sendUpdate(sessionId, {
+      sessionUpdate: 'agent_message_chunk',
+      content: { type: 'text', text: 'Done.' }
+    })
+    sendResult(message.id, { stopReason: 'end_turn' })
+    return
+  }
+  if (text === 'stuck-tool-end') {
+    sendUpdate(sessionId, {
+      sessionUpdate: 'tool_call',
+      toolCallId: 'tool-open',
+      title: 'Long tool',
+      status: 'in_progress',
+      rawInput: { command: 'sleep' }
+    })
+    sendResult(message.id, { stopReason: 'end_turn' })
+    return
+  }
+  if (text === 'slow-stuck') {
+    sendUpdate(sessionId, {
+      sessionUpdate: 'tool_call',
+      toolCallId: 'tool-stuck',
+      title: 'Stuck tool',
+      status: 'in_progress',
+      rawInput: { command: 'sleep' }
+    })
+    return
+  }
+  if (text === 'hang-with-tool') {
+    sendUpdate(sessionId, {
+      sessionUpdate: 'tool_call',
+      toolCallId: 'tool-closing',
+      title: 'Closing tool',
+      status: 'in_progress',
+      rawInput: { command: 'long' }
+    })
+    return
+  }
+  if (text === 'crash') {
+    process.exit(1)
+  }
+  if (text === 'error-secret') {
+    sendError(message.id, 'failure Bearer super-secret-token')
+    return
+  }
+  if (text === 'wrong-session-permission') {
+    const requestId = nextRequestId++
+    const answer = new Promise((resolve) => pendingRequests.set(requestId, resolve))
+    send({
+      jsonrpc: '2.0',
+      id: requestId,
+      method: 'session/request_permission',
+      params: {
+        sessionId: 'other-session',
+        toolCall: {
+          toolCallId: 'tool-x',
+          title: 'Other session tool',
+          rawInput: { token: 'Bearer wrong-secret-token' }
+        },
+        options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }]
+      }
+    })
+    const result = await Promise.race([
+      answer,
+      new Promise((resolve) => setTimeout(() => resolve(null), 400))
+    ])
+    log('wrong-session-response:' + JSON.stringify(result))
+    sendResult(message.id, { stopReason: 'end_turn' })
+    return
+  }
+  if (text === 'secret-tool-permission') {
+    sendUpdate(sessionId, {
+      sessionUpdate: 'tool_call',
+      toolCallId: 'tool-secret',
+      title: 'Secret tool',
+      name: 'shell',
+      kind: 'execute',
+      status: 'in_progress',
+      rawInput: { token: 'Bearer input-secret-token' },
+      rawOutput: { note: 'sk-abcdefghijklmnop' },
+      content: [
+        { type: 'content', content: { type: 'text', text: 'Bearer content-secret-token' } }
+      ]
+    })
+    const requestId = nextRequestId++
+    const answer = new Promise((resolve) => pendingRequests.set(requestId, resolve))
+    send({
+      jsonrpc: '2.0',
+      id: requestId,
+      method: 'session/request_permission',
+      params: {
+        sessionId,
+        toolCall: {
+          toolCallId: 'tool-secret',
+          title: 'Secret tool',
+          rawInput: { token: 'Bearer permission-secret-token' }
+        },
+        options: [
+          { optionId: 'allow', name: 'Allow once', kind: 'allow_once' },
+          { optionId: 'reject', name: 'Reject', kind: 'reject_once' }
+        ]
+      }
+    })
+    await answer
+    sendUpdate(sessionId, {
+      sessionUpdate: 'tool_call_update',
+      toolCallId: 'tool-secret',
+      status: 'completed',
+      rawOutput: { result: 'Bearer output-secret-token' },
+      content: [
+        { type: 'content', content: { type: 'text', text: 'Bearer final-secret-token' } }
+      ]
+    })
+    sendResult(message.id, { stopReason: 'end_turn' })
+    return
+  }
+  if (text === 'edit-secret') {
+    fs.writeFileSync(
+      path.join(process.cwd(), 'secret.txt'),
+      'TOKEN = "Bearer diff-secret-token"\\n'
+    )
+    sendResult(message.id, { stopReason: 'end_turn' })
+    return
+  }
+  sendUpdate(sessionId, {
+    sessionUpdate: 'agent_message_chunk',
+    content: { type: 'text', text: 'Ok.' }
+  })
+  sendResult(message.id, { stopReason: 'end_turn' })
+}
+
+function handleMessage(message) {
+  if (message.method === 'initialize') {
+    log('initialize')
+    const agentCapabilities = {}
+    if (advertiseLoad) {
+      agentCapabilities.loadSession = true
+    }
+    if (advertiseResume) {
+      agentCapabilities.sessionCapabilities = { resume: {} }
+    }
+    sendResult(message.id, {
+      protocolVersion: 1,
+      agentInfo: { name: 'Custom Agent', version: '9.9.9' },
+      agentCapabilities,
+      authMethods: []
+    })
+    return
+  }
+  if (message.method === 'session/new') {
+    sessionCount += 1
+    const sessionId = 'fresh-session-' + process.pid + '-' + sessionCount
+    log('session/new:' + sessionId)
+    sendResult(message.id, { sessionId })
+    return
+  }
+  if (message.method === 'session/resume') {
+    log('session/resume:' + message.params.sessionId)
+    sendResult(message.id, {})
+    return
+  }
+  if (message.method === 'session/load') {
+    log('session/load:' + message.params.sessionId)
+    sendResult(message.id, {})
+    return
+  }
+  if (message.method === 'session/prompt') {
+    void handlePrompt(message)
+    return
+  }
+  if (message.method === 'session/cancel') {
+    log('session/cancel')
+    return
+  }
+  if (message.id !== undefined && pendingRequests.has(message.id)) {
+    const resolve = pendingRequests.get(message.id)
+    pendingRequests.delete(message.id)
+    resolve(message)
+  }
+}
+
+process.stdin.setEncoding('utf8')
+process.stdin.on('data', (chunk) => {
+  buffer += chunk
+  let index
+  while ((index = buffer.indexOf('\\n')) >= 0) {
+    const line = buffer.slice(0, index).trim()
+    buffer = buffer.slice(index + 1)
+    if (!line) continue
+    const message = JSON.parse(line)
+    handleMessage(message)
+  }
+})
+`
+    writeFileSync(scriptPath, source)
+    if (process.platform === 'win32') {
+      const customLauncher = path.join(tempRoot, `${name}.cmd`)
+      writeFileSync(
+        customLauncher,
+        `@echo off\r\n"${process.execPath}" "${scriptPath}" %*\r\n`
+      )
+      return customLauncher
+    }
+    const customLauncher = path.join(tempRoot, `${name}.sh`)
+    writeFileSync(
+      customLauncher,
+      `#!/bin/sh\nexec "${process.execPath}" "${scriptPath}" "$@"\n`
+    )
+    chmodSync(customLauncher, 0o755)
+    return customLauncher
   }
 
   afterEach(async () => {
@@ -702,5 +960,377 @@ describe('ChatService', () => {
     const nextSession = ompService.createSession(projectId)
     expect(nextSession.agentId).toBe(AGENT_IDS.deepseekHarness)
     await ompService.shutdown()
+  })
+
+  it('discards the baseline and does not append a user message if the agent disconnects during baseline capture', async () => {
+    const session = createSession()
+    const internals = chatService as unknown as {
+      changeTracker: {
+        captureBaseline: (projectPath: string, turnId: string) => Promise<{ turnId: string }>
+        discardBaseline: (baseline: { turnId: string }) => Promise<void>
+      }
+      runtimes: Map<string, { client: { close: () => Promise<void> } | null }>
+    }
+    const tracker = internals.changeTracker
+    const originalCapture = tracker.captureBaseline.bind(tracker)
+    const originalDiscard = tracker.discardBaseline.bind(tracker)
+    const discarded: string[] = []
+    tracker.discardBaseline = async (baseline: { turnId: string }) => {
+      discarded.push(baseline.turnId)
+      await originalDiscard(baseline)
+    }
+    tracker.captureBaseline = async (projectPath: string, turnId: string) => {
+      const baseline = await originalCapture(projectPath, turnId)
+      await internals.runtimes.get(session.id)?.client?.close()
+      return baseline
+    }
+
+    await expect(chatService.sendMessage(session.id, 'hello')).rejects.toThrow(
+      /disconnected while preparing/i
+    )
+    expect(discarded).toHaveLength(1)
+    expect(chatService.getSession(session.id).parts).toEqual([])
+    expect(existsSync(snapshotRoot) ? readdirSync(snapshotRoot) : []).toEqual([])
+  })
+
+  it('serializes concurrent change decisions per session', async () => {
+    seedChangeFiles()
+    const session = createSession()
+    await chatService.sendMessage(session.id, 'edit-files')
+    const changes = await waitForChangesPart(session.id)
+
+    const results = await Promise.allSettled([
+      chatService.decideChanges(session.id, changes.turnId, 'revert', ['notes.luau']),
+      chatService.decideChanges(session.id, changes.turnId, 'revert', ['notes.luau'])
+    ])
+
+    const fulfilled = results.filter((result) => result.status === 'fulfilled')
+    const rejected = results.filter((result) => result.status === 'rejected')
+    expect(fulfilled).toHaveLength(1)
+    expect(rejected).toHaveLength(1)
+    if (rejected[0]?.status === 'rejected') {
+      expect(String(rejected[0].reason)).toMatch(/already reverted/i)
+    }
+    expect(projectFileExists('notes.luau')).toBe(false)
+  })
+
+  it('force-closes a stuck agent after the cancel grace period and keeps the chat usable', async () => {
+    const customLauncher = writeCustomAgent('stuck-agent', { advertiseResume: true })
+    settingsService.setAgentOverridePath(AGENT_IDS.deepseekHarness, customLauncher)
+    const fastService = createChatService([], agents, {
+      cancelGraceMs: 40,
+      shutdownTimeoutMs: 3000
+    })
+
+    try {
+      const session = fastService.createSession(projectId)
+      await fastService.sendMessage(session.id, 'slow-stuck')
+      await waitFor(() => {
+        const tool = partByKind(fastService.getSession(session.id), 'tool_call')
+        return tool?.status === 'in_progress'
+      }, 'stuck tool to start')
+
+      await fastService.cancelTurn(session.id)
+      await waitFor(
+        () => fastService.getSession(session.id).state === 'ready',
+        'forced cancel completion',
+        5000
+      )
+
+      const detail = fastService.getSession(session.id)
+      expect(partByKind(detail, 'tool_call')?.status).toBe('cancelled')
+      expect(detail.error).toBeNull()
+      expect(supervisor.list().filter((entry) => entry.id === `chat-${session.id}`)).toHaveLength(0)
+
+      await fastService.sendMessage(session.id, 'simple')
+      await waitFor(() => {
+        const current = fastService.getSession(session.id)
+        return (
+          current.state === 'ready' &&
+          current.parts.some(
+            (part) => part.kind === 'agent_message' && part.text.includes('Done.')
+          )
+        )
+      }, 'turn after forced cancel')
+    } finally {
+      await fastService.shutdown()
+    }
+  })
+
+  it('escalates immediately when cancel is requested again while already cancelling', async () => {
+    const customLauncher = writeCustomAgent('stuck-agent-second')
+    settingsService.setAgentOverridePath(AGENT_IDS.deepseekHarness, customLauncher)
+    const fastService = createChatService([], agents, {
+      cancelGraceMs: 5000,
+      shutdownTimeoutMs: 3000
+    })
+
+    try {
+      const session = fastService.createSession(projectId)
+      await fastService.sendMessage(session.id, 'slow-stuck')
+      await waitFor(
+        () => partByKind(fastService.getSession(session.id), 'tool_call')?.status === 'in_progress',
+        'stuck tool to start'
+      )
+
+      await fastService.cancelTurn(session.id)
+      await fastService.cancelTurn(session.id)
+      await waitFor(
+        () => fastService.getSession(session.id).state === 'ready',
+        'second cancel force stop',
+        3000
+      )
+      expect(partByKind(fastService.getSession(session.id), 'tool_call')?.status).toBe('cancelled')
+    } finally {
+      await fastService.shutdown()
+    }
+  })
+
+  it('marks tool calls left running when a turn completes as failed', async () => {
+    const customLauncher = writeCustomAgent('stuck-tool-end')
+    settingsService.setAgentOverridePath(AGENT_IDS.deepseekHarness, customLauncher)
+    const session = createSession()
+
+    await chatService.sendMessage(session.id, 'stuck-tool-end')
+    await waitFor(
+      () => chatService.getSession(session.id).state === 'ready',
+      'turn completion with unsettled tool'
+    )
+
+    expect(partByKind(chatService.getSession(session.id), 'tool_call')?.status).toBe('failed')
+  })
+
+  it('marks running tools cancelled when a chat closes mid-turn', async () => {
+    const customLauncher = writeCustomAgent('hang-with-tool')
+    settingsService.setAgentOverridePath(AGENT_IDS.deepseekHarness, customLauncher)
+    const session = createSession()
+
+    await chatService.sendMessage(session.id, 'hang-with-tool')
+    await waitFor(
+      () => partByKind(chatService.getSession(session.id), 'tool_call')?.status === 'in_progress',
+      'running tool before close'
+    )
+
+    await chatService.closeSession(session.id)
+    const detail = chatService.getSession(session.id)
+    expect(detail.state).toBe('detached')
+    expect(partByKind(detail, 'tool_call')?.status).toBe('cancelled')
+  })
+
+  it('cancels permission requests for another session without creating a permission part', async () => {
+    const logPath = path.join(tempRoot, 'wrong-session.log')
+    const customLauncher = writeCustomAgent('wrong-session', { logPath })
+    settingsService.setAgentOverridePath(AGENT_IDS.deepseekHarness, customLauncher)
+    const session = createSession()
+
+    await chatService.sendMessage(session.id, 'wrong-session-permission')
+    await waitFor(
+      () => chatService.getSession(session.id).state === 'ready',
+      'wrong-session permission turn completion'
+    )
+
+    const detail = chatService.getSession(session.id)
+    expect(detail.parts.some((part) => part.kind === 'permission')).toBe(false)
+    expect(partByKind(detail, 'error')).toBeUndefined()
+    await waitFor(
+      () => readFileSync(logPath, 'utf8').includes('wrong-session-response:'),
+      'cancelled permission response'
+    )
+    expect(readFileSync(logPath, 'utf8')).toContain('cancelled')
+  })
+
+  it('redacts secrets in tool, permission, error, and change payloads before persisting or emitting', async () => {
+    const customLauncher = writeCustomAgent('secret-agent', { advertiseResume: true })
+    settingsService.setAgentOverridePath(AGENT_IDS.deepseekHarness, customLauncher)
+    const session = createSession()
+
+    await chatService.sendMessage(session.id, 'secret-tool-permission')
+    const pending = await waitForPendingPermission(session.id)
+    expect(pending.rawInputPreview).toContain('[redacted]')
+    expect(pending.rawInputPreview).not.toContain('permission-secret-token')
+
+    chatService.respondPermission(pending.permissionId, 'allow')
+    await waitFor(() => {
+      const detail = chatService.getSession(session.id)
+      return detail.state === 'ready' && partByKind(detail, 'tool_call')?.status === 'completed'
+    }, 'secret tool turn completion')
+
+    const tool = partByKind(chatService.getSession(session.id), 'tool_call')
+    expect(tool?.rawInputPreview).toContain('[redacted]')
+    expect(tool?.rawOutputPreview).toContain('[redacted]')
+    expect(tool?.contentText).toContain('[redacted]')
+
+    const firstAudit = `${JSON.stringify(chatService.getSession(session.id).parts)}${JSON.stringify(events)}${JSON.stringify(repository.listParts(session.id))}`
+    for (const secret of [
+      'input-secret-token',
+      'permission-secret-token',
+      'content-secret-token',
+      'output-secret-token',
+      'final-secret-token',
+      'abcdefghijklmnop'
+    ]) {
+      expect(firstAudit).not.toContain(secret)
+    }
+
+    await chatService.sendMessage(session.id, 'error-secret')
+    await waitFor(() => {
+      const detail = chatService.getSession(session.id)
+      return detail.state === 'ready' && detail.parts.some((part) => part.kind === 'error')
+    }, 'redacted error part')
+    const errorPart = partByKind(chatService.getSession(session.id), 'error')
+    expect(errorPart?.message).toContain('[redacted]')
+    expect(errorPart?.message).not.toContain('super-secret-token')
+
+    await chatService.sendMessage(session.id, 'edit-secret')
+    const changes = await waitForChangesPart(session.id)
+    const secretChange = changes.files.find((file) => file.path === 'secret.txt')
+    expect(secretChange?.diff).toContain('[redacted]')
+    expect(secretChange?.diff).not.toContain('diff-secret-token')
+
+    const secondAudit = `${JSON.stringify(chatService.getSession(session.id).parts)}${JSON.stringify(events)}${JSON.stringify(repository.listParts(session.id))}`
+    expect(secondAudit).not.toContain('super-secret-token')
+    expect(secondAudit).not.toContain('diff-secret-token')
+  })
+
+  it('restarts a crashed chat in place by resuming the ACP session when supported', async () => {
+    const logPath = path.join(tempRoot, 'resume.log')
+    const customLauncher = writeCustomAgent('resume-agent', {
+      advertiseResume: true,
+      logPath
+    })
+    settingsService.setAgentOverridePath(AGENT_IDS.deepseekHarness, customLauncher)
+    const session = createSession()
+
+    await chatService.sendMessage(session.id, 'crash')
+    await waitFor(() => {
+      const detail = chatService.getSession(session.id)
+      return detail.state === 'error' && detail.parts.some((part) => part.kind === 'error')
+    }, 'crashed chat error state')
+    const initialAcpSessionId = repository.findSession(session.id)?.acpSessionId
+    expect(initialAcpSessionId).toMatch(/^fresh-session-\d+-1$/)
+
+    const restarted = await chatService.restartSession(session.id)
+    expect(restarted.state).toBe('ready')
+    expect(repository.findSession(session.id)?.acpSessionId).toBe(initialAcpSessionId)
+    const log = readFileSync(logPath, 'utf8')
+    expect(log).toContain(`session/resume:${initialAcpSessionId}`)
+    expect(log.match(/session\/new:/g)).toHaveLength(1)
+
+    await chatService.sendMessage(session.id, 'simple')
+    await waitFor(() => {
+      const detail = chatService.getSession(session.id)
+      return (
+        detail.state === 'ready' &&
+        detail.parts.some(
+          (part) => part.kind === 'agent_message' && part.text.includes('Done.')
+        )
+      )
+    }, 'turn after resumed restart')
+  })
+
+  it('prefers session/load when the agent advertises loadSession during restart', async () => {
+    const logPath = path.join(tempRoot, 'load.log')
+    const customLauncher = writeCustomAgent('load-agent', {
+      advertiseLoad: true,
+      logPath
+    })
+    settingsService.setAgentOverridePath(AGENT_IDS.deepseekHarness, customLauncher)
+    const session = createSession()
+
+    await chatService.sendMessage(session.id, 'crash')
+    await waitFor(() => chatService.getSession(session.id).state === 'error', 'crash state')
+    const initialAcpSessionId = repository.findSession(session.id)?.acpSessionId
+    const restarted = await chatService.restartSession(session.id)
+    expect(restarted.state).toBe('ready')
+    const log = readFileSync(logPath, 'utf8')
+    expect(log).toContain(`session/load:${initialAcpSessionId}`)
+    expect(log.match(/session\/new:/g)).toHaveLength(1)
+  })
+
+  it('falls back to a fresh ACP session when restart cannot resume', async () => {
+    const logPath = path.join(tempRoot, 'fresh.log')
+    const customLauncher = writeCustomAgent('fresh-agent', { logPath })
+    settingsService.setAgentOverridePath(AGENT_IDS.deepseekHarness, customLauncher)
+    const session = createSession()
+
+    await chatService.sendMessage(session.id, 'crash')
+    await waitFor(() => chatService.getSession(session.id).state === 'error', 'crash state')
+    const initialAcpSessionId = repository.findSession(session.id)?.acpSessionId
+    const restarted = await chatService.restartSession(session.id)
+    expect(restarted.state).toBe('ready')
+    const nextAcpSessionId = repository.findSession(session.id)?.acpSessionId
+    expect(nextAcpSessionId).toMatch(/^fresh-session-\d+-1$/)
+    expect(nextAcpSessionId).not.toBe(initialAcpSessionId)
+    const log = readFileSync(logPath, 'utf8')
+    expect(log.match(/session\/new:/g)).toHaveLength(2)
+  })
+
+  it('lists changes by project with live state and detached history', async () => {
+    seedChangeFiles()
+    const session = createSession()
+    await chatService.sendMessage(session.id, 'edit-files')
+    const changes = await waitForChangesPart(session.id)
+
+    const liveEntries = chatService.listChangesByProject(projectId)
+    expect(liveEntries).toHaveLength(1)
+    expect(liveEntries[0]).toMatchObject({
+      sessionId: session.id,
+      sessionTitle: 'edit-files',
+      sessionState: 'ready'
+    })
+    expect(liveEntries[0]?.part.id).toBe(changes.id)
+
+    await chatService.closeSession(session.id)
+    const detachedEntries = chatService.listChangesByProject(projectId)
+    expect(detachedEntries).toHaveLength(1)
+    expect(detachedEntries[0]).toMatchObject({
+      sessionId: session.id,
+      sessionState: 'detached'
+    })
+    expect(detachedEntries[0]?.part.files).toHaveLength(changes.files.length)
+  })
+
+  it('reads optional project guidance without injecting it into prompts', async () => {
+    const logPath = path.join(tempRoot, 'guidance.log')
+    const customLauncher = writeCustomAgent('guidance-agent', { logPath })
+    settingsService.setAgentOverridePath(AGENT_IDS.deepseekHarness, customLauncher)
+    const guidance = '# Project guidance\nFiles are the source of truth.\n'
+    writeFileSync(path.join(projectDir, 'AGENTS.md'), guidance)
+
+    expect(await chatService.readProjectGuidance(projectId)).toBe(guidance)
+
+    const session = createSession()
+    await chatService.sendMessage(session.id, 'simple')
+    await waitFor(() => {
+      const detail = chatService.getSession(session.id)
+      return (
+        detail.state === 'ready' &&
+        partByKind(detail, 'agent_message')?.text.includes('Done.') === true
+      )
+    }, 'guidance turn completion')
+    const log = readFileSync(logPath, 'utf8')
+    expect(log).toContain('prompt:simple')
+    expect(log).not.toContain('Files are the source of truth')
+
+    rmSync(path.join(projectDir, 'AGENTS.md'))
+    expect(await chatService.readProjectGuidance(projectId)).toBeNull()
+    await expect(chatService.readProjectGuidance('missing-project')).rejects.toThrow(
+      /project not found/i
+    )
+  })
+
+  it('rejects mutating calls once shutdown starts', async () => {
+    const session = createSession()
+    await chatService.shutdown()
+
+    expect(() => chatService.createSession(projectId)).toThrow(/shutting down/i)
+    await expect(chatService.sendMessage(session.id, 'hello')).rejects.toThrow(/shutting down/i)
+    await expect(
+      chatService.decideChanges(session.id, 'missing-turn', 'accept')
+    ).rejects.toThrow(/shutting down/i)
+    expect(() => chatService.respondPermission('missing-permission', 'allow')).toThrow(
+      /shutting down/i
+    )
+    await expect(chatService.deleteSession(session.id)).rejects.toThrow(/shutting down/i)
   })
 })

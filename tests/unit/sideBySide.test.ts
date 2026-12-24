@@ -118,4 +118,115 @@ describe('buildSideBySideDiff', () => {
     expect(result.rows).toEqual([])
     expect(result.note).toBe('not a unified diff')
   })
+
+  it('keeps real code lines that mention diff truncated', () => {
+    const result = buildSideBySideDiff(
+      [
+        '--- a/file.luau',
+        '+++ b/file.luau',
+        '@@ -1,3 +1,3 @@',
+        ' local keeping = true',
+        '-print("diff truncated")',
+        '+print("not diff truncated")',
+        ' -- diff truncated note',
+        ''
+      ].join('\n')
+    )
+
+    expect(result.truncated).toBe(false)
+    expect(result.note).toBeNull()
+    expect(result.rows.slice(1)).toEqual([
+      {
+        kind: 'context',
+        oldNumber: 1,
+        newNumber: 1,
+        oldText: 'local keeping = true',
+        newText: 'local keeping = true'
+      },
+      {
+        kind: 'change',
+        oldNumber: 2,
+        newNumber: 2,
+        oldText: 'print("diff truncated")',
+        newText: 'print("not diff truncated")'
+      },
+      {
+        kind: 'context',
+        oldNumber: 3,
+        newNumber: 3,
+        oldText: '-- diff truncated note',
+        newText: '-- diff truncated note'
+      }
+    ])
+  })
+
+  it('ignores malformed hunk headers without corrupting line numbers', () => {
+    const result = buildSideBySideDiff(
+      [
+        '--- a/file.luau',
+        '+++ b/file.luau',
+        '@@ -1,2 +1,2 @@',
+        ' first',
+        '@@ -5,2 +5,',
+        '-broken removal',
+        '+broken addition',
+        '@@ -10,1 +10,1 @@',
+        '-ten',
+        '+eleven',
+        ''
+      ].join('\n')
+    )
+
+    expect(result.truncated).toBe(false)
+    expect(result.rows).toEqual([
+      {
+        kind: 'hunk',
+        header: '@@ -1,2 +1,2 @@',
+        oldNumber: null,
+        newNumber: null,
+        oldText: '',
+        newText: ''
+      },
+      {
+        kind: 'context',
+        oldNumber: 1,
+        newNumber: 1,
+        oldText: 'first',
+        newText: 'first'
+      },
+      {
+        kind: 'hunk',
+        header: '@@ -10,1 +10,1 @@',
+        oldNumber: null,
+        newNumber: null,
+        oldText: '',
+        newText: ''
+      },
+      {
+        kind: 'change',
+        oldNumber: 10,
+        newNumber: 10,
+        oldText: 'ten',
+        newText: 'eleven'
+      }
+    ])
+    expect(result.rows.some((row) => row.oldText.includes('broken'))).toBe(false)
+  })
+
+  it('does not turn trailing empty diff lines into phantom context rows', () => {
+    const result = buildSideBySideDiff(
+      [
+        '--- a/file.luau',
+        '+++ b/file.luau',
+        '@@ -1,1 +1,1 @@',
+        '-old',
+        '+new',
+        '',
+        '',
+        ''
+      ].join('\n')
+    )
+
+    expect(result.rows.map((row) => row.kind)).toEqual(['hunk', 'change'])
+  })
 })

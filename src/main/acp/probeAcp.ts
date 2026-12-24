@@ -4,7 +4,7 @@ import type { AgentCapabilities, InitializeResponse } from '@agentclientprotocol
 import type { AcpProbeResult } from '@shared/contracts'
 import { AcpClient } from './acpClient'
 import type { ProcessSupervisor } from '../process/processSupervisor'
-import type { Logger } from '../logging/logger'
+import { redactText, type Logger } from '../logging/logger'
 
 export interface ProbeAcpOptions {
   commandPath: string
@@ -23,20 +23,27 @@ export function summarizeCapabilities(capabilities: AgentCapabilities | undefine
   }
 
   const summary: string[] = []
+  const sessionCapabilities = capabilities.sessionCapabilities as
+    | (NonNullable<AgentCapabilities['sessionCapabilities']> & { fork?: unknown })
+    | null
+    | undefined
 
   if (capabilities.loadSession) {
     summary.push('Session load')
   }
-  if (capabilities.sessionCapabilities?.resume) {
+  if (sessionCapabilities?.resume) {
     summary.push('Session resume')
   }
-  if (capabilities.sessionCapabilities?.list) {
+  if (sessionCapabilities?.fork) {
+    summary.push('Session fork')
+  }
+  if (sessionCapabilities?.list) {
     summary.push('Session list')
   }
-  if (capabilities.sessionCapabilities?.close) {
+  if (sessionCapabilities?.close) {
     summary.push('Session close')
   }
-  if (capabilities.sessionCapabilities?.options) {
+  if (sessionCapabilities?.options) {
     summary.push('Session options')
   }
   if (capabilities.promptCapabilities?.image) {
@@ -65,7 +72,9 @@ function capArray<T>(value: T[] | null | undefined): T[] {
 export async function probeAcpConnection(options: ProbeAcpOptions): Promise<AcpProbeResult> {
   const startedAt = Date.now()
   const timeoutMs = options.timeoutMs ?? 15_000
+  const deadline = startedAt + timeoutMs
   const cwd = path.resolve(options.cwd)
+  const stderrTail: string[] = []
   const client = new AcpClient({
     processId: `acp-probe-${randomUUID()}`,
     commandPath: options.commandPath,
@@ -73,20 +82,42 @@ export async function probeAcpConnection(options: ProbeAcpOptions): Promise<AcpP
     supervisor: options.supervisor,
     logger: options.logger,
     appVersion: options.appVersion,
-    args: options.args
+    args: options.args,
+    onStderr: (line) => {
+      const trimmed = line.trim()
+      if (!trimmed) {
+        return
+      }
+      stderrTail.push(trimmed.length > 500 ? `${trimmed.slice(0, 500)}…` : trimmed)
+      if (stderrTail.length > 8) {
+        stderrTail.shift()
+      }
+    }
   })
+
+  const remainingTimeoutMs = (): number => {
+    const remaining = deadline - Date.now()
+    if (remaining <= 0) {
+      throw new Error(`ACP probe timed out after ${timeoutMs} ms.`)
+    }
+    return remaining
+  }
 
   let initialize: InitializeResponse | null = null
 
   try {
-    initialize = await client.initialize({ timeoutMs })
+    initialize = await client.initialize({ timeoutMs: remainingTimeoutMs() })
     if (
       options.autoAuthenticateMethodId &&
       initialize.authMethods?.some((method) => method.id === options.autoAuthenticateMethodId)
     ) {
-      await client.authenticate(options.autoAuthenticateMethodId, { timeoutMs })
+      await client.authenticate(options.autoAuthenticateMethodId, {
+        timeoutMs: remainingTimeoutMs()
+      })
     }
-    const session = await client.createSession(cwd, [], { timeoutMs })
+    const session = await client.createSession(cwd, [], {
+      timeoutMs: remainingTimeoutMs()
+    })
 
     return {
       ok: true,
@@ -102,7 +133,19 @@ export async function probeAcpConnection(options: ProbeAcpOptions): Promise<AcpP
       durationMs: Date.now() - startedAt
     }
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error)
+    let rawMessage = redactText(error instanceof Error ? error.message : String(error))
+    if (
+      Date.now() >= deadline &&
+      /cancel|abort|timed? ?out/i.test(rawMessage)
+    ) {
+      rawMessage = `ACP probe timed out after ${timeoutMs} ms.`
+    }
+    // Let any final stderr chunks from the failing process reach the listener.
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    const stderrSummary = stderrTail.join('\n').trim()
+    const message = stderrSummary
+      ? `${rawMessage || 'ACP probe failed.'}\nAgent stderr:\n${stderrSummary}`
+      : rawMessage
     options.logger?.warn('ACP probe failed', { commandPath: options.commandPath, error: message })
 
     return {

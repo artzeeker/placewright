@@ -1,5 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite'
-import type { TimelinePart } from '@shared/contracts'
+import type { ChangesPart, TimelinePart } from '@shared/contracts'
 
 export interface StoredChatSession {
   id: string
@@ -9,6 +9,12 @@ export interface StoredChatSession {
   acpSessionId: string | null
   createdAt: string
   updatedAt: string
+}
+
+export interface ProjectChangeRecord {
+  sessionId: string
+  sessionTitle: string
+  part: ChangesPart
 }
 
 interface ChatSessionRow {
@@ -109,6 +115,17 @@ export class ChatRepository {
       .run(acpSessionId, id)
   }
 
+  getNextSeq(sessionId: string): number {
+    const row = this.db
+      .prepare(
+        `SELECT COALESCE(MAX(seq), 0) + 1 AS next_seq
+         FROM timeline_parts
+         WHERE session_id = ?`
+      )
+      .get(sessionId) as { next_seq: number } | undefined
+    return Number(row?.next_seq ?? 1)
+  }
+
   touchSession(id: string, updatedAt: string): void {
     this.db.prepare('UPDATE chat_sessions SET updated_at = ? WHERE id = ?').run(updatedAt, id)
   }
@@ -158,5 +175,105 @@ export class ChatRepository {
         part.createdAt,
         part.updatedAt
       )
+  }
+
+  upsertPartsBatch(parts: TimelinePart[]): void {
+    if (parts.length === 0) {
+      return
+    }
+
+    this.db.exec('BEGIN IMMEDIATE')
+    try {
+      const statement = this.db.prepare(
+        `INSERT INTO timeline_parts
+           (id, session_id, seq, kind, payload, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET
+           payload = excluded.payload,
+           updated_at = excluded.updated_at`
+      )
+      for (const part of parts) {
+        statement.run(
+          part.id,
+          part.sessionId,
+          part.seq,
+          part.kind,
+          JSON.stringify(part),
+          part.createdAt,
+          part.updatedAt
+        )
+      }
+      this.db.exec('COMMIT')
+    } catch (error) {
+      try {
+        this.db.exec('ROLLBACK')
+      } catch {
+        // The transaction may already have been rolled back by SQLite.
+      }
+      throw error
+    }
+  }
+
+  listChangesByProject(projectId: string): ProjectChangeRecord[] {
+    const rows = this.db
+      .prepare(
+        `SELECT cs.id AS session_id, cs.title AS session_title, tp.payload AS payload
+         FROM timeline_parts tp
+         INNER JOIN chat_sessions cs ON cs.id = tp.session_id
+         WHERE cs.project_id = ? AND tp.kind = 'changes'
+         ORDER BY tp.created_at DESC, tp.seq DESC`
+      )
+      .all(projectId) as unknown as Array<{
+      session_id: string
+      session_title: string
+      payload: string
+    }>
+
+    const entries: ProjectChangeRecord[] = []
+    for (const row of rows) {
+      try {
+        const parsed = JSON.parse(row.payload) as TimelinePart
+        if (
+          parsed &&
+          parsed.kind === 'changes' &&
+          parsed.sessionId === row.session_id &&
+          Array.isArray(parsed.files)
+        ) {
+          entries.push({
+            sessionId: row.session_id,
+            sessionTitle: row.session_title,
+            part: parsed
+          })
+        }
+      } catch {
+        // Ignore corrupted transcript rows rather than failing the review list.
+      }
+    }
+    return entries
+  }
+
+  listActiveChangeTurnIds(): string[] {
+    const rows = this.db
+      .prepare(`SELECT payload FROM timeline_parts WHERE kind = 'changes'`)
+      .all() as unknown as Array<{ payload: string }>
+
+    const turnIds: string[] = []
+    for (const row of rows) {
+      try {
+        const parsed = JSON.parse(row.payload) as Partial<ChangesPart>
+        if (
+          parsed &&
+          parsed.kind === 'changes' &&
+          typeof parsed.turnId === 'string' &&
+          typeof parsed.snapshotDir === 'string' &&
+          parsed.snapshotDir.length > 0
+        ) {
+          turnIds.push(parsed.turnId)
+        }
+      } catch {
+        // Ignore corrupted rows.
+      }
+    }
+    return turnIds
   }
 }
