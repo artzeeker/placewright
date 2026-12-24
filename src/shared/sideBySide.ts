@@ -36,7 +36,9 @@ export function buildSideBySideDiff(
   }
 
   const lines = unifiedDiff.replace(/\r\n/g, '\n').split('\n')
-  if (lines.length > 0 && lines[lines.length - 1] === '') {
+  // Unified diffs end with a newline (and truncation markers add another).
+  // Bare trailing empty strings are artifacts of splitting, not context rows.
+  while (lines.length > 0 && lines[lines.length - 1] === '') {
     lines.pop()
   }
 
@@ -45,6 +47,7 @@ export function buildSideBySideDiff(
   let newLine = 0
   let sawHunk = false
   let sawTruncated = false
+  let ignoringMalformedHunk = false
   let deletions: DraftLine[] = []
   let additions: DraftLine[] = []
 
@@ -87,8 +90,10 @@ export function buildSideBySideDiff(
       flushChanges()
       const match = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@(.*)$/.exec(line)
       if (!match) {
+        ignoringMalformedHunk = true
         continue
       }
+      ignoringMalformedHunk = false
       oldLine = Number(match[1])
       newLine = Number(match[2])
       sawHunk = true
@@ -103,13 +108,10 @@ export function buildSideBySideDiff(
       continue
     }
 
-    if (line.includes('diff truncated')) {
-      flushChanges()
-      sawTruncated = true
-      continue
-    }
-
     if (!sawHunk) {
+      if (line.startsWith('… diff truncated')) {
+        sawTruncated = true
+      }
       continue
     }
 
@@ -117,26 +119,40 @@ export function buildSideBySideDiff(
       continue
     }
 
-    if (line.startsWith('-')) {
-      deletions.push({ text: line.slice(1) })
-      continue
+    if (!ignoringMalformedHunk) {
+      if (line.startsWith('-')) {
+        deletions.push({ text: line.slice(1) })
+        continue
+      }
+
+      if (line.startsWith('+')) {
+        additions.push({ text: line.slice(1) })
+        continue
+      }
+
+      if (line.startsWith(' ')) {
+        flushChanges()
+        const text = line.slice(1)
+        rows.push({
+          kind: 'context',
+          oldNumber: oldLine++,
+          newNumber: newLine++,
+          oldText: text,
+          newText: text
+        })
+        continue
+      }
     }
 
-    if (line.startsWith('+')) {
-      additions.push({ text: line.slice(1) })
-      continue
-    }
-
-    if (line.startsWith(' ')) {
+    // Prefixed code lines are handled above before this exact sentinel check,
+    // so real code that mentions "diff truncated" is never dropped.
+    if (line.startsWith('… diff truncated')) {
       flushChanges()
-      const text = line.slice(1)
-      rows.push({
-        kind: 'context',
-        oldNumber: oldLine++,
-        newNumber: newLine++,
-        oldText: text,
-        newText: text
-      })
+      sawTruncated = true
+      continue
+    }
+
+    if (ignoringMalformedHunk) {
       continue
     }
 

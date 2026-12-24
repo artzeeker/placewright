@@ -1,16 +1,39 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { lstat, mkdir, readdir, readFile, rename, rm, unlink, writeFile } from 'node:fs/promises'
+import { realpath as realpathCallback } from 'node:fs'
+import {
+  lstat,
+  mkdir,
+  readdir,
+  readFile,
+  rename,
+  rm,
+  rmdir,
+  unlink,
+  writeFile
+} from 'node:fs/promises'
 import type { Dirent } from 'node:fs'
 import path from 'node:path'
 import { createTwoFilesPatch } from 'diff'
 import type { ChangeFileEntry, ChangeFileStatus } from '@shared/contracts'
 import type { Logger } from '../logging/logger'
 
-const EXCLUDED_NAMES = new Set(['.git', 'node_modules'])
+const EXCLUDED_NAMES = new Set([
+  '.git',
+  'node_modules',
+  'packages',
+  'serverpackages',
+  'devpackages',
+  'build',
+  '.rokit',
+  'sourcemap.json'
+])
+const EXCLUDED_SUFFIXES = ['.rbxl', '.rbxlx', '.rbxl.lock', '.rbxlx.lock']
+const TURN_ID_PATTERN = /^[a-zA-Z0-9_-]+$/
 const MAX_SNAPSHOT_FILES = 20_000
 const MAX_SNAPSHOT_BYTES = 200 * 1024 * 1024
 const MAX_DIFF_TEXT_BYTES = 1024 * 1024
 const MAX_DIFF_CHARS = 60_000
+const WINDOWS_UNSAFE_PATH_PATTERN = /[\u0000-\u001f\u007f:]/
 
 export interface BaselineSnapshot {
   turnId: string
@@ -45,14 +68,167 @@ function isErrno(error: unknown, code: string): boolean {
   )
 }
 
-function resolveInside(root: string, relativePath: string): string {
+function realpathNative(target: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    realpathCallback.native(target, (error, resolved) => {
+      if (error) {
+        reject(error)
+      } else {
+        resolve(resolved)
+      }
+    })
+  })
+}
+
+function normalizeForComparison(target: string): string {
+  const resolved = path.resolve(target)
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved
+}
+
+function isInsideOrSame(root: string, candidate: string): boolean {
+  const relative = path.relative(
+    normalizeForComparison(root),
+    normalizeForComparison(candidate)
+  )
+  return (
+    relative === '' ||
+    (relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative))
+  )
+}
+
+export function resolveInside(root: string, relativePath: string): string {
   const resolvedRoot = path.resolve(root)
   const resolved = path.resolve(resolvedRoot, ...relativePath.split('/'))
   const relative = path.relative(resolvedRoot, resolved)
-  if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) {
+  if (
+    !relative ||
+    relative === '..' ||
+    relative.startsWith(`..${path.sep}`) ||
+    path.isAbsolute(relative)
+  ) {
     throw new Error(`Path is outside the expected folder: ${relativePath}`)
   }
   return resolved
+}
+
+function isExcludedEntryName(name: string): boolean {
+  const lower = name.toLowerCase()
+  if (EXCLUDED_NAMES.has(lower)) {
+    return true
+  }
+  return EXCLUDED_SUFFIXES.some((suffix) => lower.endsWith(suffix))
+}
+
+export async function assertSafeTargetPath(root: string, relativePath: string): Promise<string> {
+  if (
+    process.platform === 'win32' &&
+    WINDOWS_UNSAFE_PATH_PATTERN.test(relativePath)
+  ) {
+    throw new Error(
+      `Refusing to access "${relativePath}": the path contains characters that are unsafe on Windows.`
+    )
+  }
+
+  const resolvedRoot = path.resolve(root)
+  const target = resolveInside(resolvedRoot, relativePath)
+
+  let canonicalRoot: string
+  try {
+    canonicalRoot = await realpathNative(resolvedRoot)
+  } catch (error) {
+    throw new Error(
+      `Could not resolve the project folder for "${relativePath}": ${errorMessage(error)}`
+    )
+  }
+
+  const relative = path.relative(resolvedRoot, target)
+  const segments = relative.split(path.sep).filter(Boolean)
+  const ancestorSegments = segments.slice(0, -1)
+  let current = canonicalRoot
+
+  for (const segment of ancestorSegments) {
+    const next = path.join(current, segment)
+    let info
+    try {
+      info = await lstat(next)
+    } catch (error) {
+      if (isErrno(error, 'ENOENT')) {
+        break
+      }
+      throw error
+    }
+    if (info.isSymbolicLink()) {
+      throw new Error(
+        `Refusing to access "${relativePath}": a parent folder is a symbolic link or junction.`
+      )
+    }
+    if (!info.isDirectory()) {
+      throw new Error(
+        `Refusing to access "${relativePath}": a parent path is not a folder.`
+      )
+    }
+    current = next
+  }
+
+  // The deepest existing ancestor must still canonicalize inside the project
+  // root. This catches symlink/junction aliases and any canonical path escape.
+  const canonicalAncestor = await realpathNative(current)
+  if (!isInsideOrSame(canonicalRoot, canonicalAncestor)) {
+    throw new Error(
+      `Refusing to access "${relativePath}": the path resolves outside the project folder.`
+    )
+  }
+
+  // Never read, overwrite, or remove through a symlink at the target itself.
+  let targetInfo: Awaited<ReturnType<typeof lstat>> | null = null
+  try {
+    targetInfo = await lstat(target)
+  } catch (error) {
+    if (!isErrno(error, 'ENOENT')) {
+      throw error
+    }
+  }
+  if (targetInfo?.isSymbolicLink()) {
+    throw new Error(
+      `Refusing to access "${relativePath}": the target is a symbolic link or junction.`
+    )
+  }
+
+  return target
+}
+
+async function pathExistsAtExactCase(root: string, relativePath: string): Promise<boolean> {
+  const resolvedRoot = path.resolve(root)
+  if (process.platform !== 'win32') {
+    try {
+      await lstat(resolveInside(resolvedRoot, relativePath))
+      return true
+    } catch (error) {
+      if (isErrno(error, 'ENOENT')) {
+        return false
+      }
+      throw error
+    }
+  }
+
+  const segments = relativePath.split('/').filter(Boolean)
+  let current = resolvedRoot
+  for (const segment of segments) {
+    let entries: string[]
+    try {
+      entries = await readdir(current)
+    } catch (error) {
+      if (isErrno(error, 'ENOENT') || isErrno(error, 'ENOTDIR')) {
+        return false
+      }
+      throw error
+    }
+    if (!entries.includes(segment)) {
+      return false
+    }
+    current = path.join(current, segment)
+  }
+  return true
 }
 
 async function walkProjectFiles(
@@ -72,7 +248,7 @@ async function walkProjectFiles(
     entries.sort((left, right) => left.name.localeCompare(right.name))
 
     for (const entry of entries) {
-      if (EXCLUDED_NAMES.has(entry.name)) {
+      if (isExcludedEntryName(entry.name)) {
         continue
       }
       if (entry.isSymbolicLink()) {
@@ -112,6 +288,81 @@ async function readFileState(filePath: string): Promise<FileState> {
   }
 }
 
+async function removeEmptySubdirectories(directory: string): Promise<void> {
+  let entries: Dirent[]
+  try {
+    entries = await readdir(directory, { withFileTypes: true })
+  } catch (error) {
+    if (isErrno(error, 'ENOENT')) {
+      return
+    }
+    throw error
+  }
+
+  for (const entry of entries) {
+    if (!entry.isDirectory() || entry.isSymbolicLink()) {
+      continue
+    }
+    const child = path.join(directory, entry.name)
+    await removeEmptySubdirectories(child)
+    try {
+      await rmdir(child)
+    } catch (error) {
+      if (
+        !isErrno(error, 'ENOENT') &&
+        !isErrno(error, 'ENOTEMPTY') &&
+        !isErrno(error, 'EEXIST') &&
+        !isErrno(error, 'EPERM')
+      ) {
+        throw error
+      }
+    }
+  }
+}
+
+async function removeEmptyParentDirectories(startDirectory: string, root: string): Promise<void> {
+  const resolvedRoot = path.resolve(root)
+  let current = path.resolve(startDirectory)
+
+  while (current !== resolvedRoot) {
+    const relative = path.relative(resolvedRoot, current)
+    if (
+      !relative ||
+      relative === '..' ||
+      relative.startsWith(`..${path.sep}`) ||
+      path.isAbsolute(relative)
+    ) {
+      break
+    }
+
+    try {
+      const entries = await readdir(current)
+      if (entries.length > 0) {
+        break
+      }
+      await rmdir(current)
+    } catch (error) {
+      if (isErrno(error, 'ENOENT')) {
+        // The directory is already gone; keep checking ancestors.
+      } else if (
+        isErrno(error, 'ENOTEMPTY') ||
+        isErrno(error, 'EEXIST') ||
+        isErrno(error, 'EPERM')
+      ) {
+        break
+      } else {
+        throw error
+      }
+    }
+
+    const parent = path.dirname(current)
+    if (parent === current) {
+      break
+    }
+    current = parent
+  }
+}
+
 function decodeText(buffer: Buffer | null): string | null {
   if (!buffer) {
     return ''
@@ -142,20 +393,36 @@ function countDiffLines(patch: string): { additions: number; deletions: number }
   return { additions, deletions }
 }
 
+function truncateDiff(patch: string): string {
+  if (patch.length <= MAX_DIFF_CHARS) {
+    return patch
+  }
+  const newlineBoundary = patch.lastIndexOf('\n', MAX_DIFF_CHARS - 1)
+  const cutAt = newlineBoundary > 0 ? newlineBoundary : MAX_DIFF_CHARS
+  const omitted = patch.length - cutAt
+  return `${patch.slice(0, cutAt)}\n… diff truncated (${omitted} characters omitted)`
+}
+
 export class ChangeTracker {
   constructor(
     private readonly snapshotRoot: string,
     private readonly logger?: Logger
   ) {}
 
-  async captureBaseline(projectPath: string, turnId: string): Promise<BaselineSnapshot> {
-    if (!/^[a-zA-Z0-9_-]+$/.test(turnId)) {
+  resolveSnapshotDir(turnId: string): string {
+    if (!TURN_ID_PATTERN.test(turnId)) {
       throw new Error('Invalid change tracking turn id.')
     }
+    return path.join(path.resolve(this.snapshotRoot), turnId)
+  }
 
+  async captureBaseline(projectPath: string, turnId: string): Promise<BaselineSnapshot> {
     const root = path.resolve(projectPath)
-    const snapshotDir = path.join(path.resolve(this.snapshotRoot), turnId)
+    const resolvedSnapshotRoot = path.resolve(this.snapshotRoot)
+    const snapshotDir = this.resolveSnapshotDir(turnId)
     const beforeDir = path.join(snapshotDir, 'before')
+    await mkdir(resolvedSnapshotRoot, { recursive: true })
+    await assertSafeTargetPath(resolvedSnapshotRoot, `${turnId}/before`)
     await mkdir(beforeDir, { recursive: true })
 
     const files = new Map<string, string>()
@@ -186,7 +453,7 @@ export class ChangeTracker {
         }
 
         files.set(relativePath, sha256(buffer))
-        const destination = resolveInside(beforeDir, relativePath)
+        const destination = await assertSafeTargetPath(beforeDir, relativePath)
         await mkdir(path.dirname(destination), { recursive: true })
         await writeFile(destination, buffer)
       })
@@ -199,7 +466,7 @@ export class ChangeTracker {
   }
 
   async finalizeTurn(baseline: BaselineSnapshot): Promise<FinalizedTurnChanges | null> {
-    const root = baseline.projectPath
+    const root = path.resolve(baseline.projectPath)
     const currentFiles = new Map<string, string>()
     let fileCount = 0
     let totalBytes = 0
@@ -239,11 +506,13 @@ export class ChangeTracker {
     }
 
     if (changedPaths.size === 0) {
+      await this.discardBaseline(baseline)
       return null
     }
 
     const beforeDir = path.join(baseline.snapshotDir, 'before')
     const files: ChangeFileEntry[] = []
+    const retainedSnapshots = new Set<string>()
 
     for (const relativePath of [...changedPaths].sort((left, right) => left.localeCompare(right))) {
       const beforeHash = baseline.files.get(relativePath) ?? null
@@ -253,8 +522,10 @@ export class ChangeTracker {
 
       let beforeBuffer: Buffer | null = null
       if (beforeHash !== null) {
+        retainedSnapshots.add(relativePath)
         try {
-          beforeBuffer = await readFile(resolveInside(beforeDir, relativePath))
+          const safeBeforePath = await assertSafeTargetPath(beforeDir, relativePath)
+          beforeBuffer = await readFile(safeBeforePath)
         } catch (error) {
           throw new Error(
             `Baseline snapshot for "${relativePath}" is missing: ${errorMessage(error)}`
@@ -265,7 +536,8 @@ export class ChangeTracker {
       let afterBuffer: Buffer | null = null
       if (afterHash !== null) {
         try {
-          afterBuffer = await readFile(resolveInside(root, relativePath))
+          const safeAfterPath = await assertSafeTargetPath(root, relativePath)
+          afterBuffer = await readFile(safeAfterPath)
         } catch (error) {
           throw new Error(`Could not read "${relativePath}" for diff: ${errorMessage(error)}`)
         }
@@ -299,10 +571,7 @@ export class ChangeTracker {
         const counts = countDiffLines(patch)
         additions = counts.additions
         deletions = counts.deletions
-        diff =
-          patch.length > MAX_DIFF_CHARS
-            ? `${patch.slice(0, MAX_DIFF_CHARS)}\n… diff truncated (${patch.length - MAX_DIFF_CHARS} characters omitted)`
-            : patch
+        diff = truncateDiff(patch)
       }
 
       files.push({
@@ -317,6 +586,11 @@ export class ChangeTracker {
         afterHash
       })
     }
+
+    // Only modified/deleted files need a baseline copy for revert. Prune every
+    // unchanged snapshot (and directories that became empty) to keep disk use
+    // proportional to the turn's actual changes.
+    await this.pruneSnapshotFiles(beforeDir, baseline.files, retainedSnapshots)
 
     return { files }
   }
@@ -335,15 +609,20 @@ export class ChangeTracker {
       action: 'remove' | 'restore' | 'none'
       targetPath: string
       baselinePath: string | null
+      baselineBuffer: Buffer | null
     }
 
     const plans: RevertPlan[] = []
 
     for (const entry of files) {
-      const targetPath = resolveInside(root, entry.path)
-      const current = await readFileState(targetPath)
+      const targetPath = await assertSafeTargetPath(root, entry.path)
+      const existsAtExactCase = await pathExistsAtExactCase(root, entry.path)
+      const current: FileState = existsAtExactCase
+        ? await readFileState(targetPath)
+        : { kind: 'missing' }
       let action: RevertPlan['action']
       let baselinePath: string | null = null
+      let baselineHash: string | null = null
 
       if (entry.status === 'added') {
         if (current.kind === 'missing') {
@@ -359,7 +638,7 @@ export class ChangeTracker {
         if (entry.beforeHash === null || entry.afterHash === null) {
           throw new Error(`Cannot revert "${entry.path}": the change record is incomplete.`)
         }
-        baselinePath = resolveInside(beforeDir, entry.path)
+        baselineHash = entry.beforeHash
         if (current.kind === 'file' && current.hash === entry.afterHash) {
           action = 'restore'
         } else if (current.kind === 'file' && current.hash === entry.beforeHash) {
@@ -369,11 +648,14 @@ export class ChangeTracker {
             `Cannot revert "${entry.path}": the file changed after the turn ended or is no longer a regular file.`
           )
         }
+        if (action === 'restore') {
+          baselinePath = await assertSafeTargetPath(beforeDir, entry.path)
+        }
       } else {
         if (entry.beforeHash === null) {
           throw new Error(`Cannot revert "${entry.path}": the change record is incomplete.`)
         }
-        baselinePath = resolveInside(beforeDir, entry.path)
+        baselineHash = entry.beforeHash
         if (current.kind === 'missing') {
           action = 'restore'
         } else if (current.kind === 'file' && current.hash === entry.beforeHash) {
@@ -383,40 +665,63 @@ export class ChangeTracker {
             `Cannot revert "${entry.path}": the file changed after the turn ended or is no longer a regular file.`
           )
         }
+        if (action === 'restore') {
+          baselinePath = await assertSafeTargetPath(beforeDir, entry.path)
+        }
       }
 
+      let baselineBuffer: Buffer | null = null
       if (action === 'restore' && baselinePath) {
         const baselineState = await readFileState(baselinePath)
         if (baselineState.kind !== 'file') {
           throw new Error(`Cannot revert "${entry.path}": the baseline snapshot is missing.`)
         }
+        try {
+          baselineBuffer = await readFile(baselinePath)
+        } catch (error) {
+          throw new Error(
+            `Cannot revert "${entry.path}": the baseline snapshot is missing: ${errorMessage(error)}`
+          )
+        }
+        if (baselineHash !== null && sha256(baselineBuffer) !== baselineHash) {
+          throw new Error(
+            `Cannot revert "${entry.path}": the baseline snapshot does not match the recorded hash.`
+          )
+        }
       }
 
-      plans.push({ entry, action, targetPath, baselinePath })
+      plans.push({ entry, action, targetPath, baselinePath, baselineBuffer })
     }
 
-    // All validation has passed. Apply the filesystem changes.
+    // All validation has passed. Remove added files first so a case-only
+    // rename on Windows (Foo.luau deleted + foo.luau added) cannot have the
+    // removal delete a freshly restored file at the same case-insensitive path.
     for (const plan of plans) {
-      if (plan.action === 'none') {
+      if (plan.action !== 'remove') {
         continue
       }
-      if (plan.action === 'remove') {
-        try {
-          await unlink(plan.targetPath)
-        } catch (error) {
-          if (!isErrno(error, 'ENOENT')) {
-            throw new Error(`Could not remove "${plan.entry.path}": ${errorMessage(error)}`)
-          }
-        }
-        continue
-      }
-
-      const baselineBuffer = await readFile(plan.baselinePath as string)
-      await mkdir(path.dirname(plan.targetPath), { recursive: true })
-      const tempPath = `${plan.targetPath}.placewright-${randomUUID()}.tmp`
+      const targetPath = await assertSafeTargetPath(root, plan.entry.path)
       try {
-        await writeFile(tempPath, baselineBuffer)
-        await rename(tempPath, plan.targetPath)
+        await unlink(targetPath)
+      } catch (error) {
+        if (!isErrno(error, 'ENOENT')) {
+          throw new Error(`Could not remove "${plan.entry.path}": ${errorMessage(error)}`)
+        }
+      }
+      await removeEmptyParentDirectories(path.dirname(targetPath), root)
+    }
+
+    for (const plan of plans) {
+      if (plan.action !== 'restore' || !plan.baselineBuffer) {
+        continue
+      }
+      const targetPath = await assertSafeTargetPath(root, plan.entry.path)
+      await mkdir(path.dirname(targetPath), { recursive: true })
+      const tempPath = `${targetPath}.placewright-${randomUUID()}.tmp`
+      try {
+        await writeFile(tempPath, plan.baselineBuffer, { flag: 'wx' })
+        await assertSafeTargetPath(root, plan.entry.path)
+        await rename(tempPath, targetPath)
       } catch (error) {
         await unlink(tempPath).catch(() => undefined)
         throw new Error(`Could not restore "${plan.entry.path}": ${errorMessage(error)}`)
@@ -443,11 +748,72 @@ export class ChangeTracker {
     }
   }
 
+  async cleanupOrphanSnapshots(activeTurnIds: Set<string>): Promise<number> {
+    const root = path.resolve(this.snapshotRoot)
+    let entries: Dirent[]
+    try {
+      entries = await readdir(root, { withFileTypes: true })
+    } catch (error) {
+      if (isErrno(error, 'ENOENT')) {
+        return 0
+      }
+      throw error
+    }
+
+    let removed = 0
+    for (const entry of entries) {
+      if (!entry.isDirectory() || entry.isSymbolicLink()) {
+        continue
+      }
+      if (activeTurnIds.has(entry.name)) {
+        continue
+      }
+      try {
+        await rm(path.join(root, entry.name), { recursive: true, force: true })
+        removed += 1
+      } catch (error) {
+        this.logger?.warn('Failed to remove orphaned change snapshot directory', {
+          turnId: entry.name,
+          error: errorMessage(error)
+        })
+      }
+    }
+    return removed
+  }
+
+  private async pruneSnapshotFiles(
+    beforeDir: string,
+    baselineFiles: Map<string, string>,
+    retained: Set<string>
+  ): Promise<void> {
+    for (const relativePath of baselineFiles.keys()) {
+      if (retained.has(relativePath)) {
+        continue
+      }
+      const target = await assertSafeTargetPath(beforeDir, relativePath)
+      try {
+        await unlink(target)
+      } catch (error) {
+        if (!isErrno(error, 'ENOENT')) {
+          throw new Error(
+            `Could not prune snapshot for "${relativePath}": ${errorMessage(error)}`
+          )
+        }
+      }
+    }
+    await removeEmptySubdirectories(beforeDir)
+  }
+
   private assertSnapshotDir(snapshotDir: string): string {
     const root = path.resolve(this.snapshotRoot)
     const resolved = path.resolve(snapshotDir)
     const relative = path.relative(root, resolved)
-    if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) {
+    if (
+      !relative ||
+      relative === '..' ||
+      relative.startsWith(`..${path.sep}`) ||
+      path.isAbsolute(relative)
+    ) {
       throw new Error('Refusing to use a change snapshot outside Placewright data.')
     }
     return resolved

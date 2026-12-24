@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto'
+import { lstat, readFile } from 'node:fs/promises'
+import path from 'node:path'
 import type {
   PromptResponse,
   RequestPermissionRequest,
@@ -50,7 +52,16 @@ export interface ChatServiceDeps {
   emitEvent: (event: ChatEvent) => void
   appVersion?: string
   flushDelayMs?: number
+  cancelGraceMs?: number
+  shutdownTimeoutMs?: number
   snapshotRoot: string
+}
+
+export interface ProjectChangesEntry {
+  sessionId: string
+  sessionTitle: string
+  sessionState: ChatSessionState
+  part: ChangesPart
 }
 
 interface PendingPermission {
@@ -80,9 +91,15 @@ interface RuntimeSession {
   busy: boolean
   currentTurn: { turnId: string; baseline: BaselineSnapshot } | null
   finalizePromise: Promise<void> | null
+  cancelTimer: NodeJS.Timeout | null
+  closingClient: Promise<void> | null
 }
 
 const DEFAULT_FLUSH_DELAY_MS = 200
+const DEFAULT_CANCEL_GRACE_MS = 2_000
+const DEFAULT_SHUTDOWN_TIMEOUT_MS = 3_000
+const SESSION_RESTORE_TIMEOUT_MS = 2_500
+const MAX_GUIDANCE_BYTES = 128 * 1024
 const MAX_MESSAGE_LENGTH = 100_000
 
 function deriveChatTitle(text: string): string {
@@ -110,7 +127,10 @@ function previewValue(value: unknown, maxLength = 4000): string | null {
   if (!text) {
     return null
   }
-  return text.length > maxLength ? `${text.slice(0, maxLength)}\n… (truncated)` : text
+  const redacted = redactText(text)
+  return redacted.length > maxLength
+    ? `${redacted.slice(0, maxLength)}\n… (truncated)`
+    : redacted
 }
 
 function extractToolContentText(value: unknown): string | null {
@@ -204,12 +224,32 @@ function resolveAgentId(record: StoredChatSession): AgentId {
 export class ChatService {
   private readonly runtimes = new Map<string, RuntimeSession>()
   private readonly pendingPermissions = new Map<string, PendingPermission>()
+  private readonly sessionLocks = new Map<string, Promise<void>>()
+  private readonly activeSnapshotTurns: Set<string>
   private readonly flushDelayMs: number
+  private readonly cancelGraceMs: number
+  private readonly shutdownTimeoutMs: number
   private readonly changeTracker: ChangeTracker
+  private shuttingDown = false
 
   constructor(private readonly deps: ChatServiceDeps) {
     this.flushDelayMs = deps.flushDelayMs ?? DEFAULT_FLUSH_DELAY_MS
+    this.cancelGraceMs = deps.cancelGraceMs ?? DEFAULT_CANCEL_GRACE_MS
+    this.shutdownTimeoutMs = deps.shutdownTimeoutMs ?? DEFAULT_SHUTDOWN_TIMEOUT_MS
     this.changeTracker = new ChangeTracker(deps.snapshotRoot, deps.logger)
+    this.activeSnapshotTurns = new Set(this.deps.repository.listActiveChangeTurnIds())
+    void this.changeTracker
+      .cleanupOrphanSnapshots(this.activeSnapshotTurns)
+      .then((removed) => {
+        if (removed > 0) {
+          this.deps.logger.info('Removed orphaned change snapshots', { removed })
+        }
+      })
+      .catch((error: unknown) => {
+        this.deps.logger.warn('Failed to clean up orphaned change snapshots', {
+          error: error instanceof Error ? error.message : String(error)
+        })
+      })
   }
 
   listSessions(projectId?: string): ChatSessionSummary[] {
@@ -219,7 +259,67 @@ export class ChatService {
     })
   }
 
+  listChangesByProject(projectId: string): ProjectChangesEntry[] {
+    return this.deps.repository
+      .listChangesByProject(projectId)
+      .map((entry) => {
+        const runtime = this.runtimes.get(entry.sessionId)
+        const runtimePart = runtime?.parts.find(
+          (part): part is ChangesPart => part.kind === 'changes' && part.id === entry.part.id
+        )
+        return {
+          sessionId: entry.sessionId,
+          sessionTitle: runtime?.record.title ?? entry.sessionTitle,
+          sessionState: runtime ? runtime.state : 'detached',
+          part: structuredClone(runtimePart ?? entry.part)
+        }
+      })
+      .sort((left, right) => right.part.createdAt.localeCompare(left.part.createdAt))
+  }
+
+  async readProjectGuidance(projectId: string): Promise<string | null> {
+    const project = this.deps.projectService.findById(projectId)
+    if (!project) {
+      throw new Error('Project not found.')
+    }
+    if (!project.exists) {
+      return null
+    }
+
+    const guidancePath = path.join(path.resolve(project.path), 'AGENTS.md')
+    try {
+      const info = await lstat(guidancePath)
+      if (!info.isFile() || info.isSymbolicLink()) {
+        return null
+      }
+      if (info.size > MAX_GUIDANCE_BYTES) {
+        this.deps.logger.warn('Project guidance file is too large to read', {
+          projectId,
+          size: info.size
+        })
+        return null
+      }
+      const text = await readFile(guidancePath, 'utf8')
+      return text.trim().length > 0 ? text : null
+    } catch (error) {
+      if (
+        error &&
+        typeof error === 'object' &&
+        'code' in error &&
+        (error as NodeJS.ErrnoException).code === 'ENOENT'
+      ) {
+        return null
+      }
+      this.deps.logger.warn('Could not read project guidance file', {
+        projectId,
+        error: error instanceof Error ? error.message : String(error)
+      })
+      return null
+    }
+  }
+
   createSession(projectId: string): ChatSessionDetail {
+    this.assertNotShuttingDown()
     const project = this.deps.projectService.findById(projectId)
     if (!project) {
       throw new Error('Project not found.')
@@ -264,6 +364,7 @@ export class ChatService {
   }
 
   async sendMessage(sessionId: string, text: string): Promise<void> {
+    this.assertNotShuttingDown()
     const content = typeof text === 'string' ? text.trim() : ''
     if (!content) {
       throw new Error('Message cannot be empty.')
@@ -276,121 +377,151 @@ export class ChatService {
     if (!runtime) {
       throw new Error('This chat is from a previous app session. Start a new chat to continue.')
     }
-    if (runtime.closed) {
-      throw new Error('This chat is closed. Start a new chat to continue.')
-    }
-    if (runtime.running || runtime.busy || runtime.state === 'starting') {
-      throw new Error('The agent is already working on this chat.')
-    }
 
-    const project = this.deps.projectService.findById(runtime.record.projectId)
-    if (!project) {
-      throw new Error('Project not found.')
-    }
-    if (!project.exists) {
-      throw new Error(`Project folder not found: ${project.path}`)
-    }
-
-    runtime.busy = true
-    let baseline: BaselineSnapshot | null = null
-
-    try {
-      await this.ensureConnected(runtime, project.path)
-
+    await this.withSessionLock(sessionId, async () => {
+      this.assertNotShuttingDown()
+      const activeRuntime = this.runtimes.get(sessionId)
+      if (!activeRuntime) {
+        throw new Error('This chat is from a previous app session. Start a new chat to continue.')
+      }
+      if (activeRuntime !== runtime) {
+        throw new Error('This chat is no longer available. Start a new chat to continue.')
+      }
       if (runtime.closed) {
-        throw new Error('This chat was closed while connecting to the agent.')
+        throw new Error('This chat is closed. Start a new chat to continue.')
+      }
+      if (
+        runtime.running ||
+        runtime.busy ||
+        runtime.state === 'starting' ||
+        runtime.state === 'cancelling'
+      ) {
+        throw new Error('The agent is already working on this chat.')
       }
 
-      const client = runtime.client
-      const acpSessionId = runtime.acpSessionId
-      if (!client || !acpSessionId || !client.isConnected) {
-        throw new Error('The agent connection was not ready.')
+      const project = this.deps.projectService.findById(runtime.record.projectId)
+      if (!project) {
+        throw new Error('Project not found.')
+      }
+      if (!project.exists) {
+        throw new Error(`Project folder not found: ${project.path}`)
       }
 
-      const turnId = randomUUID()
+      runtime.busy = true
+
       try {
-        baseline = await this.changeTracker.captureBaseline(project.path, turnId)
-      } catch (error) {
-        throw new Error(
-          `Could not capture a change baseline before sending: ${redactText(
-            error instanceof Error ? error.message : String(error)
-          )}`
-        )
-      }
-      if (runtime.closed) {
-        await this.changeTracker.discardBaseline(baseline)
-        baseline = null
-        throw new Error('This chat was closed while preparing the message.')
-      }
-      runtime.currentTurn = { turnId, baseline }
-      baseline = null
+        await this.ensureConnected(runtime, project.path)
 
-      const now = new Date().toISOString()
-      const userPart: UserMessagePart = {
-        id: randomUUID(),
-        sessionId: runtime.record.id,
-        seq: runtime.nextSeq++,
-        kind: 'user_message',
-        text: content,
-        createdAt: now,
-        updatedAt: now
-      }
-      this.appendPart(runtime, userPart, true)
-
-      if (runtime.record.title === 'New chat') {
-        const title = deriveChatTitle(content)
-        runtime.record.title = title
-        this.deps.repository.updateTitle(runtime.record.id, title, now)
-      } else {
-        this.deps.repository.touchSession(runtime.record.id, now)
-      }
-      runtime.record.updatedAt = now
-      runtime.running = true
-      runtime.cancelRequested = false
-      runtime.error = null
-      runtime.state = 'running'
-      this.emitSession(runtime)
-
-      void client
-        .prompt(acpSessionId, content)
-        .then(
-          (result) => this.handlePromptFinished(runtime, result),
-          (error: unknown) => this.handlePromptError(runtime, error)
-        )
-        .catch((error: unknown) => {
-          this.deps.logger.error('Chat prompt handler failed', error, {
-            sessionId: runtime.record.id
-          })
-        })
-    } catch (error) {
-      if (runtime.currentTurn) {
-        const turn = runtime.currentTurn
-        runtime.currentTurn = null
-        await this.changeTracker.discardBaseline(turn.baseline)
-      }
-      if (baseline) {
-        await this.changeTracker.discardBaseline(baseline)
-      }
-      if (runtime.running) {
-        runtime.running = false
-        runtime.cancelRequested = false
-        if (!runtime.closed) {
-          runtime.state = runtime.client?.isConnected ? 'ready' : 'error'
-          this.emitSession(runtime)
+        if (runtime.closed || this.shuttingDown) {
+          throw new Error('This chat was closed while connecting to the agent.')
         }
+
+        const client = runtime.client
+        const acpSessionId = runtime.acpSessionId
+        if (!client || !acpSessionId || !client.isConnected) {
+          throw new Error('The agent connection was not ready.')
+        }
+
+        const turnId = randomUUID()
+        this.activeSnapshotTurns.add(turnId)
+        let baseline: BaselineSnapshot
+        try {
+          baseline = await this.changeTracker.captureBaseline(project.path, turnId)
+        } catch (error) {
+          this.activeSnapshotTurns.delete(turnId)
+          throw new Error(
+            `Could not capture a change baseline before sending: ${redactText(
+              error instanceof Error ? error.message : String(error)
+            )}`
+          )
+        }
+
+        if (
+          runtime.closed ||
+          this.shuttingDown ||
+          runtime.client !== client ||
+          !client.isConnected
+        ) {
+          await this.changeTracker.discardBaseline(baseline)
+          this.activeSnapshotTurns.delete(turnId)
+          throw new Error(
+            runtime.closed || this.shuttingDown
+              ? 'This chat was closed while preparing the message.'
+              : 'The agent disconnected while preparing the message. Please try again.'
+          )
+        }
+
+        runtime.currentTurn = { turnId, baseline }
+
+        const now = new Date().toISOString()
+        const userPart: UserMessagePart = {
+          id: randomUUID(),
+          sessionId: runtime.record.id,
+          seq: runtime.nextSeq++,
+          kind: 'user_message',
+          text: content,
+          createdAt: now,
+          updatedAt: now
+        }
+        this.appendPart(runtime, userPart, true)
+
+        if (runtime.record.title === 'New chat') {
+          const title = deriveChatTitle(content)
+          runtime.record.title = title
+          this.deps.repository.updateTitle(runtime.record.id, title, now)
+        } else {
+          this.deps.repository.touchSession(runtime.record.id, now)
+        }
+        runtime.record.updatedAt = now
+        runtime.running = true
+        runtime.cancelRequested = false
+        runtime.error = null
+        runtime.state = 'running'
+        this.emitSession(runtime)
+
+        void client
+          .prompt(acpSessionId, content)
+          .then(
+            (result) => this.handlePromptFinished(runtime, result),
+            (error: unknown) => this.handlePromptError(runtime, error)
+          )
+          .catch((error: unknown) => {
+            this.deps.logger.error('Chat prompt handler failed', error, {
+              sessionId: runtime.record.id
+            })
+          })
+      } catch (error) {
+        if (runtime.currentTurn) {
+          const turn = runtime.currentTurn
+          runtime.currentTurn = null
+          await this.changeTracker.discardBaseline(turn.baseline)
+          this.activeSnapshotTurns.delete(turn.turnId)
+        }
+        if (runtime.running) {
+          runtime.running = false
+          runtime.cancelRequested = false
+          if (!runtime.closed) {
+            runtime.state = runtime.client?.isConnected ? 'ready' : 'error'
+            this.emitSession(runtime)
+          }
+        }
+        throw error
+      } finally {
+        runtime.busy = false
       }
-      throw error
-    } finally {
-      runtime.busy = false
-    }
+    })
   }
 
   async cancelTurn(sessionId: string): Promise<void> {
+    this.assertNotShuttingDown()
     const runtime = this.runtimes.get(sessionId)
     if (!runtime || runtime.closed || !runtime.running) {
       return
     }
     if (runtime.cancelRequested) {
+      // A second cancel request stops waiting for a graceful cancel and
+      // force-closes the stuck connection.
+      this.escalateCancel(runtime)
       return
     }
 
@@ -398,6 +529,7 @@ export class ChatService {
     runtime.state = 'cancelling'
     this.emitSession(runtime)
     this.settleAllPendingPermissions(runtime)
+    this.scheduleCancelEscalation(runtime)
 
     const client = runtime.client
     const acpSessionId = runtime.acpSessionId
@@ -410,10 +542,18 @@ export class ChatService {
           error: error instanceof Error ? error.message : String(error)
         })
       }
+    } else if (!client) {
+      this.escalateCancel(runtime)
+      return
+    }
+
+    if (runtime.running && runtime.cancelRequested) {
+      this.settleRunningTools(runtime, 'cancelled')
     }
   }
 
   respondPermission(permissionId: string, optionId: string | null): void {
+    this.assertNotShuttingDown()
     const pending = this.pendingPermissions.get(permissionId)
     if (!pending) {
       throw new Error('This permission request is no longer active.')
@@ -437,6 +577,7 @@ export class ChatService {
     action: 'accept' | 'revert',
     paths: string[] | null = null
   ): Promise<ChangesPart> {
+    this.assertNotShuttingDown()
     if (action !== 'accept' && action !== 'revert') {
       throw new Error('Unknown change action.')
     }
@@ -447,137 +588,158 @@ export class ChatService {
       throw new Error('Change paths must be a list of file paths.')
     }
 
-    const record = this.deps.repository.findSession(sessionId)
-    if (!record) {
-      throw new Error('Chat session not found.')
-    }
+    return this.withSessionLock(sessionId, async () => {
+      this.assertNotShuttingDown()
+      const record = this.deps.repository.findSession(sessionId)
+      if (!record) {
+        throw new Error('Chat session not found.')
+      }
 
-    const runtime = this.runtimes.get(sessionId)
-    if (runtime && (runtime.running || runtime.busy)) {
-      throw new Error('Wait for the current turn to finish before accepting or reverting changes.')
-    }
+      const runtime = this.runtimes.get(sessionId)
+      if (
+        runtime &&
+        (runtime.running || runtime.busy || runtime.state === 'cancelling')
+      ) {
+        throw new Error('Wait for the current turn to finish before accepting or reverting changes.')
+      }
 
-    const parts = runtime ? runtime.parts : this.deps.repository.listParts(sessionId)
-    const part = parts.find(
-      (candidate): candidate is ChangesPart =>
-        candidate.kind === 'changes' && candidate.turnId === turnId
-    )
-    if (!part) {
-      throw new Error('Change set not found.')
-    }
+      const parts = runtime ? runtime.parts : this.deps.repository.listParts(sessionId)
+      const part = parts.find(
+        (candidate): candidate is ChangesPart =>
+          candidate.kind === 'changes' && candidate.turnId === turnId
+      )
+      if (!part) {
+        throw new Error('Change set not found.')
+      }
 
-    const pendingFiles = part.files.filter((file) => file.decision === 'pending')
-    let targets: ChangeFileEntry[]
+      const pendingFiles = part.files.filter((file) => file.decision === 'pending')
+      let targets: ChangeFileEntry[]
 
-    if (paths === null) {
-      targets = pendingFiles
-    } else {
-      const uniquePaths = [...new Set(paths)]
-      targets = uniquePaths.map((filePath) => {
-        const entry = part.files.find((file) => file.path === filePath)
-        if (!entry) {
-          throw new Error(`File is not part of this change set: ${filePath}`)
+      if (paths === null) {
+        targets = pendingFiles
+      } else {
+        const uniquePaths = [...new Set(paths)]
+        targets = uniquePaths.map((filePath) => {
+          const entry = part.files.find((file) => file.path === filePath)
+          if (!entry) {
+            throw new Error(`File is not part of this change set: ${filePath}`)
+          }
+          if (entry.decision !== 'pending') {
+            throw new Error(`Change for "${filePath}" is already ${entry.decision}.`)
+          }
+          return entry
+        })
+      }
+
+      if (targets.length === 0) {
+        return structuredClone(part)
+      }
+
+      if (action === 'revert') {
+        if (!part.snapshotDir) {
+          throw new Error(
+            'The baseline for this turn is no longer available, so it cannot be reverted.'
+          )
         }
-        if (entry.decision !== 'pending') {
-          throw new Error(`Change for "${filePath}" is already ${entry.decision}.`)
+        const project = this.deps.projectService.findById(record.projectId)
+        if (!project) {
+          throw new Error('Project not found.')
         }
-        return entry
-      })
-    }
+        if (!project.exists) {
+          throw new Error(`Project folder not found: ${project.path}`)
+        }
+        await this.changeTracker.revertFiles(part.snapshotDir, project.path, targets)
+        for (const file of targets) {
+          file.decision = 'reverted'
+        }
+      } else {
+        for (const file of targets) {
+          file.decision = 'accepted'
+        }
+      }
 
-    if (targets.length === 0) {
+      part.updatedAt = new Date().toISOString()
+      const hasPending = part.files.some((file) => file.decision === 'pending')
+      if (!hasPending && part.snapshotDir) {
+        const snapshotDir = part.snapshotDir
+        await this.changeTracker.removeSnapshotDir(snapshotDir)
+        part.snapshotDir = null
+        this.activeSnapshotTurns.delete(part.turnId)
+      }
+
+      this.deps.repository.upsertPart(part)
+      this.emit({ type: 'part_updated', sessionId, part: structuredClone(part) })
       return structuredClone(part)
-    }
-
-    if (action === 'revert') {
-      if (!part.snapshotDir) {
-        throw new Error(
-          'The baseline for this turn is no longer available, so it cannot be reverted.'
-        )
-      }
-      const project = this.deps.projectService.findById(record.projectId)
-      if (!project) {
-        throw new Error('Project not found.')
-      }
-      if (!project.exists) {
-        throw new Error(`Project folder not found: ${project.path}`)
-      }
-      await this.changeTracker.revertFiles(part.snapshotDir, project.path, targets)
-      for (const file of targets) {
-        file.decision = 'reverted'
-      }
-    } else {
-      for (const file of targets) {
-        file.decision = 'accepted'
-      }
-    }
-
-    part.updatedAt = new Date().toISOString()
-    const hasPending = part.files.some((file) => file.decision === 'pending')
-    if (!hasPending && part.snapshotDir) {
-      const snapshotDir = part.snapshotDir
-      await this.changeTracker.removeSnapshotDir(snapshotDir)
-      part.snapshotDir = null
-    }
-
-    this.deps.repository.upsertPart(part)
-    this.emit({ type: 'part_updated', sessionId, part: structuredClone(part) })
-    return structuredClone(part)
+    })
   }
 
   async closeSession(sessionId: string): Promise<void> {
-    const runtime = this.runtimes.get(sessionId)
-    if (!runtime) {
-      return
-    }
+    this.assertNotShuttingDown()
+    await this.withSessionLock(sessionId, async () => {
+      const runtime = this.runtimes.get(sessionId)
+      if (!runtime) {
+        return
+      }
 
-    await this.disposeRuntime(runtime)
-    await this.finalizeTurn(runtime)
-    this.runtimes.delete(sessionId)
-    this.emit({ type: 'session_updated', session: this.detachedSummary(runtime.record) })
+      this.clearCancelEscalation(runtime)
+      await this.disposeRuntime(runtime)
+      await this.finalizeTurn(runtime)
+      this.runtimes.delete(sessionId)
+      this.emit({ type: 'session_updated', session: this.detachedSummary(runtime.record) })
+    })
   }
 
   async deleteSession(sessionId: string): Promise<void> {
-    const runtime = this.runtimes.get(sessionId)
-    const record = this.deps.repository.findSession(sessionId)
-    if (!record && !runtime) {
-      throw new Error('Chat session not found.')
-    }
-
-    if (runtime) {
-      await this.disposeRuntime(runtime)
-      if (runtime.finalizePromise) {
-        await runtime.finalizePromise.catch(() => undefined)
+    this.assertNotShuttingDown()
+    await this.withSessionLock(sessionId, async () => {
+      const runtime = this.runtimes.get(sessionId)
+      const record = this.deps.repository.findSession(sessionId)
+      if (!record && !runtime) {
+        throw new Error('Chat session not found.')
       }
-      if (runtime.currentTurn) {
-        const turn = runtime.currentTurn
-        runtime.currentTurn = null
-        await this.changeTracker.discardBaseline(turn.baseline)
-      }
-      this.runtimes.delete(sessionId)
-    }
 
-    await this.cleanupSnapshotsForParts(this.deps.repository.listParts(sessionId))
-    this.deps.repository.deleteSession(sessionId)
-    this.emit({ type: 'session_removed', sessionId })
+      if (runtime) {
+        this.clearCancelEscalation(runtime)
+        await this.disposeRuntime(runtime)
+        if (runtime.finalizePromise) {
+          await runtime.finalizePromise.catch(() => undefined)
+        }
+        if (runtime.currentTurn) {
+          const turn = runtime.currentTurn
+          runtime.currentTurn = null
+          await this.changeTracker.discardBaseline(turn.baseline)
+          this.activeSnapshotTurns.delete(turn.turnId)
+        }
+        this.runtimes.delete(sessionId)
+      }
+
+      await this.cleanupSnapshotsForParts(this.deps.repository.listParts(sessionId))
+      this.deps.repository.deleteSession(sessionId)
+      this.emit({ type: 'session_removed', sessionId })
+    })
   }
 
   async closeProjectSessions(projectId: string): Promise<void> {
+    this.assertNotShuttingDown()
     const matching = [...this.runtimes.values()].filter(
       (runtime) => runtime.record.projectId === projectId
     )
     for (const runtime of matching) {
-      await this.disposeRuntime(runtime)
-      if (runtime.finalizePromise) {
-        await runtime.finalizePromise.catch(() => undefined)
-      }
-      if (runtime.currentTurn) {
-        const turn = runtime.currentTurn
-        runtime.currentTurn = null
-        await this.changeTracker.discardBaseline(turn.baseline)
-      }
-      this.runtimes.delete(runtime.record.id)
-      this.emit({ type: 'session_removed', sessionId: runtime.record.id })
+      await this.withSessionLock(runtime.record.id, async () => {
+        this.clearCancelEscalation(runtime)
+        await this.disposeRuntime(runtime)
+        if (runtime.finalizePromise) {
+          await runtime.finalizePromise.catch(() => undefined)
+        }
+        if (runtime.currentTurn) {
+          const turn = runtime.currentTurn
+          runtime.currentTurn = null
+          await this.changeTracker.discardBaseline(turn.baseline)
+          this.activeSnapshotTurns.delete(turn.turnId)
+        }
+        this.runtimes.delete(runtime.record.id)
+        this.emit({ type: 'session_removed', sessionId: runtime.record.id })
+      })
     }
 
     for (const record of this.deps.repository.listSessions(projectId)) {
@@ -586,26 +748,47 @@ export class ChatService {
   }
 
   async shutdown(): Promise<void> {
+    this.shuttingDown = true
     const active = [...this.runtimes.values()]
     this.runtimes.clear()
-    for (const runtime of active) {
-      await this.disposeRuntime(runtime)
-      await this.finalizeTurn(runtime).catch((error: unknown) => {
-        this.deps.logger.warn('Failed to finalize turn changes during shutdown', {
-          sessionId: runtime.record.id,
-          error: error instanceof Error ? error.message : String(error)
-        })
+    await Promise.all(
+      active.map(async (runtime) => {
+        this.clearCancelEscalation(runtime)
+        try {
+          await this.withTimeout(
+            (async () => {
+              await this.disposeRuntime(runtime)
+              await this.finalizeTurn(runtime).catch((error: unknown) => {
+                this.deps.logger.warn('Failed to finalize turn changes during shutdown', {
+                  sessionId: runtime.record.id,
+                  error: error instanceof Error ? error.message : String(error)
+                })
+              })
+            })(),
+            this.shutdownTimeoutMs,
+            'Timed out closing chat agent process.'
+          )
+        } catch (error) {
+          this.deps.logger.warn('Chat runtime shutdown did not finish cleanly', {
+            sessionId: runtime.record.id,
+            error: error instanceof Error ? error.message : String(error)
+          })
+          await this.deps.supervisor
+            .terminate(`chat-${runtime.record.id}`)
+            .catch(() => undefined)
+        }
       })
-    }
+    )
     this.pendingPermissions.clear()
   }
 
   private createRuntime(record: StoredChatSession, parts: TimelinePart[]): RuntimeSession {
     const maxSeq = parts.reduce((max, part) => Math.max(max, part.seq), 0)
+    const nextSeqFromDatabase = this.deps.repository.getNextSeq(record.id)
     return {
       record: { ...record },
       parts,
-      nextSeq: maxSeq + 1,
+      nextSeq: Math.max(maxSeq + 1, nextSeqFromDatabase),
       state: 'ready',
       client: null,
       acpSessionId: null,
@@ -619,7 +802,9 @@ export class ChatService {
       toolParts: new Map(),
       busy: false,
       currentTurn: null,
-      finalizePromise: null
+      finalizePromise: null,
+      cancelTimer: null,
+      closingClient: null
     }
   }
 
@@ -675,9 +860,9 @@ export class ChatService {
     try {
       this.deps.repository.upsertPart(part)
     } catch (error) {
-      this.deps.logger.warn('Failed to persist timeline part', {
+      this.deps.logger.error('Failed to persist timeline part', error, {
         sessionId: part.sessionId,
-        error: error instanceof Error ? error.message : String(error)
+        partId: part.id
       })
     }
   }
@@ -714,15 +899,34 @@ export class ChatService {
     }
     const dirty = [...runtime.dirtyParts]
     runtime.dirtyParts.clear()
+    const parts: TimelinePart[] = []
     for (const partId of dirty) {
       const part = runtime.parts.find((candidate) => candidate.id === partId)
       if (part) {
-        this.persistPart(part)
+        parts.push(part)
       }
+    }
+    if (parts.length === 0) {
+      return
+    }
+    try {
+      this.deps.repository.upsertPartsBatch(parts)
+    } catch (error) {
+      for (const part of parts) {
+        runtime.dirtyParts.add(part.id)
+      }
+      this.deps.logger.error('Failed to flush chat timeline parts', error, {
+        sessionId: runtime.record.id,
+        partCount: parts.length
+      })
     }
   }
 
-  private async ensureConnected(runtime: RuntimeSession, projectPath: string): Promise<void> {
+  private async ensureConnected(
+    runtime: RuntimeSession,
+    projectPath: string,
+    options: { resumeSessionId?: string | null } = {}
+  ): Promise<void> {
     if (runtime.client?.isConnected && runtime.acpSessionId) {
       return
     }
@@ -736,6 +940,9 @@ export class ChatService {
       } catch {
         // Ignore cleanup errors for a stale connection.
       }
+      if (runtime.closed || this.shuttingDown) {
+        throw new Error('This chat was closed while connecting to the agent.')
+      }
     }
 
     const agentId = resolveAgentId(runtime.record)
@@ -744,8 +951,18 @@ export class ChatService {
       agentId,
       this.deps.settingsService.getAgentOverridePath(agentId)
     )
+    if (runtime.closed || this.shuttingDown) {
+      throw new Error('This chat was closed while connecting to the agent.')
+    }
     if (detection.status !== 'ready' || !detection.commandPath) {
       throw new Error(detection.message ?? `${provider.name} is not available.`)
+    }
+
+    // Clear any lingering wrapper process (for example a Windows .cmd host
+    // that outlived its agent child) before reusing the per-session process id.
+    await this.deps.supervisor.terminate(`chat-${runtime.record.id}`).catch(() => undefined)
+    if (runtime.closed || this.shuttingDown) {
+      throw new Error('This chat was closed while connecting to the agent.')
     }
 
     runtime.state = 'starting'
@@ -769,16 +986,71 @@ export class ChatService {
     })
     runtime.client = client
 
+    const assertStillActive = (): void => {
+      if (runtime.closed || this.shuttingDown) {
+        throw new Error('This chat was closed while connecting to the agent.')
+      }
+    }
+
     try {
       const initialize = await client.initialize({ timeoutMs: 20_000 })
+      assertStillActive()
       const authMethodId = pickAutoAuthenticateMethod(provider, initialize.authMethods)
       if (authMethodId) {
         await client.authenticate(authMethodId, { timeoutMs: 20_000 })
+        assertStillActive()
       }
-      const session = await client.createSession(projectPath, [], { timeoutMs: 20_000 })
-      runtime.acpSessionId = session.sessionId
-      runtime.record.acpSessionId = session.sessionId
-      this.deps.repository.updateAcpSessionId(runtime.record.id, session.sessionId)
+
+      const resumeSessionId = options.resumeSessionId ?? null
+      let sessionId: string | null = null
+      if (resumeSessionId) {
+        const capabilities = initialize.agentCapabilities
+        const sessionCapabilities = capabilities?.sessionCapabilities as
+          | { resume?: unknown }
+          | null
+          | undefined
+        if (capabilities?.loadSession) {
+          try {
+            await client.loadSession(resumeSessionId, projectPath, [], {
+              timeoutMs: SESSION_RESTORE_TIMEOUT_MS
+            })
+            assertStillActive()
+            sessionId = resumeSessionId
+          } catch (error) {
+            assertStillActive()
+            this.deps.logger.warn('Could not load ACP session; trying another option', {
+              sessionId: runtime.record.id,
+              error: error instanceof Error ? error.message : String(error)
+            })
+          }
+        }
+        if (!sessionId && sessionCapabilities?.resume) {
+          try {
+            await client.resumeSession(resumeSessionId, projectPath, [], {
+              timeoutMs: SESSION_RESTORE_TIMEOUT_MS
+            })
+            assertStillActive()
+            sessionId = resumeSessionId
+          } catch (error) {
+            assertStillActive()
+            this.deps.logger.warn('Could not resume ACP session; starting a fresh session', {
+              sessionId: runtime.record.id,
+              error: error instanceof Error ? error.message : String(error)
+            })
+          }
+        }
+        assertStillActive()
+      }
+
+      if (!sessionId) {
+        const session = await client.createSession(projectPath, [], { timeoutMs: 20_000 })
+        assertStillActive()
+        sessionId = session.sessionId
+      }
+
+      runtime.acpSessionId = sessionId
+      runtime.record.acpSessionId = sessionId
+      this.deps.repository.updateAcpSessionId(runtime.record.id, sessionId)
       runtime.state = 'ready'
     } catch (error) {
       runtime.client = null
@@ -788,10 +1060,13 @@ export class ChatService {
       } catch {
         // Ignore cleanup errors for a failed connection.
       }
-      if (!runtime.closed) {
+      if (!runtime.closed && !this.shuttingDown) {
         runtime.state = 'ready'
         runtime.error = null
         this.emitSession(runtime)
+      }
+      if (runtime.closed || this.shuttingDown) {
+        throw new Error('This chat was closed while connecting to the agent.')
       }
       const raw = error instanceof Error ? error.message : String(error)
       throw new Error(
@@ -801,11 +1076,16 @@ export class ChatService {
   }
 
   private async handlePromptFinished(runtime: RuntimeSession, result: PromptResponse): Promise<void> {
+    this.clearCancelEscalation(runtime)
     if (runtime.closed || this.runtimes.get(runtime.record.id) !== runtime) {
       return
     }
 
     this.settleAllPendingPermissions(runtime)
+    this.settleRunningTools(
+      runtime,
+      result.stopReason === 'cancelled' ? 'cancelled' : 'failed'
+    )
     this.flushRuntime(runtime)
     await this.finalizeTurn(runtime)
 
@@ -828,15 +1108,17 @@ export class ChatService {
   }
 
   private async handlePromptError(runtime: RuntimeSession, error: unknown): Promise<void> {
+    this.clearCancelEscalation(runtime)
     if (runtime.closed || this.runtimes.get(runtime.record.id) !== runtime) {
       return
     }
 
+    const wasCancelled = runtime.cancelRequested
     this.settleAllPendingPermissions(runtime)
-    this.flushRuntime(runtime)
-
     const provider = this.deps.agents.getProvider(resolveAgentId(runtime.record))
     const info = describeAgentError(error, provider.name)
+    this.settleRunningTools(runtime, wasCancelled ? 'cancelled' : 'failed')
+    this.flushRuntime(runtime)
     await this.finalizeTurn(runtime)
 
     if (runtime.closed || this.runtimes.get(runtime.record.id) !== runtime) {
@@ -845,6 +1127,28 @@ export class ChatService {
 
     runtime.running = false
     runtime.cancelRequested = false
+
+    if (wasCancelled) {
+      if (runtime.closingClient) {
+        await runtime.closingClient.catch(() => undefined)
+        if (runtime.closed || this.runtimes.get(runtime.record.id) !== runtime) {
+          return
+        }
+      }
+      if (!runtime.client?.isConnected) {
+        runtime.client = null
+        runtime.acpSessionId = null
+      }
+      runtime.error = null
+      runtime.state = 'ready'
+      const now = new Date().toISOString()
+      runtime.record.updatedAt = now
+      this.deps.repository.touchSession(runtime.record.id, now)
+      this.emitSession(runtime)
+      this.deps.logger.info('Chat turn cancelled', { sessionId: runtime.record.id })
+      return
+    }
+
     runtime.error = info.message
     runtime.state = runtime.client?.isConnected ? 'ready' : 'error'
 
@@ -878,10 +1182,12 @@ export class ChatService {
       return
     }
 
+    this.clearCancelEscalation(runtime)
+    const safeReason = redactText(reason)
     this.settleAllPendingPermissions(runtime)
     runtime.client = null
     runtime.acpSessionId = null
-    runtime.error = reason
+    runtime.error = safeReason
 
     if (runtime.running) {
       // The prompt promise will reject because its connection closed; let
@@ -897,7 +1203,7 @@ export class ChatService {
       sessionId: runtime.record.id,
       seq: runtime.nextSeq++,
       kind: 'error',
-      message: reason,
+      message: safeReason,
       hint: 'The agent process stopped unexpectedly. Start a new chat to continue.',
       createdAt: now,
       updatedAt: now
@@ -908,7 +1214,7 @@ export class ChatService {
     this.emitSession(runtime)
     this.deps.logger.warn('Agent process disconnected', {
       sessionId: runtime.record.id,
-      reason
+      reason: safeReason
     })
   }
 
@@ -948,6 +1254,7 @@ export class ChatService {
       changes = await this.changeTracker.finalizeTurn(turn.baseline)
     } catch (error) {
       await this.changeTracker.discardBaseline(turn.baseline)
+      this.activeSnapshotTurns.delete(turn.turnId)
       const now = new Date().toISOString()
       const message = `Could not track file changes for this turn: ${redactText(
         error instanceof Error ? error.message : String(error)
@@ -968,6 +1275,7 @@ export class ChatService {
 
     if (!changes) {
       await this.changeTracker.discardBaseline(turn.baseline)
+      this.activeSnapshotTurns.delete(turn.turnId)
       return
     }
 
@@ -979,7 +1287,7 @@ export class ChatService {
       kind: 'changes',
       turnId: turn.turnId,
       snapshotDir: turn.baseline.snapshotDir,
-      files: changes.files,
+      files: changes.files.map((file) => ({ ...file, diff: redactText(file.diff) })),
       createdAt: now,
       updatedAt: now
     }
@@ -988,8 +1296,11 @@ export class ChatService {
 
   private async cleanupSnapshotsForParts(parts: TimelinePart[]): Promise<void> {
     for (const part of parts) {
-      if (part.kind === 'changes' && part.snapshotDir) {
-        await this.changeTracker.removeSnapshotDir(part.snapshotDir)
+      if (part.kind === 'changes') {
+        if (part.snapshotDir) {
+          await this.changeTracker.removeSnapshotDir(part.snapshotDir)
+        }
+        this.activeSnapshotTurns.delete(part.turnId)
       }
     }
   }
@@ -1099,20 +1410,31 @@ export class ChatService {
     if (update.status !== undefined && update.status !== null) {
       part.status = update.status
     }
-    if (update.rawInput !== undefined) {
-      part.rawInputPreview = previewValue(update.rawInput)
+    const nextRawInput =
+      update.rawInput !== undefined ? previewValue(update.rawInput) : null
+    if (nextRawInput) {
+      part.rawInputPreview = nextRawInput
     }
-    if (update.rawOutput !== undefined) {
-      part.rawOutputPreview = previewValue(update.rawOutput)
+    const nextRawOutput =
+      update.rawOutput !== undefined ? previewValue(update.rawOutput) : null
+    if (nextRawOutput) {
+      part.rawOutputPreview = nextRawOutput
     }
-    if (update.content !== undefined && update.content !== null) {
-      part.contentText = extractToolContentText(update.content)
+    const nextContent =
+      update.content !== undefined && update.content !== null
+        ? extractToolContentText(update.content)
+        : null
+    if (nextContent) {
+      part.contentText = nextContent
     }
     if (update.locations !== undefined && update.locations !== null) {
-      part.locations = extractToolLocations(update.locations)
+      const nextLocations = extractToolLocations(update.locations)
+      if (nextLocations.length > 0) {
+        part.locations = nextLocations
+      }
     }
     part.updatedAt = now
-    this.persistPart(part)
+    this.markPartDirty(runtime, part.id)
     this.emit({
       type: 'part_updated',
       sessionId: runtime.record.id,
@@ -1126,7 +1448,14 @@ export class ChatService {
     signal: AbortSignal
   ): Promise<RequestPermissionResponse> {
     return new Promise<RequestPermissionResponse>((resolve) => {
-      if (runtime.closed) {
+      if (
+        runtime.closed ||
+        this.shuttingDown ||
+        runtime.cancelRequested ||
+        !runtime.running ||
+        (runtime.acpSessionId !== null && request.sessionId !== runtime.acpSessionId) ||
+        signal.aborted
+      ) {
         resolve({ outcome: { outcome: 'cancelled' } })
         return
       }
@@ -1245,14 +1574,208 @@ export class ChatService {
     }
   }
 
+  private assertNotShuttingDown(): void {
+    if (this.shuttingDown) {
+      throw new Error('Placewright is shutting down.')
+    }
+  }
+
+  private async withSessionLock<T>(
+    sessionId: string,
+    operation: () => Promise<T>
+  ): Promise<T> {
+    const previous = this.sessionLocks.get(sessionId) ?? Promise.resolve()
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const tail = previous.catch(() => undefined).then(() => gate)
+    this.sessionLocks.set(sessionId, tail)
+    await previous.catch(() => undefined)
+    try {
+      return await operation()
+    } finally {
+      release()
+      if (this.sessionLocks.get(sessionId) === tail) {
+        this.sessionLocks.delete(sessionId)
+      }
+    }
+  }
+
+  private withTimeout<T>(promise: Promise<T>, timeoutMs: number, message: string): Promise<T> {
+    return new Promise<T>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error(message)), timeoutMs)
+      timer.unref?.()
+      promise.then(
+        (value) => {
+          clearTimeout(timer)
+          resolve(value)
+        },
+        (error: unknown) => {
+          clearTimeout(timer)
+          reject(error)
+        }
+      )
+    })
+  }
+
+  private clearCancelEscalation(runtime: RuntimeSession): void {
+    if (runtime.cancelTimer) {
+      clearTimeout(runtime.cancelTimer)
+      runtime.cancelTimer = null
+    }
+  }
+
+  private scheduleCancelEscalation(runtime: RuntimeSession): void {
+    this.clearCancelEscalation(runtime)
+    runtime.cancelTimer = setTimeout(() => {
+      runtime.cancelTimer = null
+      this.escalateCancel(runtime)
+    }, this.cancelGraceMs)
+    runtime.cancelTimer.unref?.()
+  }
+
+  private escalateCancel(runtime: RuntimeSession): void {
+    this.clearCancelEscalation(runtime)
+    if (runtime.closed || !runtime.running) {
+      return
+    }
+
+    this.deps.logger.warn('Agent did not finish cancelling; closing the stuck connection', {
+      sessionId: runtime.record.id
+    })
+    this.settleAllPendingPermissions(runtime)
+    this.settleRunningTools(runtime, 'cancelled')
+
+    const client = runtime.client
+    runtime.client = null
+    runtime.acpSessionId = null
+    if (client) {
+      const closePromise = client.close().catch((error: unknown) => {
+        this.deps.logger.warn('Failed to close stuck agent client', {
+          sessionId: runtime.record.id,
+          error: error instanceof Error ? error.message : String(error)
+        })
+      })
+      runtime.closingClient = closePromise
+      void closePromise.finally(() => {
+        if (runtime.closingClient === closePromise) {
+          runtime.closingClient = null
+        }
+      })
+    } else {
+      void this.handlePromptError(runtime, new Error('Agent cancellation timed out.')).catch(
+        (error: unknown) => {
+          this.deps.logger.error('Failed to finish cancelled turn', error, {
+            sessionId: runtime.record.id
+          })
+        }
+      )
+    }
+  }
+
+  private settleRunningTools(
+    runtime: RuntimeSession,
+    terminalStatus: 'cancelled' | 'failed'
+  ): void {
+    const now = new Date().toISOString()
+    for (const part of runtime.toolParts.values()) {
+      if (part.status !== 'pending' && part.status !== 'in_progress') {
+        continue
+      }
+      part.status = terminalStatus
+      part.updatedAt = now
+      this.markPartDirty(runtime, part.id)
+      this.emit({
+        type: 'part_updated',
+        sessionId: runtime.record.id,
+        part: structuredClone(part)
+      })
+    }
+  }
+
+  async restartSession(sessionId: string): Promise<ChatSessionDetail> {
+    this.assertNotShuttingDown()
+    return this.withSessionLock(sessionId, async () => {
+      this.assertNotShuttingDown()
+      let runtime = this.runtimes.get(sessionId)
+      let createdFromDetached = false
+      if (!runtime) {
+        const record = this.deps.repository.findSession(sessionId)
+        if (!record) {
+          throw new Error('Chat session not found.')
+        }
+        runtime = this.createRuntime(record, this.deps.repository.listParts(sessionId))
+        this.runtimes.set(sessionId, runtime)
+        createdFromDetached = true
+      }
+
+      if (runtime.closed) {
+        throw new Error('This chat is closed. Start a new chat to continue.')
+      }
+      if (
+        runtime.running ||
+        runtime.busy ||
+        runtime.state === 'starting' ||
+        runtime.state === 'cancelling'
+      ) {
+        throw new Error('The agent is already working on this chat.')
+      }
+
+      const project = this.deps.projectService.findById(runtime.record.projectId)
+      if (!project) {
+        throw new Error('Project not found.')
+      }
+      if (!project.exists) {
+        throw new Error(`Project folder not found: ${project.path}`)
+      }
+
+      const previousAcpSessionId = runtime.acpSessionId ?? runtime.record.acpSessionId
+      this.clearCancelEscalation(runtime)
+      const staleClient = runtime.client
+      runtime.client = null
+      runtime.acpSessionId = null
+      runtime.error = null
+      if (staleClient) {
+        try {
+          await staleClient.close()
+        } catch {
+          // Ignore cleanup errors for a dead client.
+        }
+      }
+      if (runtime.closingClient) {
+        await runtime.closingClient.catch(() => undefined)
+      }
+
+      try {
+        await this.ensureConnected(runtime, project.path, {
+          resumeSessionId: previousAcpSessionId ?? null
+        })
+        return this.detailFromRuntime(runtime)
+      } catch (error) {
+        if (createdFromDetached) {
+          this.runtimes.delete(sessionId)
+          this.emit({ type: 'session_updated', session: this.detachedSummary(runtime.record) })
+        } else if (!runtime.closed) {
+          runtime.state = 'error'
+          runtime.error = redactText(error instanceof Error ? error.message : String(error))
+          this.emitSession(runtime)
+        }
+        throw error
+      }
+    })
+  }
+
   private async disposeRuntime(runtime: RuntimeSession): Promise<void> {
     if (runtime.closed) {
       return
     }
+    this.clearCancelEscalation(runtime)
     runtime.closed = true
     runtime.running = false
     runtime.cancelRequested = false
 
+    this.settleRunningTools(runtime, 'cancelled')
     this.settleAllPendingPermissions(runtime)
     this.flushRuntime(runtime)
 
@@ -1269,6 +1792,10 @@ export class ChatService {
           error: error instanceof Error ? error.message : String(error)
         })
       }
+    }
+    if (runtime.closingClient) {
+      await runtime.closingClient.catch(() => undefined)
+      runtime.closingClient = null
     }
 
     runtime.state = 'detached'

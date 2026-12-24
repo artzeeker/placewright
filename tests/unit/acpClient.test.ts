@@ -3,8 +3,9 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import type { AgentCapabilities } from '@agentclientprotocol/sdk'
 import { AcpClient } from '../../src/main/acp/acpClient'
-import { probeAcpConnection } from '../../src/main/acp/probeAcp'
+import { probeAcpConnection, summarizeCapabilities } from '../../src/main/acp/probeAcp'
 import { ProcessSupervisor } from '../../src/main/process/processSupervisor'
 
 const mockScript = fileURLToPath(new URL('../fixtures/mock-acp-agent.mjs', import.meta.url))
@@ -38,6 +39,43 @@ describe('AcpClient with a mock ACP agent', () => {
     await supervisor.terminateAll()
     rmSync(tempRoot, { recursive: true, force: true })
   })
+
+  function writeMockAgent(name: string, source: string): string {
+    const scriptPath = path.join(tempRoot, `${name}.mjs`)
+    writeFileSync(scriptPath, source)
+    if (process.platform === 'win32') {
+      const launcherPath = path.join(tempRoot, `${name}.cmd`)
+      writeFileSync(launcherPath, `@echo off\r\n"${process.execPath}" "${scriptPath}" %*\r\n`)
+      return launcherPath
+    }
+    const launcherPath = path.join(tempRoot, `${name}.sh`)
+    writeFileSync(launcherPath, `#!/bin/sh\nexec "${process.execPath}" "${scriptPath}" "$@"\n`)
+    chmodSync(launcherPath, 0o755)
+    return launcherPath
+  }
+
+  const basicAgentBody = `
+process.stdin.setEncoding('utf8')
+let buffer = ''
+function send(message) {
+  process.stdout.write(JSON.stringify(message) + '\\n')
+}
+function respondInitialize(message) {
+  send({
+    jsonrpc: '2.0',
+    id: message.id,
+    result: {
+      protocolVersion: 1,
+      agentInfo: { name: 'Test Agent', version: '1.0.0' },
+      agentCapabilities: {},
+      authMethods: []
+    }
+  })
+}
+function respondNewSession(message) {
+  send({ jsonrpc: '2.0', id: message.id, result: { sessionId: 'test-session' } })
+}
+`
 
   it('initializes, creates a session, streams updates, and handles permission allow', async () => {
     const updates: unknown[] = []
@@ -208,5 +246,232 @@ describe('AcpClient with a mock ACP agent', () => {
     expect(result.ok).toBe(false)
     expect(result.sessionCreated).toBe(false)
     expect(result.error).toBeTruthy()
+  })
+
+  it('line-buffers stderr before redacting secrets split across chunks and flushes remainders on close', async () => {
+    const splitLauncher = writeMockAgent(
+      'split-stderr',
+      `${basicAgentBody}
+process.stderr.write('Bearer sec')
+setTimeout(() => {
+  process.stderr.write('ret-token\\n')
+}, 40)
+process.stdin.on('data', (chunk) => {
+  buffer += chunk
+  let index
+  while ((index = buffer.indexOf('\\n')) >= 0) {
+    const line = buffer.slice(0, index).trim()
+    buffer = buffer.slice(index + 1)
+    if (!line) continue
+    const message = JSON.parse(line)
+    if (message.method === 'initialize') respondInitialize(message)
+    if (message.method === 'session/new') respondNewSession(message)
+  }
+})
+`
+    )
+    const stderrLines: string[] = []
+    const client = new AcpClient({
+      processId: 'split-stderr-client',
+      commandPath: splitLauncher,
+      cwd,
+      supervisor,
+      onStderr: (line) => stderrLines.push(line)
+    })
+
+    try {
+      await client.initialize({ timeoutMs: 5000 })
+      await expect
+        .poll(() => stderrLines.length, { timeout: 3000 })
+        .toBeGreaterThan(0)
+      expect(stderrLines).toContain('Bearer [redacted]')
+      expect(stderrLines.join('\n')).not.toContain('secret-token')
+    } finally {
+      await client.close()
+    }
+
+    const remainderLauncher = writeMockAgent(
+      'remainder-stderr',
+      `${basicAgentBody}
+process.stderr.write('sk-abcdefghijklmnop')
+process.stdin.on('data', (chunk) => {
+  buffer += chunk
+  let index
+  while ((index = buffer.indexOf('\\n')) >= 0) {
+    const line = buffer.slice(0, index).trim()
+    buffer = buffer.slice(index + 1)
+    if (!line) continue
+    const message = JSON.parse(line)
+    if (message.method === 'initialize') respondInitialize(message)
+  }
+})
+`
+    )
+    const remainderLines: string[] = []
+    const remainderClient = new AcpClient({
+      processId: 'remainder-stderr-client',
+      commandPath: remainderLauncher,
+      cwd,
+      supervisor,
+      onStderr: (line) => remainderLines.push(line)
+    })
+    try {
+      await remainderClient.initialize({ timeoutMs: 5000 })
+    } finally {
+      await remainderClient.close()
+    }
+    expect(remainderLines.join('\n')).toContain('[redacted-key]')
+    expect(remainderLines.join('\n')).not.toContain('abcdefghijklmnop')
+  })
+
+  it('rejects an in-flight prompt when the agent process exits even if stdout stays open', async () => {
+    const launcher = writeMockAgent(
+      'grandchild-stdout',
+      `import { spawn } from 'node:child_process'
+if (process.env.PLACEWRIGHT_HOLD_STDOUT !== '1') {
+  spawn(process.execPath, ['-e', 'setTimeout(() => process.exit(0), 900)'], {
+    stdio: ['ignore', 'inherit', 'ignore'],
+    windowsHide: true,
+    env: { ...process.env, PLACEWRIGHT_HOLD_STDOUT: '1' }
+  })
+}
+process.stdin.setEncoding('utf8')
+let buffer = ''
+function send(message) {
+  process.stdout.write(JSON.stringify(message) + '\\n')
+}
+process.stdin.on('data', (chunk) => {
+  buffer += chunk
+  let index
+  while ((index = buffer.indexOf('\\n')) >= 0) {
+    const line = buffer.slice(0, index).trim()
+    buffer = buffer.slice(index + 1)
+    if (!line) continue
+    const message = JSON.parse(line)
+    if (message.method === 'initialize') {
+      send({
+        jsonrpc: '2.0',
+        id: message.id,
+        result: {
+          protocolVersion: 1,
+          agentInfo: { name: 'Grandchild Agent', version: '1.0.0' },
+          agentCapabilities: {},
+          authMethods: []
+        }
+      })
+    } else if (message.method === 'session/new') {
+      send({ jsonrpc: '2.0', id: message.id, result: { sessionId: 'grandchild-session' } })
+    } else if (message.method === 'session/prompt') {
+      process.exit(0)
+    }
+  }
+})
+`
+    )
+    const closedReasons: string[] = []
+    const client = new AcpClient({
+      processId: 'grandchild-client',
+      commandPath: launcher,
+      cwd,
+      supervisor,
+      onClosed: (reason) => closedReasons.push(reason)
+    })
+    try {
+      await client.initialize({ timeoutMs: 5000 })
+      const session = await client.createSession(cwd, [], { timeoutMs: 5000 })
+      const startedAt = Date.now()
+      await expect(
+        client.prompt(session.sessionId, 'hang', { timeoutMs: 5000 })
+      ).rejects.toThrow(/exited|closed|connection/i)
+      expect(Date.now() - startedAt).toBeLessThan(2500)
+      expect(client.isConnected).toBe(false)
+      await expect.poll(() => closedReasons.length, { timeout: 2000 }).toBeGreaterThan(0)
+    } finally {
+      await client.close()
+    }
+  })
+
+  it('uses one deadline across probe initialize, authenticate, and session creation', async () => {
+    const launcher = writeMockAgent(
+      'slow-probe',
+      `process.stdin.setEncoding('utf8')
+let buffer = ''
+const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+function send(message) {
+  process.stdout.write(JSON.stringify(message) + '\\n')
+}
+process.stdin.on('data', (chunk) => {
+  buffer += chunk
+  let index
+  while ((index = buffer.indexOf('\\n')) >= 0) {
+    const line = buffer.slice(0, index).trim()
+    buffer = buffer.slice(index + 1)
+    if (!line) continue
+    const message = JSON.parse(line)
+    void (async () => {
+      if (message.method === 'initialize') {
+        await delay(80)
+        send({
+          jsonrpc: '2.0',
+          id: message.id,
+          result: {
+            protocolVersion: 1,
+            agentInfo: { name: 'Slow Agent', version: '1.0.0' },
+            agentCapabilities: {},
+            authMethods: []
+          }
+        })
+      } else if (message.method === 'session/new') {
+        await delay(80)
+        send({ jsonrpc: '2.0', id: message.id, result: { sessionId: 'slow-session' } })
+      }
+    })()
+  }
+})
+`
+    )
+
+    const result = await probeAcpConnection({
+      commandPath: launcher,
+      cwd,
+      supervisor,
+      timeoutMs: 140
+    })
+
+    expect(result.ok).toBe(false)
+    expect(result.error).toMatch(/timed? ?out|abort/i)
+    expect(result.durationMs).toBeLessThan(350)
+    expect(supervisor.list()).toHaveLength(0)
+  })
+
+  it('includes redacted stderr diagnostics in probe failures', async () => {
+    const launcher = writeMockAgent(
+      'stderr-fail',
+      `process.stderr.write('Bearer super-secret-token\\n')
+setTimeout(() => process.exit(1), 40)
+process.stdin.resume()
+`
+    )
+    const result = await probeAcpConnection({
+      commandPath: launcher,
+      cwd,
+      supervisor,
+      timeoutMs: 3000
+    })
+
+    expect(result.ok).toBe(false)
+    expect(result.error).toMatch(/Agent stderr:/i)
+    expect(result.error).toContain('Bearer [redacted]')
+    expect(result.error).not.toContain('super-secret-token')
+  })
+
+  it('summarizes the fork session capability when advertised', () => {
+    const capabilities = {
+      loadSession: true,
+      sessionCapabilities: { resume: {}, fork: {} }
+    } as unknown as AgentCapabilities
+    expect(summarizeCapabilities(capabilities)).toEqual(
+      expect.arrayContaining(['Session load', 'Session resume', 'Session fork'])
+    )
   })
 })
