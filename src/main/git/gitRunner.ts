@@ -1,7 +1,10 @@
-import { spawn } from 'node:child_process'
+import { spawn, type ChildProcess } from 'node:child_process'
 import { existsSync, statSync } from 'node:fs'
 import path from 'node:path'
-import { buildCommandInvocation } from '../process/command'
+import {
+  buildCommandInvocation,
+  type CommandInvocation
+} from '../process/command'
 
 export interface ExecOptions {
   cwd?: string
@@ -17,6 +20,61 @@ export interface ExecResult {
   stderr: string
   timedOut: boolean
   outputTruncated: boolean
+  stdoutTruncated: boolean
+  stderrTruncated: boolean
+}
+
+const GIT_PATH_ENV = 'PLACEWRIGHT_GIT_PATH'
+const GH_PATH_ENV = 'PLACEWRIGHT_GH_PATH'
+const HARD_TIMEOUT_FALLBACK_MS = 2000
+const ACTIVE_PROCESS_SHUTDOWN_TIMEOUT_MS = 1500
+
+interface ActiveProcessHandle {
+  terminate: () => void
+  forceFinish: () => void
+  done: Promise<void>
+}
+
+const activeProcesses = new Set<ActiveProcessHandle>()
+
+/**
+ * Terminates any in-flight `git`/`gh` child processes (used on app quit).
+ * Children are killed as process trees on Windows and the returned promise
+ * settles once they exit or a short grace period elapses.
+ */
+export async function terminateActiveExecProcesses(
+  timeoutMs: number = ACTIVE_PROCESS_SHUTDOWN_TIMEOUT_MS
+): Promise<void> {
+  const handles = [...activeProcesses]
+  if (handles.length === 0) {
+    return
+  }
+  for (const handle of handles) {
+    try {
+      handle.terminate()
+    } catch {
+      // Ignore termination failures; fallback below forces settlement.
+    }
+  }
+
+  let timer: NodeJS.Timeout | null = null
+  const allDone = Promise.all(
+    handles.map((handle) => handle.done.catch(() => undefined))
+  ).then(() => undefined)
+  const timedOut = new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, timeoutMs)
+  })
+  await Promise.race([allDone, timedOut])
+  if (timer) {
+    clearTimeout(timer)
+  }
+  for (const handle of handles) {
+    try {
+      handle.forceFinish()
+    } catch {
+      // Ignore forced settlement failures.
+    }
+  }
 }
 
 function envValue(env: NodeJS.ProcessEnv, name: string): string | undefined {
@@ -40,7 +98,7 @@ function isFile(candidate: string): boolean {
   }
 }
 
-function findOnPath(
+function findNamesOnPath(
   env: NodeJS.ProcessEnv,
   platform: NodeJS.Platform,
   names: string[]
@@ -63,6 +121,24 @@ function findOnPath(
   return null
 }
 
+/**
+ * Searches PATH in passes. On Windows, `.exe` candidates are resolved before
+ * script shims (`.cmd`/`.bat`), which would otherwise run through cmd.exe.
+ */
+function findOnPath(
+  env: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform,
+  nameGroups: string[][]
+): string | null {
+  for (const names of nameGroups) {
+    const found = findNamesOnPath(env, platform, names)
+    if (found) {
+      return found
+    }
+  }
+  return null
+}
+
 function findInDirs(directories: string[], relativeCandidates: string[]): string | null {
   for (const directory of directories) {
     if (!directory) continue
@@ -76,19 +152,36 @@ function findInDirs(directories: string[], relativeCandidates: string[]): string
   return null
 }
 
+function resolveOverridePath(
+  env: NodeJS.ProcessEnv,
+  envName: string,
+  explicitPath?: string | null
+): string | null {
+  const explicit = explicitPath?.trim()
+  if (explicit) {
+    return path.resolve(explicit)
+  }
+  const fromEnv = envValue(env, envName)?.trim()
+  if (fromEnv) {
+    return path.resolve(fromEnv)
+  }
+  return null
+}
+
 export function resolveGitExecutable(
   env: NodeJS.ProcessEnv = process.env,
   platform: NodeJS.Platform = process.platform,
   explicitPath?: string | null
 ): string | null {
-  if (explicitPath && explicitPath.trim()) {
-    return path.resolve(explicitPath.trim())
+  const override = resolveOverridePath(env, GIT_PATH_ENV, explicitPath)
+  if (override) {
+    return override
   }
-  const names =
+  const nameGroups =
     platform === 'win32'
-      ? ['git.exe', 'git.cmd', 'git.bat', 'git']
-      : ['git']
-  const onPath = findOnPath(env, platform, names)
+      ? [['git.exe'], ['git.cmd', 'git.bat', 'git']]
+      : [['git']]
+  const onPath = findOnPath(env, platform, nameGroups)
   if (onPath) {
     return onPath
   }
@@ -114,12 +207,15 @@ export function resolveGhExecutable(
   platform: NodeJS.Platform = process.platform,
   explicitPath?: string | null
 ): string | null {
-  if (explicitPath && explicitPath.trim()) {
-    return path.resolve(explicitPath.trim())
+  const override = resolveOverridePath(env, GH_PATH_ENV, explicitPath)
+  if (override) {
+    return override
   }
-  const names =
-    platform === 'win32' ? ['gh.exe', 'gh.cmd', 'gh.bat', 'gh'] : ['gh']
-  const onPath = findOnPath(env, platform, names)
+  const nameGroups =
+    platform === 'win32'
+      ? [['gh.exe'], ['gh.cmd', 'gh.bat', 'gh']]
+      : [['gh']]
+  const onPath = findOnPath(env, platform, nameGroups)
   if (onPath) {
     return onPath
   }
@@ -138,9 +234,36 @@ export function resolveGhExecutable(
 }
 
 /**
+ * Copies the environment and normalizes Windows' case-insensitive keys:
+ * duplicate spellings collapse to a single entry and ELECTRON_RUN_AS_NODE is
+ * always removed so child Electron processes cannot behave as Node by accident.
+ */
+function prepareEnvironment(
+  source: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform
+): NodeJS.ProcessEnv {
+  const result: NodeJS.ProcessEnv = {}
+  const seen = new Map<string, string>()
+  for (const [key, value] of Object.entries(source)) {
+    if (value === undefined) continue
+    const lower = key.toLowerCase()
+    if (lower === 'electron_run_as_node') continue
+    if (platform === 'win32') {
+      const previous = seen.get(lower)
+      if (previous !== undefined && previous !== key) {
+        delete result[previous]
+      }
+      seen.set(lower, key)
+    }
+    result[key] = value
+  }
+  return result
+}
+
+/**
  * Runs an executable directly (never through a shell) with piped stdio,
  * bounded output capture, optional stdin, and a timeout that terminates the
- * child process. Git and gh invocations pass explicit argument arrays.
+ * child process tree with a hard fallback so timeouts can never hang.
  */
 export function execFileCapture(
   commandPath: string,
@@ -153,28 +276,44 @@ export function execFileCapture(
   return new Promise((resolve) => {
     let stdout = ''
     let stderr = ''
-    let outputTruncated = false
+    let stdoutTruncated = false
+    let stderrTruncated = false
     let timedOut = false
     let settled = false
+    let timer: NodeJS.Timeout | null = null
+    let fallbackTimer: NodeJS.Timeout | null = null
+    let handle: ActiveProcessHandle | null = null
 
-    const env: NodeJS.ProcessEnv = { ...(options.env ?? process.env) }
-    delete env.ELECTRON_RUN_AS_NODE
+    const env = prepareEnvironment(options.env ?? process.env, process.platform)
 
-    let invocation
+    let invocation: CommandInvocation
     try {
-      invocation = buildCommandInvocation(commandPath, args)
+      if (/\.(?:mjs|cjs|js)$/i.test(commandPath)) {
+        if (process.versions.electron) {
+          env.ELECTRON_RUN_AS_NODE = '1'
+        }
+        invocation = {
+          file: process.execPath,
+          args: [commandPath, ...args],
+          display: [commandPath, ...args].join(' ')
+        }
+      } else {
+        invocation = buildCommandInvocation(commandPath, args)
+      }
     } catch (error) {
       resolve({
         code: null,
         stdout: '',
         stderr: error instanceof Error ? error.message : String(error),
         timedOut: false,
-        outputTruncated: false
+        outputTruncated: false,
+        stdoutTruncated: false,
+        stderrTruncated: false
       })
       return
     }
 
-    let child: ReturnType<typeof spawn>
+    let child: ChildProcess
     try {
       child = spawn(invocation.file, invocation.args, {
         cwd: options.cwd,
@@ -189,51 +328,139 @@ export function execFileCapture(
         stdout: '',
         stderr: error instanceof Error ? error.message : String(error),
         timedOut: false,
-        outputTruncated: false
+        outputTruncated: false,
+        stdoutTruncated: false,
+        stderrTruncated: false
       })
       return
+    }
+
+    const destroyStreams = (): void => {
+      try {
+        child.stdin?.destroy()
+      } catch {
+        // Ignore stream teardown failures.
+      }
+      try {
+        child.stdout?.destroy()
+      } catch {
+        // Ignore stream teardown failures.
+      }
+      try {
+        child.stderr?.destroy()
+      } catch {
+        // Ignore stream teardown failures.
+      }
     }
 
     const finish = (code: number | null): void => {
       if (settled) return
       settled = true
-      clearTimeout(timer)
-      resolve({ code, stdout, stderr, timedOut, outputTruncated })
+      if (timer) clearTimeout(timer)
+      if (fallbackTimer) clearTimeout(fallbackTimer)
+      if (handle) {
+        activeProcesses.delete(handle)
+      }
+      resolveDone()
+      resolve({
+        code,
+        stdout,
+        stderr,
+        timedOut,
+        outputTruncated: stdoutTruncated || stderrTruncated,
+        stdoutTruncated,
+        stderrTruncated
+      })
     }
 
-    const kill = (): void => {
+    let resolveDone!: () => void
+    const done = new Promise<void>((resolvePromise) => {
+      resolveDone = resolvePromise
+    })
+
+    const forceKillChild = (): void => {
       if (child.exitCode !== null) return
-      if (process.platform === 'win32' && child.pid) {
-        const killer = spawn(
-          'taskkill',
-          ['/PID', String(child.pid), '/T', '/F'],
-          { stdio: 'ignore', windowsHide: true }
-        )
-        killer.on('error', () => undefined)
-      } else {
-        child.kill('SIGKILL')
+      try {
+        child.kill()
+      } catch {
+        // The process may already have exited.
       }
     }
 
-    const timer = setTimeout(() => {
-      timedOut = true
-      kill()
-    }, timeoutMs)
+    const killTree = (): void => {
+      if (child.exitCode !== null) return
+      if (process.platform === 'win32' && child.pid) {
+        let fallbackUsed = false
+        const fallback = (): void => {
+          if (fallbackUsed) return
+          fallbackUsed = true
+          forceKillChild()
+        }
+        try {
+          const killer = spawn(
+            'taskkill',
+            ['/PID', String(child.pid), '/T', '/F'],
+            { stdio: 'ignore', windowsHide: true }
+          )
+          killer.once('error', fallback)
+          killer.once('exit', (code) => {
+            if (code !== 0) fallback()
+          })
+        } catch {
+          fallback()
+        }
+      } else {
+        try {
+          child.kill('SIGKILL')
+        } catch {
+          // The process may already have exited.
+        }
+      }
+    }
+
+    handle = {
+      terminate: killTree,
+      forceFinish: () => {
+        timedOut = true
+        destroyStreams()
+        finish(null)
+      },
+      done
+    }
+    activeProcesses.add(handle)
 
     const append = (target: 'stdout' | 'stderr', chunk: string): void => {
       const current = target === 'stdout' ? stdout : stderr
       if (current.length >= maxOutputChars) {
-        outputTruncated = true
+        if (target === 'stdout') stdoutTruncated = true
+        else stderrTruncated = true
         return
       }
       const next = current + chunk
-      const clipped = next.length > maxOutputChars ? next.slice(0, maxOutputChars) : next
-      if (clipped.length < next.length) {
-        outputTruncated = true
+      if (next.length > maxOutputChars) {
+        if (target === 'stdout') {
+          stdout = next.slice(0, maxOutputChars)
+          stdoutTruncated = true
+        } else {
+          stderr = next.slice(0, maxOutputChars)
+          stderrTruncated = true
+        }
+      } else if (target === 'stdout') {
+        stdout = next
+      } else {
+        stderr = next
       }
-      if (target === 'stdout') stdout = clipped
-      else stderr = clipped
     }
+
+    timer = setTimeout(() => {
+      timedOut = true
+      killTree()
+      fallbackTimer = setTimeout(() => {
+        killTree()
+        destroyStreams()
+        finish(null)
+      }, HARD_TIMEOUT_FALLBACK_MS)
+    }, timeoutMs)
 
     child.stdout?.setEncoding('utf8')
     child.stdout?.on('data', (chunk: string) => append('stdout', chunk))

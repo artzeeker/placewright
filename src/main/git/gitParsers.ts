@@ -43,7 +43,8 @@ function entryFromChars(
   filePath: string,
   indexChar: string,
   workTreeChar: string,
-  originalPath: string | null
+  originalPath: string | null,
+  submoduleState = ''
 ): GitFileEntry | null {
   const code = `${indexChar}${workTreeChar}`
   if (indexChar === '!' && workTreeChar === '!') {
@@ -76,6 +77,24 @@ function entryFromChars(
 
   const staged = indexChar !== ' ' && indexChar !== '?'
   const unstaged = workTreeChar !== ' ' && workTreeChar !== '?'
+  if (!staged && !unstaged) {
+    // Porcelain v2 reports a submodule's own state in its <sub> field
+    // (S<c><m><u>). If the submodule has changes, surface it as a modified
+    // worktree entry instead of dropping it as an invisible `..` record.
+    if (submoduleStateHasChanges(submoduleState)) {
+      return {
+        path: filePath,
+        originalPath,
+        status: 'modified',
+        indexStatus: null,
+        workTreeStatus: 'M',
+        staged: false,
+        unstaged: true,
+        conflicted: false
+      }
+    }
+    return null
+  }
   const kind =
     (staged ? kindFromChar(indexChar) : null) ??
     (unstaged ? kindFromChar(workTreeChar) : null) ??
@@ -91,6 +110,17 @@ function entryFromChars(
     unstaged,
     conflicted: false
   }
+}
+
+function submoduleStateHasChanges(submoduleState: string): boolean {
+  if (submoduleState.length < 4 || submoduleState[0] !== 'S') {
+    return false
+  }
+  return (
+    submoduleState[1] !== '.' ||
+    submoduleState[2] !== '.' ||
+    submoduleState[3] !== '.'
+  )
 }
 
 function pathAfterFields(record: string, fieldCount: number): string | null {
@@ -186,23 +216,26 @@ export function parsePorcelainStatusV2(output: string): ParsedPorcelainV2 {
     const recordType = token[0]
     if (recordType === '1') {
       const xy = token.slice(2, 4).replace(/\./g, ' ')
+      const sub = token.slice(5, 9)
       const filePath = pathAfterFields(token, 8)
       if (!filePath) continue
-      const entry = entryFromChars(filePath, xy[0], xy[1], null)
+      const entry = entryFromChars(filePath, xy[0], xy[1], null, sub)
       if (entry) files.push(entry)
     } else if (recordType === '2') {
       const xy = token.slice(2, 4).replace(/\./g, ' ')
+      const sub = token.slice(5, 9)
       const filePath = pathAfterFields(token, 9)
       if (!filePath) continue
       const originalPath = tokens[index + 1] ?? null
       index += 1
-      const entry = entryFromChars(filePath, xy[0], xy[1], originalPath)
+      const entry = entryFromChars(filePath, xy[0], xy[1], originalPath, sub)
       if (entry) files.push(entry)
     } else if (recordType === 'u') {
       const xy = token.slice(2, 4).replace(/\./g, ' ')
+      const sub = token.slice(5, 9)
       const filePath = pathAfterFields(token, 10)
       if (!filePath) continue
-      const entry = entryFromChars(filePath, xy[0], xy[1], null)
+      const entry = entryFromChars(filePath, xy[0], xy[1], null, sub)
       if (entry) files.push(entry)
     }
   }
@@ -300,6 +333,9 @@ export function parsePorcelainStatus(output: string): GitFileEntry[] {
 
     const staged = indexChar !== ' ' && indexChar !== '?'
     const unstaged = workTreeChar !== ' ' && workTreeChar !== '?'
+    if (!staged && !unstaged) {
+      continue
+    }
     const kind =
       (staged ? kindFromChar(indexChar) : null) ??
       (unstaged ? kindFromChar(workTreeChar) : null) ??
@@ -354,45 +390,104 @@ export function parseRemotesVerbose(output: string): RawRemote[] {
 
 export function sanitizeRemoteUrl(url: string): string {
   return url
-    .replace(
-      /^([a-z][a-z0-9+.-]*:\/\/)([^/@\s]+)@/i,
-      '$1***@'
-    )
+    .replace(/^([a-z][a-z0-9+.-]*:\/\/)([^/\s]+)@/i, '$1***@')
+    .replace(/([?&](?:access_token|token)=)[^&#\s]*/gi, '$1***')
     .replace(
       /\b(gh[pousr]_[A-Za-z0-9]{10,}|github_pat_[A-Za-z0-9_]{20,})\b/g,
       '***'
     )
 }
 
+const GITHUB_OWNER_PATTERN =
+  /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/
+const GITHUB_REPO_PATTERN = /^[A-Za-z0-9_][A-Za-z0-9_.-]*$/
+
+function parseGitHubRepositoryPath(
+  rawPath: string
+): { owner: string; name: string } | null {
+  if (!rawPath || rawPath.includes('?') || rawPath.includes('#')) {
+    return null
+  }
+  const pathValue = rawPath.replace(/\/+$/, '')
+  const segments = pathValue.split('/')
+  if (segments.length !== 2) {
+    return null
+  }
+  const [owner, rawName] = segments
+  if (!owner || !rawName) {
+    return null
+  }
+  const name = rawName.replace(/\.git$/i, '')
+  if (!name || name.length > 100) {
+    return null
+  }
+  if (!GITHUB_OWNER_PATTERN.test(owner) || !GITHUB_REPO_PATTERN.test(name)) {
+    return null
+  }
+  if (
+    owner === '.' ||
+    owner === '..' ||
+    name === '.' ||
+    name === '..'
+  ) {
+    return null
+  }
+  return { owner, name }
+}
+
 export function parseGitHubRemoteUrl(rawUrl: string): GitHubRemoteIdentity | null {
   const url = rawUrl.trim()
-  const patterns = [
-    /^https?:\/\/(?:[^@/\s]+@)?(?:www\.)?github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?\/?$/i,
-    /^(?:ssh:\/\/)?(?:[^@/\s]+@)?github\.com[:/]([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?\/?$/i
-  ]
-  for (const pattern of patterns) {
-    const match = pattern.exec(url)
-    if (!match) continue
-    const owner = match[1]
-    const name = match[2].replace(/\.git$/i, '')
-    if (
-      !owner ||
-      !name ||
-      owner === '.' ||
-      owner === '..' ||
-      name === '.' ||
-      name === '..'
-    ) {
+  if (!url || url.length > 2048 || /[\0\r\n]/.test(url)) {
+    return null
+  }
+
+  let parsed: { owner: string; name: string } | null = null
+  const schemeMatch = /^(https?|ssh|git):\/\/([^/?#\s]+)\/([^?#\s]+)$/i.exec(url)
+  if (schemeMatch) {
+    const scheme = schemeMatch[1].toLowerCase()
+    const authority = schemeMatch[2]
+    const atIndex = authority.lastIndexOf('@')
+    const hostPort = atIndex >= 0 ? authority.slice(atIndex + 1) : authority
+    const hostMatch =
+      /^([A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?)(?::(\d{1,5}))?$/.exec(
+        hostPort
+      )
+    if (!hostMatch) {
       return null
     }
-    return {
-      owner,
-      name,
-      slug: `${owner}/${name}`,
-      webUrl: `https://github.com/${owner}/${name}`
+    const host = hostMatch[1].toLowerCase()
+    const allowedHost =
+      scheme === 'ssh'
+        ? host === 'github.com' || host === 'ssh.github.com'
+        : scheme === 'git'
+          ? host === 'github.com'
+          : host === 'github.com' || host === 'www.github.com'
+    if (!allowedHost) {
+      return null
     }
+    parsed = parseGitHubRepositoryPath(schemeMatch[3])
+  } else {
+    const scpMatch =
+      /^(?:[A-Za-z0-9._-]+@)?(github\.com|ssh\.github\.com):(.+)$/i.exec(url)
+    if (!scpMatch) {
+      return null
+    }
+    const host = scpMatch[1].toLowerCase()
+    if (host !== 'github.com' && host !== 'ssh.github.com') {
+      return null
+    }
+    parsed = parseGitHubRepositoryPath(scpMatch[2])
   }
-  return null
+
+  if (!parsed) {
+    return null
+  }
+  return {
+    owner: parsed.owner,
+    name: parsed.name,
+    slug: `${parsed.owner}/${parsed.name}`,
+    webUrl: `https://github.com/${parsed.owner}/${parsed.name}`
+  }
 }
 
 /** Parses `git log` records emitted with `%x1f` fields and `%x1e` terminator. */
@@ -415,7 +510,7 @@ export function parseCommitLog(output: string): RawCommitRecord[] {
       authorEmail: fields[4],
       authoredAt: fields[5],
       committedAt: fields[6],
-      subject: fields[7]
+      subject: fields.slice(7).join('\x1f')
     })
   }
   return records
