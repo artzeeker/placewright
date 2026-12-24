@@ -5,12 +5,18 @@ import {
   useMemo,
   useRef,
   useState,
-  type FormEvent
+  type FormEvent,
+  type KeyboardEvent as ReactKeyboardEvent
 } from 'react'
 import type {
+  FileChangedEvent,
   FileNode,
+  FileSearchMatch,
+  FileSearchResult,
   Project,
   ProjectFileTree,
+  SeleneDiagnostic,
+  SeleneLintResult,
   TextFileContent
 } from '@shared/contracts'
 import { Icon } from './Icon'
@@ -30,6 +36,18 @@ interface CodeViewProps {
 }
 
 type CodeMode = 'editor' | 'review'
+type SidebarMode = 'files' | 'search'
+
+interface ToolNotice {
+  tone: 'info' | 'warning' | 'error'
+  message: string
+}
+
+interface RevealTarget {
+  path: string
+  line: number
+  column: number
+}
 
 interface EditorTab {
   path: string
@@ -38,6 +56,7 @@ interface EditorTab {
   dirty: boolean
   loading: boolean
   error: string | null
+  externalChanged: boolean
 }
 
 interface CachedProjectState {
@@ -58,6 +77,11 @@ interface CrudFormState {
 }
 
 const projectEditorCache = new Map<string, CachedProjectState>()
+
+const OWN_WRITE_IGNORE_MS = 800
+const WATCH_TREE_REFRESH_MS = 220
+const SEARCH_DEBOUNCE_MS = 280
+const QUICK_OPEN_LIMIT = 20
 
 function errorMessage(caught: unknown, fallback: string): string {
   return caught instanceof Error ? caught.message : fallback
@@ -113,7 +137,10 @@ function collectTopLevelDirectories(nodes: FileNode[]): Set<string> {
   return directories
 }
 
-function filterFileTree(nodes: FileNode[], query: string): { nodes: FileNode[]; expanded: Set<string> } {
+function filterFileTree(
+  nodes: FileNode[],
+  query: string
+): { nodes: FileNode[]; expanded: Set<string> } {
   const needle = query.trim().toLowerCase()
   if (!needle) {
     return { nodes, expanded: new Set() }
@@ -154,10 +181,10 @@ function readCachedState(projectId: string): { tabs: EditorTab[]; activePath: st
   }
   const tabs = cached.tabs
     .filter((tab) => Boolean(tab.path))
-    .map((tab) => ({ ...tab, loading: false }))
+    .map((tab) => ({ ...tab, loading: false, externalChanged: Boolean(tab.externalChanged) }))
   const activePath = tabs.some((tab) => tab.path === cached.activePath)
     ? cached.activePath
-    : tabs[0]?.path ?? null
+    : (tabs[0]?.path ?? null)
   return { tabs, activePath }
 }
 
@@ -192,6 +219,58 @@ function formatFileSize(bytes: number): string {
 
 function formatFilePath(filePath: string): string {
   return filePath.replace(/\\/g, '/')
+}
+
+function normalizeRelativePath(filePath: string): string {
+  return formatFilePath(filePath)
+    .replace(/^\.\/+/, '')
+    .replace(/^\/+/, '')
+}
+
+function isLuauOrLuaPath(filePath: string): boolean {
+  const lower = filePath.toLowerCase()
+  return lower.endsWith('.luau') || lower.endsWith('.lua')
+}
+
+function flattenFilePaths(nodes: FileNode[], into: string[] = []): string[] {
+  for (const node of nodes) {
+    if (node.kind === 'file') {
+      into.push(node.path)
+    } else if (node.children) {
+      flattenFilePaths(node.children, into)
+    }
+  }
+  return into
+}
+
+function filterQuickOpenPaths(files: string[], query: string): string[] {
+  const trimmed = query.trim().toLowerCase()
+  if (!trimmed) {
+    return files.slice(0, QUICK_OPEN_LIMIT)
+  }
+  const tokens = trimmed.split(/[\s/]+/).filter(Boolean)
+  if (tokens.length === 0) {
+    return files.slice(0, QUICK_OPEN_LIMIT)
+  }
+  const scored: { path: string; score: number }[] = []
+  for (const filePath of files) {
+    const lowerPath = filePath.toLowerCase()
+    if (!tokens.every((token) => lowerPath.includes(token))) {
+      continue
+    }
+    const lowerBase = baseName(lowerPath)
+    let score = 3
+    if (lowerBase === trimmed) {
+      score = 0
+    } else if (tokens.every((token) => lowerBase.includes(token))) {
+      score = 1
+    } else if (lowerBase.startsWith(tokens[0] ?? '')) {
+      score = 2
+    }
+    scored.push({ path: filePath, score })
+  }
+  scored.sort((left, right) => left.score - right.score || left.path.localeCompare(right.path))
+  return scored.slice(0, QUICK_OPEN_LIMIT).map((entry) => entry.path)
 }
 
 interface FileTreeRowProps {
@@ -366,6 +445,22 @@ export function CodeView({
   const [crudBusy, setCrudBusy] = useState(false)
   const [crudError, setCrudError] = useState<string | null>(null)
   const [explorerError, setExplorerError] = useState<string | null>(null)
+  const [sidebarMode, setSidebarMode] = useState<SidebarMode>('files')
+  const [quickOpenOpen, setQuickOpenOpen] = useState(false)
+  const [quickOpenQuery, setQuickOpenQuery] = useState('')
+  const [quickOpenIndex, setQuickOpenIndex] = useState(0)
+  const [searchQuery, setSearchQuery] = useState('')
+  const [searchCaseSensitive, setSearchCaseSensitive] = useState(false)
+  const [searchResults, setSearchResults] = useState<FileSearchResult | null>(null)
+  const [searchLoading, setSearchLoading] = useState(false)
+  const [searchError, setSearchError] = useState<string | null>(null)
+  const [searchFocusTick, setSearchFocusTick] = useState(0)
+  const [formatting, setFormatting] = useState(false)
+  const [linting, setLinting] = useState(false)
+  const [lintResult, setLintResult] = useState<SeleneLintResult | null>(null)
+  const [problemsExpanded, setProblemsExpanded] = useState(true)
+  const [toolNotice, setToolNotice] = useState<ToolNotice | null>(null)
+  const [pendingReveal, setPendingReveal] = useState<RevealTarget | null>(null)
 
   const { confirm, dialog } = useConfirmDialog()
 
@@ -380,6 +475,15 @@ export function CodeView({
     [tabs]
   )
   const codeDirty = useMemo(() => tabs.some((tab) => tab.dirty), [tabs])
+  const allFiles = useMemo(() => (tree ? flattenFilePaths(tree.nodes) : []), [tree])
+  const quickOpenResults = useMemo(
+    () => filterQuickOpenPaths(allFiles, quickOpenQuery),
+    [allFiles, quickOpenQuery]
+  )
+  const highlightedQuickIndex =
+    quickOpenResults.length === 0
+      ? -1
+      : Math.min(Math.max(quickOpenIndex, 0), quickOpenResults.length - 1)
 
   const editorRef = useRef<MonacoCodeEditorHandle | null>(null)
   const fileRequestRef = useRef(0)
@@ -390,6 +494,21 @@ export function CodeView({
   const handledInitialPathRef = useRef<string | null>(null)
   const crudInputRef = useRef<HTMLInputElement | null>(null)
   const unmountedRef = useRef(false)
+  const quickOpenInputRef = useRef<HTMLInputElement | null>(null)
+  const searchInputRef = useRef<HTMLInputElement | null>(null)
+  const searchTimerRef = useRef<number | null>(null)
+  const searchRequestRef = useRef(0)
+  const treeRefreshTimerRef = useRef<number | null>(null)
+  const recentWritesRef = useRef<Map<string, number>>(new Map())
+  const formattingRef = useRef(false)
+  const lintingRef = useRef(false)
+  const quickOpenOpenRef = useRef(false)
+  const closeQuickOpenRef = useRef<() => void>(() => undefined)
+  const openQuickOpenRef = useRef<() => void>(() => undefined)
+  const handleFileChangeEventRef = useRef<(event: FileChangedEvent) => void>(() => undefined)
+  const performSearchRef = useRef<
+    ((rawQuery: string, caseSensitive: boolean) => Promise<void>) | null
+  >(null)
 
   const tabsRef = useRef(tabs)
   tabsRef.current = tabs
@@ -406,9 +525,9 @@ export function CodeView({
   onDirtyChangeRef.current = onDirtyChange
   const onInitialFilePathHandledRef = useRef(onInitialFilePathHandled)
   onInitialFilePathHandledRef.current = onInitialFilePathHandled
-  const openFileRef = useRef<((path: string, options?: { forceReload?: boolean }) => Promise<void>) | null>(
-    null
-  )
+  const openFileRef = useRef<
+    ((path: string, options?: { forceReload?: boolean }) => Promise<void>) | null
+  >(null)
   const saveRef = useRef<(() => Promise<void>) | null>(null)
   const beginRenameRef = useRef<(node: FileNode) => void>(() => undefined)
   const handleDeleteNodeRef = useRef<(node: FileNode) => Promise<void>>(async () => undefined)
@@ -504,10 +623,7 @@ export function CodeView({
     setSaveNotice(null)
   }
 
-  async function openFile(
-    rawPath: string,
-    options: { forceReload?: boolean } = {}
-  ): Promise<void> {
+  async function openFile(rawPath: string, options: { forceReload?: boolean } = {}): Promise<void> {
     const pid = projectIdRef.current
     if (!pid || !projectExistsRef.current) {
       return
@@ -550,7 +666,8 @@ export function CodeView({
           draftContent: '',
           dirty: false,
           loading: true,
-          error: null
+          error: null,
+          externalChanged: false
         }
       ]
     })
@@ -645,9 +762,7 @@ export function CodeView({
     fileRequestRef.current = requestId
     tabRequestsRef.current.set(path, requestId)
     setTabs((previous) =>
-      previous.map((item) =>
-        item.path === path ? { ...item, loading: true, error: null } : item
-      )
+      previous.map((item) => (item.path === path ? { ...item, loading: true, error: null } : item))
     )
 
     try {
@@ -677,7 +792,8 @@ export function CodeView({
                 draftContent: loaded.content,
                 dirty: false,
                 loading: false,
-                error: null
+                error: null,
+                externalChanged: false
               }
             : item
         )
@@ -752,6 +868,7 @@ export function CodeView({
         return
       }
       const saved = result.value
+      recentWritesRef.current.set(normalizeRelativePath(path), Date.now())
       const currentEditor = editorRef.current
       const editorStillActive = Boolean(currentEditor) && activePathRef.current === path
       let stillDirty = false
@@ -788,7 +905,8 @@ export function CodeView({
             },
             draftContent: nextDraft,
             dirty: stillDirty,
-            error: null
+            error: null,
+            externalChanged: false
           }
         })
       )
@@ -849,7 +967,7 @@ export function CodeView({
     setTabs((previous) =>
       previous.map((item) =>
         item.path === path
-          ? { ...item, draftContent: baseline, dirty: false, error: null }
+          ? { ...item, draftContent: baseline, dirty: false, error: null, externalChanged: false }
           : item
       )
     )
@@ -962,8 +1080,7 @@ export function CodeView({
     const currentActive = activePathRef.current
     const liveValue = editor?.getValue()
     const liveDirty = editor?.isDirty()
-    const matches = (path: string): boolean =>
-      path === oldPath || path.startsWith(`${oldPath}/`)
+    const matches = (path: string): boolean => path === oldPath || path.startsWith(`${oldPath}/`)
     const remap = (path: string): string =>
       path === oldPath
         ? newPath
@@ -1044,9 +1161,7 @@ export function CodeView({
     if (!form || !pid || crudBusy || savingRef.current) {
       return
     }
-    const raw = formatFilePath(form.value.trim())
-      .replace(/^\/+/, '')
-      .replace(/\/+$/, '')
+    const raw = formatFilePath(form.value.trim()).replace(/^\/+/, '').replace(/\/+$/, '')
     if (!raw) {
       setCrudError('Enter a file or folder path.')
       return
@@ -1074,6 +1189,7 @@ export function CodeView({
           setCrudError(result.error)
           return
         }
+        recentWritesRef.current.set(normalizeRelativePath(result.value.path), Date.now())
         setCrudForm(null)
         expandPath(result.value.path, false)
         setTreeTick((tick) => tick + 1)
@@ -1087,6 +1203,7 @@ export function CodeView({
           setCrudError(result.error)
           return
         }
+        recentWritesRef.current.set(normalizeRelativePath(result.value.path), Date.now())
         setCrudForm(null)
         expandPath(result.value.path, true)
         setTreeTick((tick) => tick + 1)
@@ -1103,6 +1220,9 @@ export function CodeView({
           setCrudError(result.error)
           return
         }
+        const now = Date.now()
+        recentWritesRef.current.set(normalizeRelativePath(targetPath), now)
+        recentWritesRef.current.set(normalizeRelativePath(raw), now)
         setCrudForm(null)
         applyRenameSuccess(targetPath, raw)
         expandPath(raw, form.targetKind === 'directory')
@@ -1159,6 +1279,7 @@ export function CodeView({
         setExplorerError(result.error)
         return
       }
+      recentWritesRef.current.set(normalizeRelativePath(node.path), Date.now())
       const matches = (path: string): boolean =>
         path === node.path || path.startsWith(`${node.path}/`)
       const currentTabs = tabsRef.current
@@ -1192,9 +1313,7 @@ export function CodeView({
       return
     }
     setTreeTick((tick) => tick + 1)
-    const cleanTabs = tabsRef.current.filter(
-      (tab) => !tab.dirty && tab.loadedFile && !tab.loading
-    )
+    const cleanTabs = tabsRef.current.filter((tab) => !tab.dirty && tab.loadedFile && !tab.loading)
     if (cleanTabs.length === 0) {
       return
     }
@@ -1268,6 +1387,370 @@ export function CodeView({
     void openFileRef.current?.(relativePath)
   }, [])
 
+  async function reloadCleanTabFromDisk(path: string): Promise<void> {
+    const pid = projectIdRef.current
+    if (!pid || !projectExistsRef.current) {
+      return
+    }
+    let result
+    try {
+      result = await window.placewright.files.read(pid, path)
+    } catch {
+      return
+    }
+    if (projectIdRef.current !== pid) {
+      return
+    }
+    const current = tabsRef.current.find((tab) => tab.path === path)
+    if (!current) {
+      return
+    }
+    if (current.dirty) {
+      setTabs((previous) =>
+        previous.map((tab) => (tab.path === path ? { ...tab, externalChanged: true } : tab))
+      )
+      return
+    }
+    if (!result.ok) {
+      if (isMissingFileError(result.error)) {
+        const currentTabs = tabsRef.current
+        const index = currentTabs.findIndex((tab) => tab.path === path)
+        if (index >= 0) {
+          const nextTabs = currentTabs.filter((tab) => tab.path !== path)
+          liveDraftsRef.current.delete(path)
+          setTabs(nextTabs)
+          if (activePathRef.current === path) {
+            const nextActive = nextTabs[Math.min(index, nextTabs.length - 1)]?.path ?? null
+            activePathRef.current = nextActive
+            setActivePath(nextActive)
+            setConflict((previous) => (previous?.path === path ? null : previous))
+            setSaveError(null)
+            setSaveNotice(null)
+          }
+        }
+      }
+      return
+    }
+    const loaded = result.value
+    if (activePathRef.current === path && editorRef.current && editorRef.current.isDirty()) {
+      setTabs((previous) =>
+        previous.map((tab) => (tab.path === path ? { ...tab, externalChanged: true } : tab))
+      )
+      return
+    }
+    liveDraftsRef.current.delete(path)
+    setTabs((previous) =>
+      previous.map((tab) =>
+        tab.path === path
+          ? {
+              ...tab,
+              loadedFile: loaded,
+              draftContent: loaded.content,
+              dirty: false,
+              loading: false,
+              error: null,
+              externalChanged: false
+            }
+          : tab
+      )
+    )
+    if (activePathRef.current === path) {
+      const editor = editorRef.current
+      if (editor) {
+        editor.setValue(loaded.content)
+      } else {
+        setEditorRevision((revision) => revision + 1)
+      }
+      setConflict((previous) => (previous?.path === path ? null : previous))
+      setSaveError(null)
+      setSaveNotice(null)
+    }
+  }
+
+  function handleFileChangeEvent(event: FileChangedEvent): void {
+    const pid = projectIdRef.current
+    if (!pid || !projectExistsRef.current || event.projectId !== pid) {
+      return
+    }
+    const now = Date.now()
+    const changedPaths: string[] = []
+    for (const rawPath of event.paths) {
+      const changedPath = normalizeRelativePath(rawPath)
+      if (!changedPath) {
+        continue
+      }
+      const ownWriteAt = recentWritesRef.current.get(changedPath)
+      if (ownWriteAt !== undefined) {
+        if (now - ownWriteAt <= OWN_WRITE_IGNORE_MS) {
+          continue
+        }
+        recentWritesRef.current.delete(changedPath)
+      }
+      changedPaths.push(changedPath)
+    }
+    for (const [writtenPath, writtenAt] of recentWritesRef.current) {
+      if (now - writtenAt > OWN_WRITE_IGNORE_MS * 4) {
+        recentWritesRef.current.delete(writtenPath)
+      }
+    }
+    if (changedPaths.length === 0) {
+      return
+    }
+    if (treeRefreshTimerRef.current !== null) {
+      window.clearTimeout(treeRefreshTimerRef.current)
+    }
+    treeRefreshTimerRef.current = window.setTimeout(() => {
+      treeRefreshTimerRef.current = null
+      if (projectIdRef.current === pid) {
+        setTreeTick((tick) => tick + 1)
+      }
+    }, WATCH_TREE_REFRESH_MS)
+    for (const changedPath of changedPaths) {
+      const tab = tabsRef.current.find((item) => item.path === changedPath)
+      if (!tab) {
+        continue
+      }
+      const liveDirty =
+        activePathRef.current === tab.path && editorRef.current
+          ? editorRef.current.isDirty()
+          : tab.dirty
+      if (tab.dirty || liveDirty) {
+        setTabs((previous) =>
+          previous.map((item) =>
+            item.path === changedPath && !item.externalChanged
+              ? { ...item, externalChanged: true }
+              : item
+          )
+        )
+        continue
+      }
+      void reloadCleanTabFromDisk(changedPath)
+    }
+  }
+
+  function closeQuickOpen(): void {
+    setQuickOpenOpen(false)
+    setQuickOpenQuery('')
+    setQuickOpenIndex(0)
+  }
+
+  function openQuickOpenDialog(): void {
+    if (!projectIdRef.current || !projectExistsRef.current) {
+      return
+    }
+    setQuickOpenQuery('')
+    setQuickOpenIndex(0)
+    setQuickOpenOpen(true)
+  }
+
+  function openQuickOpenFile(filePath: string): void {
+    closeQuickOpen()
+    setMode('editor')
+    setPendingReveal(null)
+    void openFileRef.current?.(filePath)
+  }
+
+  function handleQuickOpenKeyDown(event: ReactKeyboardEvent<HTMLInputElement>): void {
+    if (event.key === 'ArrowDown') {
+      event.preventDefault()
+      if (quickOpenResults.length === 0) {
+        return
+      }
+      setQuickOpenIndex((previous) => (previous + 1) % quickOpenResults.length)
+    } else if (event.key === 'ArrowUp') {
+      event.preventDefault()
+      if (quickOpenResults.length === 0) {
+        return
+      }
+      setQuickOpenIndex(
+        (previous) => (previous - 1 + quickOpenResults.length) % quickOpenResults.length
+      )
+    } else if (event.key === 'Enter') {
+      event.preventDefault()
+      const chosen = quickOpenResults[highlightedQuickIndex]
+      if (chosen) {
+        openQuickOpenFile(chosen)
+      }
+    } else if (event.key === 'Escape') {
+      event.preventDefault()
+      closeQuickOpen()
+    }
+  }
+
+  async function performSearch(rawQuery: string, caseSensitive: boolean): Promise<void> {
+    const pid = projectIdRef.current
+    const query = rawQuery.trim()
+    const requestId = searchRequestRef.current + 1
+    searchRequestRef.current = requestId
+    if (!pid || !projectExistsRef.current || !query) {
+      setSearchLoading(false)
+      setSearchError(null)
+      setSearchResults(null)
+      return
+    }
+    setSearchLoading(true)
+    setSearchError(null)
+    try {
+      const result = await window.placewright.files.search(pid, query, caseSensitive)
+      if (projectIdRef.current !== pid || searchRequestRef.current !== requestId) {
+        return
+      }
+      if (!result.ok) {
+        setSearchResults(null)
+        setSearchError(result.error)
+        return
+      }
+      setSearchResults(result.value)
+    } catch (caught) {
+      if (projectIdRef.current === pid && searchRequestRef.current === requestId) {
+        setSearchResults(null)
+        setSearchError(errorMessage(caught, 'Could not search project files.'))
+      }
+    } finally {
+      if (projectIdRef.current === pid && searchRequestRef.current === requestId) {
+        setSearchLoading(false)
+      }
+    }
+  }
+
+  function submitSearchNow(): void {
+    if (searchTimerRef.current !== null) {
+      window.clearTimeout(searchTimerRef.current)
+      searchTimerRef.current = null
+    }
+    void performSearch(searchQuery, searchCaseSensitive)
+  }
+
+  function handleOpenSearchMatch(match: FileSearchMatch): void {
+    const path = normalizeRelativePath(match.path)
+    if (!path) {
+      return
+    }
+    setMode('editor')
+    setPendingReveal({ path, line: match.line, column: match.column })
+    expandPath(path, false)
+    void openFileRef.current?.(path)
+  }
+
+  function handleOpenDiagnostic(diagnostic: SeleneDiagnostic): void {
+    const path = normalizeRelativePath(diagnostic.path)
+    if (!path) {
+      return
+    }
+    setMode('editor')
+    setPendingReveal({ path, line: diagnostic.line, column: diagnostic.column })
+    expandPath(path, false)
+    void openFileRef.current?.(path)
+  }
+
+  async function handleExternalReload(path: string): Promise<void> {
+    if (savingRef.current) {
+      return
+    }
+    await reloadTab(path, false)
+  }
+
+  function dismissExternalChanged(path: string): void {
+    setTabs((previous) =>
+      previous.map((tab) => (tab.path === path ? { ...tab, externalChanged: false } : tab))
+    )
+  }
+
+  async function handleFormat(): Promise<void> {
+    const pid = projectIdRef.current
+    const path = activePathRef.current
+    if (!pid || !path || !projectExistsRef.current || formattingRef.current || savingRef.current) {
+      return
+    }
+    const editor = editorRef.current
+    if (!editor) {
+      return
+    }
+    const content = editor.getValue()
+    formattingRef.current = true
+    setFormatting(true)
+    setToolNotice(null)
+    try {
+      const result = await window.placewright.files.formatStylua(pid, path, content)
+      if (projectIdRef.current !== pid || activePathRef.current !== path) {
+        return
+      }
+      if (!result.ok) {
+        setToolNotice({ tone: 'warning', message: result.error })
+        return
+      }
+      if (!result.value.changed) {
+        setToolNotice({ tone: 'info', message: 'Already formatted with StyLua.' })
+        return
+      }
+      const currentEditor = editorRef.current
+      if (!currentEditor) {
+        return
+      }
+      currentEditor.applyFormat(result.value.formatted)
+      captureActiveDraft()
+      handleEditorDirtyChange(path, true)
+      setToolNotice({ tone: 'info', message: 'Formatted with StyLua.' })
+    } catch (caught) {
+      if (projectIdRef.current === pid) {
+        setToolNotice({
+          tone: 'warning',
+          message: errorMessage(caught, 'StyLua could not format this file.')
+        })
+      }
+    } finally {
+      formattingRef.current = false
+      if (projectIdRef.current === pid) {
+        setFormatting(false)
+      }
+    }
+  }
+
+  async function handleLint(): Promise<void> {
+    const pid = projectIdRef.current
+    if (!pid || !projectExistsRef.current || lintingRef.current || savingRef.current) {
+      return
+    }
+    lintingRef.current = true
+    setLinting(true)
+    setToolNotice(null)
+    try {
+      const result = await window.placewright.files.lintSelene(pid)
+      if (projectIdRef.current !== pid) {
+        return
+      }
+      if (!result.ok) {
+        setLintResult(null)
+        setToolNotice({ tone: 'warning', message: result.error })
+        return
+      }
+      const value = result.value
+      setLintResult(value)
+      if (!value.available) {
+        return
+      }
+      if (value.diagnostics.length > 0 || value.message) {
+        setProblemsExpanded(true)
+        setToolNotice(null)
+      } else {
+        setToolNotice({ tone: 'info', message: 'Selene found no problems.' })
+      }
+    } catch (caught) {
+      if (projectIdRef.current === pid) {
+        setLintResult(null)
+        setToolNotice({
+          tone: 'warning',
+          message: errorMessage(caught, 'Selene could not lint this project.')
+        })
+      }
+    } finally {
+      lintingRef.current = false
+      if (projectIdRef.current === pid) {
+        setLinting(false)
+      }
+    }
+  }
+
   const handleTreeToggle = useCallback((path: string): void => {
     setExpanded((previous) => {
       const next = new Set(previous)
@@ -1314,6 +1797,11 @@ export function CodeView({
   saveRef.current = () => handleSave()
   beginRenameRef.current = beginRename
   handleDeleteNodeRef.current = handleDeleteNode
+  quickOpenOpenRef.current = quickOpenOpen
+  closeQuickOpenRef.current = closeQuickOpen
+  openQuickOpenRef.current = openQuickOpenDialog
+  handleFileChangeEventRef.current = handleFileChangeEvent
+  performSearchRef.current = performSearch
 
   useEffect(() => {
     onDirtyChangeRef.current?.(codeDirty)
@@ -1383,6 +1871,33 @@ export function CodeView({
     setCrudBusy(false)
     setCrudError(null)
     setExplorerError(null)
+    setSidebarMode('files')
+    setQuickOpenOpen(false)
+    setQuickOpenQuery('')
+    setQuickOpenIndex(0)
+    setSearchQuery('')
+    setSearchCaseSensitive(false)
+    setSearchResults(null)
+    setSearchError(null)
+    setSearchLoading(false)
+    searchRequestRef.current += 1
+    if (searchTimerRef.current !== null) {
+      window.clearTimeout(searchTimerRef.current)
+      searchTimerRef.current = null
+    }
+    if (treeRefreshTimerRef.current !== null) {
+      window.clearTimeout(treeRefreshTimerRef.current)
+      treeRefreshTimerRef.current = null
+    }
+    recentWritesRef.current.clear()
+    formattingRef.current = false
+    lintingRef.current = false
+    setFormatting(false)
+    setLinting(false)
+    setLintResult(null)
+    setProblemsExpanded(true)
+    setToolNotice(null)
+    setPendingReveal(null)
   }, [projectId])
 
   useEffect(() => {
@@ -1434,6 +1949,126 @@ export function CodeView({
     }
   }, [projectId, projectExists, treeTick])
 
+  // Watch the active project for external file changes (agent edits, disk
+  // updates) and keep the explorer and clean tabs fresh.
+  useEffect(() => {
+    if (!projectId || !projectExists) {
+      return
+    }
+    let active = true
+    void window.placewright.files.watch(projectId).catch(() => undefined)
+    const unsubscribe = window.placewright.files.onChanged((event) => {
+      if (active) {
+        handleFileChangeEventRef.current(event)
+      }
+    })
+    return () => {
+      active = false
+      unsubscribe()
+      void window.placewright.files.unwatch().catch(() => undefined)
+      if (treeRefreshTimerRef.current !== null) {
+        window.clearTimeout(treeRefreshTimerRef.current)
+        treeRefreshTimerRef.current = null
+      }
+    }
+  }, [projectId, projectExists])
+
+  useEffect(() => {
+    if (!quickOpenOpen) {
+      return
+    }
+    const input = quickOpenInputRef.current
+    if (!input) {
+      return
+    }
+    input.focus()
+    input.select()
+  }, [quickOpenOpen])
+
+  useEffect(() => {
+    if (!projectId || !projectExists) {
+      searchRequestRef.current += 1
+      setSearchResults(null)
+      setSearchError(null)
+      setSearchLoading(false)
+      return
+    }
+    if (searchTimerRef.current !== null) {
+      window.clearTimeout(searchTimerRef.current)
+      searchTimerRef.current = null
+    }
+    const query = searchQuery.trim()
+    if (!query) {
+      searchRequestRef.current += 1
+      setSearchResults(null)
+      setSearchError(null)
+      setSearchLoading(false)
+      return
+    }
+    searchTimerRef.current = window.setTimeout(() => {
+      searchTimerRef.current = null
+      if (projectIdRef.current === projectId) {
+        void performSearchRef.current?.(searchQuery, searchCaseSensitive)
+      }
+    }, SEARCH_DEBOUNCE_MS)
+    return () => {
+      if (searchTimerRef.current !== null) {
+        window.clearTimeout(searchTimerRef.current)
+        searchTimerRef.current = null
+      }
+    }
+  }, [searchQuery, searchCaseSensitive, projectId, projectExists])
+
+  useEffect(() => {
+    if (sidebarMode !== 'search') {
+      return
+    }
+    const input = searchInputRef.current
+    if (!input) {
+      return
+    }
+    input.focus()
+    if (searchFocusTick > 0) {
+      input.select()
+    }
+  }, [sidebarMode, searchFocusTick])
+
+  useEffect(() => {
+    if (!pendingReveal || activePath !== pendingReveal.path) {
+      return
+    }
+    const targetTab = tabs.find((tab) => tab.path === pendingReveal.path)
+    if (!targetTab || targetTab.loading || !targetTab.loadedFile || targetTab.error) {
+      return
+    }
+    const frame = window.requestAnimationFrame(() => {
+      const editor = editorRef.current
+      if (!editor) {
+        return
+      }
+      editor.revealLine(pendingReveal.line, pendingReveal.column)
+      setPendingReveal((current) => (current === pendingReveal ? null : current))
+    })
+    return () => window.cancelAnimationFrame(frame)
+  }, [pendingReveal, activePath, tabs])
+
+  const activeDiagnostics = useMemo(() => {
+    if (!lintResult || !lintResult.available || !activePath) {
+      return []
+    }
+    return lintResult.diagnostics.filter(
+      (diagnostic) => normalizeRelativePath(diagnostic.path) === activePath
+    )
+  }, [lintResult, activePath])
+
+  useEffect(() => {
+    const editor = editorRef.current
+    if (!editor) {
+      return
+    }
+    editor.setDiagnostics(lintResult?.available ? activeDiagnostics : [])
+  }, [activeDiagnostics, lintResult, activePath, activeTab, editorRevision])
+
   // Keep a lightweight module cache of open tabs (including live dirty drafts)
   // so switching away from Code and back preserves tabs and the active file.
   useEffect(() => {
@@ -1452,23 +2087,58 @@ export function CodeView({
       })
     const cacheActive = cacheTabs.some((tab) => tab.path === activePath)
       ? activePath
-      : cacheTabs[0]?.path ?? null
+      : (cacheTabs[0]?.path ?? null)
     projectEditorCache.set(projectId, { tabs: cacheTabs, activePath: cacheActive })
   }, [projectId, tabs, activePath])
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
-      if (
-        (event.ctrlKey || event.metaKey) &&
-        !event.altKey &&
-        event.key.toLowerCase() === 's'
-      ) {
+      const modifier = event.ctrlKey || event.metaKey
+      const key = event.key.toLowerCase()
+      if (modifier && !event.altKey && key === 's') {
         event.preventDefault()
         void saveRef.current?.()
+        return
+      }
+      if (event.key === 'Escape' && quickOpenOpenRef.current) {
+        event.preventDefault()
+        closeQuickOpenRef.current()
       }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
+  }, [])
+
+  // Capture global Code shortcuts before Monaco sees them so Ctrl+P and
+  // Ctrl+Shift+F work even while the editor has keyboard focus.
+  useEffect(() => {
+    const onKeyDownCapture = (event: KeyboardEvent): void => {
+      const modifier = event.ctrlKey || event.metaKey
+      if (!modifier || event.altKey) {
+        return
+      }
+      const key = event.key.toLowerCase()
+      if (event.shiftKey && key === 'f') {
+        if (!projectIdRef.current || !projectExistsRef.current) {
+          return
+        }
+        event.preventDefault()
+        event.stopPropagation()
+        setSidebarMode('search')
+        setSearchFocusTick((tick) => tick + 1)
+        return
+      }
+      if (!event.shiftKey && key === 'p') {
+        if (!projectIdRef.current || !projectExistsRef.current) {
+          return
+        }
+        event.preventDefault()
+        event.stopPropagation()
+        openQuickOpenRef.current()
+      }
+    }
+    window.addEventListener('keydown', onKeyDownCapture, true)
+    return () => window.removeEventListener('keydown', onKeyDownCapture, true)
   }, [])
 
   useEffect(() => {
@@ -1530,7 +2200,7 @@ export function CodeView({
       ? 'Saving…'
       : dirty
         ? 'Modified'
-        : saveNotice ?? 'Saved'
+        : (saveNotice ?? 'Saved')
 
   const explorer =
     project && projectExists ? (
@@ -1541,6 +2211,15 @@ export function CodeView({
             <strong title={project.path}>{project.name}</strong>
           </div>
           <div className="code-explorer__head-actions">
+            <button
+              type="button"
+              className="icon-btn code-explorer__quick-open"
+              aria-label="Quick open"
+              title="Quick open (Ctrl+P)"
+              onClick={() => openQuickOpenDialog()}
+            >
+              <Icon name="file" size={15} />
+            </button>
             <button
               type="button"
               className="icon-btn"
@@ -1574,184 +2253,319 @@ export function CodeView({
           </div>
         </div>
 
-        <div className="code-explorer__filter">
-          <Icon name="search" size={13} />
-          <input
-            type="search"
-            className="code-explorer__filter-input"
-            aria-label="Filter files"
-            placeholder="Filter files…"
-            value={filterText}
-            onChange={(event) => setFilterText(event.target.value)}
-            spellCheck={false}
-          />
-          {filterText ? (
-            <button
-              type="button"
-              className="code-explorer__filter-clear"
-              aria-label="Clear filter"
-              title="Clear filter"
-              onClick={() => setFilterText('')}
-            >
-              <Icon name="close" size={11} />
-            </button>
-          ) : null}
-        </div>
-
-        <div className="code-explorer__toolbar">
+        <div className="code-explorer__modes" role="group" aria-label="Explorer mode">
           <button
             type="button"
-            className="btn btn--secondary btn--small"
-            onClick={() => beginCreate('createFile')}
-            disabled={!tree || saving || crudBusy}
+            className={`code-explorer__mode ${sidebarMode === 'files' ? 'is-active' : ''}`}
+            aria-pressed={sidebarMode === 'files'}
+            onClick={() => setSidebarMode('files')}
           >
-            <Icon name="plus" size={12} />
-            New file
+            <Icon name="folder" size={13} />
+            Files
           </button>
           <button
             type="button"
-            className="btn btn--secondary btn--small"
-            onClick={() => beginCreate('createFolder')}
-            disabled={!tree || saving || crudBusy}
+            className={`code-explorer__mode ${sidebarMode === 'search' ? 'is-active' : ''}`}
+            aria-pressed={sidebarMode === 'search'}
+            title="Workspace search (Ctrl+Shift+F)"
+            onClick={() => {
+              setSidebarMode('search')
+              setSearchFocusTick((tick) => tick + 1)
+            }}
           >
-            <Icon name="folderPlus" size={12} />
-            New folder
+            <Icon name="search" size={13} />
+            Search
           </button>
         </div>
 
-        <div className="code-explorer__body">
-          {explorerError ? (
-            <div className="notice notice--danger" role="alert">
-              <Icon name="alert" size={15} />
-              <span>{explorerError}</span>
-              <button
-                type="button"
-                className="global-error__close"
-                aria-label="Dismiss explorer error"
-                onClick={() => setExplorerError(null)}
-              >
-                <Icon name="close" size={13} />
-              </button>
-            </div>
-          ) : null}
-
-          {crudForm ? (
-            <form className="explorer-crud" onSubmit={(event) => void submitCrud(event)}>
-              <label className="explorer-crud__label" htmlFor="explorer-crud-input">
-                {crudForm.kind === 'createFile'
-                  ? 'New file path'
-                  : crudForm.kind === 'createFolder'
-                    ? 'New folder path'
-                    : 'Rename to'}
-              </label>
-              <div className="explorer-crud__row">
-                <input
-                  id="explorer-crud-input"
-                  ref={crudInputRef}
-                  className="explorer-crud__input"
-                  value={crudForm.value}
-                  onChange={(event) =>
-                    setCrudForm((previous) =>
-                      previous ? { ...previous, value: event.target.value } : previous
-                    )
-                  }
-                  onKeyDown={(event) => {
-                    if (event.key === 'Escape') {
-                      event.preventDefault()
-                      cancelCrud()
-                    }
-                  }}
-                  placeholder={
-                    crudForm.kind === 'createFile'
-                      ? 'src/new-file.luau'
-                      : crudForm.kind === 'createFolder'
-                        ? 'src/new-folder'
-                        : 'new/path'
-                  }
-                  disabled={crudBusy}
-                  autoFocus
-                  spellCheck={false}
-                />
-                <button
-                  type="submit"
-                  className="btn btn--primary btn--small"
-                  disabled={crudBusy || !crudForm.value.trim()}
-                >
-                  {crudBusy
-                    ? 'Working…'
-                    : crudForm.kind === 'rename'
-                      ? 'Rename'
-                      : 'Create'}
-                </button>
+        {sidebarMode === 'files' ? (
+          <>
+            <div className="code-explorer__filter">
+              <Icon name="search" size={13} />
+              <input
+                type="search"
+                className="code-explorer__filter-input"
+                aria-label="Filter files"
+                placeholder="Filter files…"
+                value={filterText}
+                onChange={(event) => setFilterText(event.target.value)}
+                spellCheck={false}
+              />
+              {filterText ? (
                 <button
                   type="button"
-                  className="btn btn--ghost btn--small"
-                  onClick={cancelCrud}
-                  disabled={crudBusy}
+                  className="code-explorer__filter-clear"
+                  aria-label="Clear filter"
+                  title="Clear filter"
+                  onClick={() => setFilterText('')}
                 >
-                  Cancel
+                  <Icon name="close" size={11} />
                 </button>
-              </div>
-              {crudError ? (
-                <p className="explorer-crud__error" role="alert">
-                  {crudError}
+              ) : null}
+            </div>
+
+            <div className="code-explorer__toolbar">
+              <button
+                type="button"
+                className="btn btn--secondary btn--small"
+                onClick={() => beginCreate('createFile')}
+                disabled={!tree || saving || crudBusy}
+              >
+                <Icon name="plus" size={12} />
+                New file
+              </button>
+              <button
+                type="button"
+                className="btn btn--secondary btn--small"
+                onClick={() => beginCreate('createFolder')}
+                disabled={!tree || saving || crudBusy}
+              >
+                <Icon name="folderPlus" size={12} />
+                New folder
+              </button>
+            </div>
+
+            <div className="code-explorer__body">
+              {explorerError ? (
+                <div className="notice notice--danger" role="alert">
+                  <Icon name="alert" size={15} />
+                  <span>{explorerError}</span>
+                  <button
+                    type="button"
+                    className="global-error__close"
+                    aria-label="Dismiss explorer error"
+                    onClick={() => setExplorerError(null)}
+                  >
+                    <Icon name="close" size={13} />
+                  </button>
+                </div>
+              ) : null}
+
+              {crudForm ? (
+                <form className="explorer-crud" onSubmit={(event) => void submitCrud(event)}>
+                  <label className="explorer-crud__label" htmlFor="explorer-crud-input">
+                    {crudForm.kind === 'createFile'
+                      ? 'New file path'
+                      : crudForm.kind === 'createFolder'
+                        ? 'New folder path'
+                        : 'Rename to'}
+                  </label>
+                  <div className="explorer-crud__row">
+                    <input
+                      id="explorer-crud-input"
+                      ref={crudInputRef}
+                      className="explorer-crud__input"
+                      value={crudForm.value}
+                      onChange={(event) =>
+                        setCrudForm((previous) =>
+                          previous ? { ...previous, value: event.target.value } : previous
+                        )
+                      }
+                      onKeyDown={(event) => {
+                        if (event.key === 'Escape') {
+                          event.preventDefault()
+                          cancelCrud()
+                        }
+                      }}
+                      placeholder={
+                        crudForm.kind === 'createFile'
+                          ? 'src/new-file.luau'
+                          : crudForm.kind === 'createFolder'
+                            ? 'src/new-folder'
+                            : 'new/path'
+                      }
+                      disabled={crudBusy}
+                      autoFocus
+                      spellCheck={false}
+                    />
+                    <button
+                      type="submit"
+                      className="btn btn--primary btn--small"
+                      disabled={crudBusy || !crudForm.value.trim()}
+                    >
+                      {crudBusy ? 'Working…' : crudForm.kind === 'rename' ? 'Rename' : 'Create'}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn--ghost btn--small"
+                      onClick={cancelCrud}
+                      disabled={crudBusy}
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                  {crudError ? (
+                    <p className="explorer-crud__error" role="alert">
+                      {crudError}
+                    </p>
+                  ) : null}
+                </form>
+              ) : null}
+
+              {treeError && tree ? (
+                <div className="notice notice--danger" role="alert">
+                  <Icon name="alert" size={15} />
+                  <span>{treeError}</span>
+                </div>
+              ) : null}
+
+              {treeLoading && !tree ? (
+                <div className="code-explorer__status" role="status">
+                  <span className="spinner" aria-hidden="true" />
+                  <span>Loading files…</span>
+                </div>
+              ) : treeError && !tree ? (
+                <div className="notice notice--danger" role="alert">
+                  <Icon name="alert" size={15} />
+                  <span>{treeError}</span>
+                </div>
+              ) : tree && tree.nodes.length === 0 ? (
+                <p className="code-explorer__hint">This project folder is empty.</p>
+              ) : tree ? (
+                visibleNodes.length === 0 && isFiltering ? (
+                  <p className="code-explorer__hint">No files match “{filterText.trim()}”.</p>
+                ) : (
+                  <div role="tree" aria-label="Files">
+                    {visibleNodes.map((node) => (
+                      <FileTreeRow
+                        key={node.path}
+                        node={node}
+                        depth={0}
+                        expanded={effectiveExpanded}
+                        selectedPath={activePath}
+                        dirtyPaths={dirtyPaths}
+                        disabled={saving}
+                        onToggle={handleTreeToggle}
+                        onOpen={handleTreeOpen}
+                        onRename={handleTreeRename}
+                        onDelete={handleTreeDelete}
+                      />
+                    ))}
+                  </div>
+                )
+              ) : (
+                <p className="code-explorer__hint">No files loaded.</p>
+              )}
+              {tree?.truncated ? (
+                <p className="code-explorer__hint">
+                  Some entries were omitted because this project is very large.
                 </p>
               ) : null}
-            </form>
-          ) : null}
-
-          {treeError && tree ? (
-            <div className="notice notice--danger" role="alert">
-              <Icon name="alert" size={15} />
-              <span>{treeError}</span>
             </div>
-          ) : null}
-
-          {treeLoading && !tree ? (
-            <div className="code-explorer__status" role="status">
-              <span className="spinner" aria-hidden="true" />
-              <span>Loading files…</span>
-            </div>
-          ) : treeError && !tree ? (
-            <div className="notice notice--danger" role="alert">
-              <Icon name="alert" size={15} />
-              <span>{treeError}</span>
-            </div>
-          ) : tree && tree.nodes.length === 0 ? (
-            <p className="code-explorer__hint">This project folder is empty.</p>
-          ) : tree ? (
-            visibleNodes.length === 0 && isFiltering ? (
-              <p className="code-explorer__hint">
-                No files match “{filterText.trim()}”.
-              </p>
-            ) : (
-              <div role="tree" aria-label="Files">
-                {visibleNodes.map((node) => (
-                  <FileTreeRow
-                    key={node.path}
-                    node={node}
-                    depth={0}
-                    expanded={effectiveExpanded}
-                    selectedPath={activePath}
-                    dirtyPaths={dirtyPaths}
-                    disabled={saving}
-                    onToggle={handleTreeToggle}
-                    onOpen={handleTreeOpen}
-                    onRename={handleTreeRename}
-                    onDelete={handleTreeDelete}
-                  />
-                ))}
+          </>
+        ) : (
+          <div className="workspace-search" data-testid="workspace-search">
+            <form
+              className="workspace-search__form"
+              onSubmit={(event) => {
+                event.preventDefault()
+                submitSearchNow()
+              }}
+            >
+              <div className="workspace-search__field">
+                <Icon name="search" size={13} />
+                <input
+                  ref={searchInputRef}
+                  type="search"
+                  className="workspace-search__input"
+                  aria-label="Search workspace"
+                  placeholder="Search in files…"
+                  value={searchQuery}
+                  onChange={(event) => setSearchQuery(event.target.value)}
+                  spellCheck={false}
+                  autoComplete="off"
+                />
+                {searchQuery ? (
+                  <button
+                    type="button"
+                    className="code-explorer__filter-clear"
+                    aria-label="Clear search"
+                    title="Clear search"
+                    onClick={() => setSearchQuery('')}
+                  >
+                    <Icon name="close" size={11} />
+                  </button>
+                ) : null}
               </div>
-            )
-          ) : (
-            <p className="code-explorer__hint">No files loaded.</p>
-          )}
-          {tree?.truncated ? (
-            <p className="code-explorer__hint">
-              Some entries were omitted because this project is very large.
-            </p>
-          ) : null}
-        </div>
+              <div className="workspace-search__controls">
+                <button
+                  type="button"
+                  className={`workspace-search__case ${searchCaseSensitive ? 'is-active' : ''}`}
+                  aria-pressed={searchCaseSensitive}
+                  title="Match case"
+                  onClick={() => setSearchCaseSensitive((previous) => !previous)}
+                >
+                  Aa
+                </button>
+                <button
+                  type="submit"
+                  className="btn btn--secondary btn--small workspace-search__submit"
+                  disabled={!searchQuery.trim() || searchLoading}
+                  title="Run search now"
+                >
+                  {searchLoading ? 'Searching…' : 'Find'}
+                </button>
+              </div>
+            </form>
+            <div className="workspace-search__body">
+              {searchError ? (
+                <div className="notice notice--danger" role="alert">
+                  <Icon name="alert" size={15} />
+                  <span>{searchError}</span>
+                </div>
+              ) : !searchQuery.trim() ? (
+                <p className="code-explorer__hint">
+                  Search file contents across the project. Press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+
+                  <kbd>F</kbd> to jump here.
+                </p>
+              ) : searchLoading && !searchResults ? (
+                <div className="code-explorer__status" role="status">
+                  <span className="spinner" aria-hidden="true" />
+                  <span>Searching…</span>
+                </div>
+              ) : searchResults ? (
+                searchResults.matches.length === 0 ? (
+                  <p className="code-explorer__hint">No matches for “{searchResults.query}”.</p>
+                ) : (
+                  <>
+                    <p className="workspace-search__summary">
+                      {searchResults.matches.length} match
+                      {searchResults.matches.length === 1 ? '' : 'es'}
+                      {searchResults.truncated ? ' · truncated' : ''}
+                    </p>
+                    <div className="workspace-search__results">
+                      {searchResults.matches.map((match, index) => (
+                        <button
+                          key={`${match.path}:${match.line}:${match.column}:${index}`}
+                          type="button"
+                          className="search-result"
+                          title={`${match.path}:${match.line}:${match.column}`}
+                          onClick={() => handleOpenSearchMatch(match)}
+                        >
+                          <span className="search-result__loc">
+                            <code>{match.path}</code>
+                            <span>:{match.line}</span>
+                          </span>
+                          <code className="search-result__preview">{match.preview || ' '}</code>
+                        </button>
+                      ))}
+                    </div>
+                    {searchResults.truncated ? (
+                      <p className="workspace-search__truncated">
+                        Results were truncated. Refine the query to see more matches.
+                      </p>
+                    ) : null}
+                  </>
+                )
+              ) : searchLoading ? (
+                <div className="code-explorer__status" role="status">
+                  <span className="spinner" aria-hidden="true" />
+                  <span>Searching…</span>
+                </div>
+              ) : null}
+            </div>
+          </div>
+        )}
       </aside>
     ) : null
 
@@ -1838,6 +2652,28 @@ export function CodeView({
                   ) : saveNotice ? (
                     <span className="save-note">{saveNotice}</span>
                   ) : null}
+                  {isLuauOrLuaPath(activeTab.path) ? (
+                    <button
+                      type="button"
+                      className="btn btn--secondary btn--small editor-tool-btn"
+                      title="Format with StyLua"
+                      aria-busy={formatting}
+                      onClick={() => void handleFormat()}
+                      disabled={saving || fileLoading || formatting}
+                    >
+                      {formatting ? 'Formatting…' : 'Format'}
+                    </button>
+                  ) : null}
+                  <button
+                    type="button"
+                    className="btn btn--secondary btn--small editor-tool-btn"
+                    title="Lint workspace with Selene"
+                    aria-busy={linting}
+                    onClick={() => void handleLint()}
+                    disabled={saving || linting}
+                  >
+                    {linting ? 'Linting…' : 'Lint'}
+                  </button>
                   {dirty ? (
                     <button
                       type="button"
@@ -1895,6 +2731,13 @@ export function CodeView({
                           {tab.dirty ? (
                             <span className="editor-tab__dirty" title="Unsaved changes" />
                           ) : null}
+                          {tab.externalChanged ? (
+                            <span
+                              className="editor-tab__external"
+                              title="Changed on disk"
+                              aria-label="Changed on disk"
+                            />
+                          ) : null}
                         </button>
                         <button
                           type="button"
@@ -1917,6 +2760,38 @@ export function CodeView({
                   <Icon name="file" size={14} />
                   <code title={activePath}>{activePath}</code>
                   {activeTab?.loading ? <span className="save-note">Loading…</span> : null}
+                </div>
+              ) : null}
+
+              {activeTab?.externalChanged && activeTab.loadedFile ? (
+                <div
+                  className="notice notice--warning editor-conflict editor-external-change"
+                  role="alert"
+                  data-testid="external-change-banner"
+                >
+                  <Icon name="alert" size={15} />
+                  <div className="editor-conflict__body">
+                    <strong>File changed on disk</strong>
+                    <span>This file changed on disk while you had unsaved edits.</span>
+                    <div className="editor-conflict__actions">
+                      <button
+                        type="button"
+                        className="btn btn--secondary btn--small"
+                        onClick={() => void handleExternalReload(activeTab.path)}
+                        disabled={saving}
+                      >
+                        Reload from disk
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn--ghost btn--small"
+                        onClick={() => dismissExternalChanged(activeTab.path)}
+                        disabled={saving}
+                      >
+                        Keep mine
+                      </button>
+                    </div>
+                  </div>
                 </div>
               ) : null}
 
@@ -1955,6 +2830,46 @@ export function CodeView({
                 </div>
               ) : null}
 
+              {toolNotice ? (
+                <div
+                  className={`notice editor-notice code-inline-notice code-inline-notice--${toolNotice.tone}`}
+                  role={toolNotice.tone === 'error' ? 'alert' : 'status'}
+                  data-testid="code-tool-notice"
+                >
+                  <Icon name={toolNotice.tone === 'info' ? 'info' : 'alert'} size={15} />
+                  <span>{toolNotice.message}</span>
+                  <button
+                    type="button"
+                    className="code-inline-notice__dismiss"
+                    aria-label="Dismiss notice"
+                    title="Dismiss"
+                    onClick={() => setToolNotice(null)}
+                  >
+                    <Icon name="close" size={12} />
+                  </button>
+                </div>
+              ) : null}
+
+              {lintResult && !lintResult.available && lintResult.message ? (
+                <div
+                  className="notice editor-notice code-inline-notice code-inline-notice--info"
+                  role="status"
+                  data-testid="lint-unavailable"
+                >
+                  <Icon name="info" size={15} />
+                  <span>{lintResult.message}</span>
+                  <button
+                    type="button"
+                    className="code-inline-notice__dismiss"
+                    aria-label="Dismiss lint notice"
+                    title="Dismiss"
+                    onClick={() => setLintResult(null)}
+                  >
+                    <Icon name="close" size={12} />
+                  </button>
+                </div>
+              ) : null}
+
               <div className="editor-body">
                 {!activeTab ? (
                   <div className="editor-placeholder">
@@ -1962,8 +2877,8 @@ export function CodeView({
                     <h3>Select a file to start editing</h3>
                     <p>
                       Choose a file from the explorer. Luau and Lua files open with syntax
-                      highlighting and can be saved back to the project with{' '}
-                      <kbd>Ctrl</kbd>+<kbd>S</kbd>.
+                      highlighting and can be saved back to the project with <kbd>Ctrl</kbd>+
+                      <kbd>S</kbd>.
                     </p>
                   </div>
                 ) : activeTab.loading ? (
@@ -2010,6 +2925,62 @@ export function CodeView({
                 )}
               </div>
 
+              {lintResult &&
+              lintResult.available &&
+              (lintResult.diagnostics.length > 0 || lintResult.message) ? (
+                <section
+                  className="problems-panel"
+                  aria-label="Problems"
+                  data-testid="problems-panel"
+                >
+                  <div className="problems-panel__head">
+                    <button
+                      type="button"
+                      className="problems-panel__toggle"
+                      aria-expanded={problemsExpanded}
+                      onClick={() => setProblemsExpanded((previous) => !previous)}
+                    >
+                      <Icon name={problemsExpanded ? 'chevronDown' : 'chevronRight'} size={12} />
+                      <span>Problems</span>
+                      <span className="problems-panel__count">{lintResult.diagnostics.length}</span>
+                    </button>
+                    <span className="problems-panel__source">Selene</span>
+                  </div>
+                  {problemsExpanded ? (
+                    <div className="problems-panel__list">
+                      {lintResult.message ? (
+                        <p className="problems-panel__message">{lintResult.message}</p>
+                      ) : null}
+                      {lintResult.diagnostics.map((diagnostic, index) => (
+                        <button
+                          key={`${diagnostic.path}:${diagnostic.line}:${diagnostic.column}:${diagnostic.code}:${index}`}
+                          type="button"
+                          className={`problem-row problem-row--${diagnostic.severity}`}
+                          title={`${diagnostic.path}:${diagnostic.line}:${diagnostic.column} ${diagnostic.message}`}
+                          onClick={() => handleOpenDiagnostic(diagnostic)}
+                        >
+                          <span
+                            className={`problem-row__severity problem-row__severity--${diagnostic.severity}`}
+                          >
+                            {diagnostic.severity === 'error' ? 'Error' : 'Warning'}
+                          </span>
+                          <span className="problem-row__loc">
+                            <code>{normalizeRelativePath(diagnostic.path)}</code>
+                            <span>
+                              :{diagnostic.line}:{diagnostic.column}
+                            </span>
+                          </span>
+                          <span className="problem-row__message">{diagnostic.message}</span>
+                          {diagnostic.code ? (
+                            <span className="problem-row__code">{diagnostic.code}</span>
+                          ) : null}
+                        </button>
+                      ))}
+                    </div>
+                  ) : null}
+                </section>
+              ) : null}
+
               {activeTab?.loadedFile ? (
                 <div className="editor-statusbar" data-testid="editor-statusbar">
                   <div className="editor-statusbar__group">
@@ -2031,7 +3002,10 @@ export function CodeView({
                   </div>
                   <div className="editor-statusbar__group">
                     {activePath ? (
-                      <span className="editor-statusbar__item editor-statusbar__path" title={activePath}>
+                      <span
+                        className="editor-statusbar__item editor-statusbar__path"
+                        title={activePath}
+                      >
                         {baseName(activePath)}
                       </span>
                     ) : null}
@@ -2062,6 +3036,90 @@ export function CodeView({
           </section>
         </div>
       )}
+      {quickOpenOpen ? (
+        <div
+          className="quick-open-backdrop"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) {
+              closeQuickOpen()
+            }
+          }}
+        >
+          <div
+            className="quick-open"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Quick open file"
+            data-testid="quick-open-dialog"
+          >
+            <div className="quick-open__field">
+              <Icon name="search" size={14} />
+              <input
+                ref={quickOpenInputRef}
+                type="text"
+                className="quick-open__input"
+                aria-label="Quick open search"
+                placeholder="Search files by name or path…"
+                value={quickOpenQuery}
+                onChange={(event) => {
+                  setQuickOpenQuery(event.target.value)
+                  setQuickOpenIndex(0)
+                }}
+                onKeyDown={handleQuickOpenKeyDown}
+                spellCheck={false}
+                autoComplete="off"
+                autoFocus
+              />
+              <kbd className="quick-open__kbd">Esc</kbd>
+            </div>
+            {quickOpenResults.length === 0 ? (
+              <p className="quick-open__empty">
+                {allFiles.length === 0
+                  ? 'No files available in this project.'
+                  : `No files match “${quickOpenQuery.trim()}”.`}
+              </p>
+            ) : (
+              <div className="quick-open__results">
+                {quickOpenResults.map((filePath, index) => {
+                  const directory = parentDirectory(filePath)
+                  const isHighlighted = index === highlightedQuickIndex
+                  return (
+                    <button
+                      key={filePath}
+                      type="button"
+                      className={`quick-open__item ${isHighlighted ? 'is-active' : ''}`}
+                      onMouseEnter={() => setQuickOpenIndex(index)}
+                      onClick={() => openQuickOpenFile(filePath)}
+                    >
+                      <Icon name="file" size={13} />
+                      <span className="quick-open__path">
+                        {directory ? <span className="quick-open__dir">{directory}/</span> : null}
+                        <span className="quick-open__name">{baseName(filePath)}</span>
+                      </span>
+                    </button>
+                  )
+                })}
+              </div>
+            )}
+            <div className="quick-open__footer">
+              <span>
+                <kbd>↑</kbd>
+                <kbd>↓</kbd> navigate
+              </span>
+              <span>
+                <kbd>Enter</kbd> open
+              </span>
+              <span>
+                <kbd>Esc</kbd> close
+              </span>
+              <span className="quick-open__count">
+                {quickOpenResults.length}
+                {allFiles.length > quickOpenResults.length ? ` of ${allFiles.length}` : ''} files
+              </span>
+            </div>
+          </div>
+        </div>
+      ) : null}
       {dialog}
     </div>
   )
