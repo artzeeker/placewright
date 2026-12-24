@@ -1,0 +1,494 @@
+/* Git enhancements: diff preview drawer, row actions, operation controls,
+   inline Git identity setup, pull request customization, and patch coloring. */
+
+/* File row actions */
+
+.git-file__actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.git-file__action {
+  padding: 3px 6px;
+  font-size: 9.5px;
+  line-height: 1.2;
+}
+
+.git-file__action.is-active {
+  color: var(--accent-strong);
+  background: rgba(255, 178, 86, 0.12);
+}
+
+.git-file__action--icon {
+  padding: 3px 5px;
+}
+
+.git-file__action--danger {
+  color: #ffb3b3;
+}
+
+.git-file__action--danger:hover:not(:disabled) {
+  color: #ffd4d4;
+  background: rgba(255, 123, 123, 0.12);
+}
+
+.git-file--diff-open {
+  border-color: rgba(255, 178, 86, 0.26);
+  background: rgba(255, 178, 86, 0.06);
+}
+
+/* Operation banner */
+
+.git-operation-banner {
+  align-items: flex-start;
+}
+
+.git-operation-banner__content {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 7px;
+  min-width: 0;
+}
+
+.git-operation-banner__content > span {
+  min-width: 0;
+  word-break: break-word;
+}
+
+.git-operation-banner__actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.git-operation-banner__actions .btn {
+  padding: 4px 9px;
+  font-size: 10.5px;
+}
+
+/* Working-tree diff preview drawer */
+
+.git-diff-drawer {
+  position: fixed;
+  top: 92px;
+  right: 32px;
+  bottom: 32px;
+  z-index: 80;
+  display: flex;
+  flex-direction: column;
+  width: min(780px, calc(100vw - 360px));
+  min-width: min(520px, calc(100vw - 64px));
+  overflow: hidden;
+  border: 1px solid var(--border-strong);
+  border-radius: 14px;
+  background: #0c1520;
+  box-shadow:
+    0 22px 60px rgba(0, 0, 0, 0.55),
+    0 0 0 1px rgba(0, 0, 0, 0.15);
+}
+
+.git-diff-drawer__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  flex-shrink: 0;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.018);
+}
+
+.git-diff-drawer__title {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.git-diff-drawer__eyebrow {
+  color: var(--accent);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.git-diff-drawer__path {
+  overflow: hidden;
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.git-diff-drawer__controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.git-diff-drawer__body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  background: #0b131c;
+}
+
+.git-diff-drawer__body > .notice {
+  margin: 12px;
+}
+
+.git-diff-drawer .side-diff {
+  min-width: 520px;
+}
+
+.git-diff-drawer__state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  min-height: 220px;
+  padding: 26px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.6;
+  text-align: center;
+}
+
+.git-diff-drawer__state p {
+  max-width: 360px;
+  margin: 0;
+}
+
+.git-diff-drawer__state code {
+  color: #a8cbe8;
+  font-family: var(--font-mono);
+}
+
+.git-diff-drawer__note {
+  margin: 0;
+  padding: 7px 11px;
+  border-top: 1px solid var(--border);
+  color: #ffdaa5;
+  font-family: var(--font-sans);
+  font-size: 10.5px;
+}
+
+@media (max-width: 900px) {
+  .git-diff-drawer {
+    top: 72px;
+    right: 16px;
+    bottom: 16px;
+    left: 16px;
+    width: auto;
+    min-width: 0;
+  }
+
+  .git-diff-drawer .side-diff {
+    min-width: 420px;
+  }
+}
+
+/* Commit graph */
+
+.commit-graph {
+  position: relative;
+  align-self: stretch;
+  height: auto;
+  min-height: 44px;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+.commit-graph__svg {
+  display: block;
+  height: 100%;
+}
+
+.commit-graph__node {
+  position: absolute;
+  top: 50%;
+  width: 8px;
+  height: 8px;
+  box-sizing: border-box;
+  transform: translate(-50%, -50%);
+  border: 2.2px solid var(--accent);
+  border-radius: 50%;
+  background: #0b131c;
+  pointer-events: none;
+}
+
+.commit-graph::-webkit-scrollbar {
+  height: 3px;
+}
+
+/* Inline Git identity setup */
+
+.git-commit-form__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.git-identity-toggle {
+  padding: 0;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.git-identity-card {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  flex-shrink: 0;
+  padding: 9px 11px 10px;
+  border-top: 1px solid var(--border);
+  background: rgba(108, 184, 255, 0.035);
+}
+
+.git-identity-card__head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.git-identity-card__head strong {
+  color: var(--text-soft);
+  font-size: 11px;
+  font-weight: 650;
+}
+
+.git-identity-card__head span {
+  color: var(--faint);
+  font-size: 9.5px;
+  line-height: 1.45;
+}
+
+.git-identity-card__row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.git-identity-card__field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.git-identity-card__field label {
+  color: var(--faint);
+  font-size: 9px;
+  font-weight: 650;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.git-identity-card__field input {
+  width: 100%;
+  padding: 5px 7px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: #0b131c;
+  color: var(--text);
+  font: inherit;
+  font-size: 10.5px;
+}
+
+.git-identity-card__field input:focus {
+  outline: none;
+  border-color: rgba(108, 184, 255, 0.55);
+  box-shadow: 0 0 0 2px rgba(108, 184, 255, 0.12);
+}
+
+.git-identity-card__actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 7px;
+}
+
+.git-identity-card__actions .btn {
+  padding: 4px 8px;
+  font-size: 10px;
+}
+
+/* Pull request customization */
+
+.github-pr__customize {
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.012);
+}
+
+.github-pr__customize > summary {
+  padding: 6px 9px;
+  color: var(--muted);
+  font-size: 11px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.github-pr__customize > summary span {
+  color: var(--faint);
+}
+
+.github-pr__customize[open] > summary {
+  border-bottom: 1px solid var(--border);
+  color: var(--text-soft);
+}
+
+.github-pr__fields {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 8px 9px 9px;
+}
+
+.github-pr__field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.github-pr__field label {
+  color: var(--faint);
+  font-size: 9.5px;
+  font-weight: 650;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.github-pr__field label span {
+  font-weight: 500;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.github-pr__field input,
+.github-pr__field textarea {
+  width: 100%;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: #0b131c;
+  color: var(--text);
+  font: inherit;
+  font-size: 11.5px;
+  line-height: 1.45;
+  resize: vertical;
+}
+
+.github-pr__field input:focus,
+.github-pr__field textarea:focus {
+  outline: none;
+  border-color: rgba(255, 178, 86, 0.55);
+  box-shadow: 0 0 0 3px rgba(255, 178, 86, 0.1);
+}
+
+.github-pr__draft {
+  margin-top: 1px;
+  font-size: 11px;
+}
+
+/* Colored commit patch lines */
+
+.commit-patch__line {
+  display: block;
+  min-height: 1.55em;
+}
+
+.commit-patch__line--add {
+  color: #8fe4bd;
+  background: rgba(84, 214, 162, 0.085);
+}
+
+.commit-patch__line--del {
+  color: #ffb0b0;
+  background: rgba(255, 123, 123, 0.085);
+}
+
+.commit-patch__line--hunk {
+  color: #ffc278;
+  background: rgba(255, 178, 86, 0.075);
+}
+
+.commit-patch__line--meta {
+  color: #7f93a8;
+}
+
+.commit-patch__line--context {
+  color: #cbd9e8;
+}
+
+/* History cap */
+
+.commit-list__cap {
+  color: var(--faint);
+  font-size: 10.5px;
+  text-align: center;
+}
+
+/* Scoped confirmation dialog styles for the Git workspace */
+
+.git-view .confirm-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: rgba(4, 8, 13, 0.68);
+  backdrop-filter: blur(3px);
+}
+
+.git-view .confirm-dialog {
+  width: min(420px, 100%);
+  padding: 18px 18px 16px;
+  border: 1px solid var(--border-strong);
+  border-radius: 14px;
+  background: #101923;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+}
+
+.git-view .confirm-dialog__title {
+  margin: 0 0 8px;
+  font-family: var(--font-display);
+  font-size: 16px;
+  font-weight: 650;
+}
+
+.git-view .confirm-dialog__message {
+  margin: 0;
+  color: var(--text-soft);
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+
+.git-view .confirm-dialog__detail {
+  margin: 8px 0 0;
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.55;
+}
+
+.git-view .confirm-dialog__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 16px;
+}

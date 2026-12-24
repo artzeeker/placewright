@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import type {
   GitHubPublishInput,
+  GitHubPullRequestInput,
   GitHubPullRequestResult,
   GitHubStatusResult,
   GitRemoteInfo,
@@ -17,7 +18,7 @@ interface GitHubPanelProps {
   remotes: GitRemoteInfo[]
   busyAction: string | null
   lastPullRequest: GitHubPullRequestResult | null
-  onCreatePullRequest: () => void
+  onCreatePullRequest: (input?: GitHubPullRequestInput) => void
   onPublish: (input: GitHubPublishInput) => Promise<boolean>
   onOpenGitHub: (url: string) => void
   onGoRemotes: () => void
@@ -47,6 +48,10 @@ export function GitHubPanel({
   const [publishName, setPublishName] = useState(defaultRepositoryName(project.name))
   const [visibility, setVisibility] = useState<'private' | 'public'>('private')
   const [description, setDescription] = useState('')
+  const [prTitle, setPrTitle] = useState('')
+  const [prBody, setPrBody] = useState('')
+  const [prBase, setPrBase] = useState('')
+  const [prDraft, setPrDraft] = useState(false)
   const gh = github?.gh ?? null
   const repo = github?.repo ?? null
   const busy = busyAction !== null
@@ -59,7 +64,28 @@ export function GitHubPanel({
     setPublishName(defaultRepositoryName(project.name))
     setVisibility('private')
     setDescription('')
+    setPrTitle('')
+    setPrBody('')
+    setPrBase('')
+    setPrDraft(false)
   }, [project.id, project.name])
+
+  useEffect(() => {
+    if (!lastPullRequest) return
+    setPrTitle('')
+    setPrBody('')
+    setPrBase('')
+    setPrDraft(false)
+  }, [lastPullRequest])
+
+  function handleCreatePullRequest(): void {
+    onCreatePullRequest({
+      base: prBase.trim() || undefined,
+      title: prTitle.trim() || undefined,
+      body: prBody.trim() || undefined,
+      draft: prDraft
+    })
+  }
 
   async function handlePublishSubmit(event: React.FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault()
@@ -151,14 +177,74 @@ export function GitHubPanel({
             </p>
             <p className="field-hint">
               Create Pull Request pushes the current branch to <code>{repo.remoteName}</code>{' '}
-              and runs <code>gh pr create --fill</code> using your commit messages. Create and
-              switch to a feature branch first; an existing open PR for the branch is reused.
+              and runs <code>gh pr create</code>. Leave the optional fields blank to use your
+              commit messages and the repository default branch (<code>--fill</code>). Create
+              and switch to a feature branch first; an existing open PR for the branch is
+              reused.
             </p>
+            <details className="github-pr__customize" data-testid="pr-customize">
+              <summary>
+                Customize pull request <span>(optional)</span>
+              </summary>
+              <div className="github-pr__fields">
+                <div className="github-pr__field">
+                  <label htmlFor="pr-title">
+                    Title <span>(optional)</span>
+                  </label>
+                  <input
+                    id="pr-title"
+                    type="text"
+                    value={prTitle}
+                    onChange={(event) => setPrTitle(event.target.value)}
+                    placeholder="Defaults to your latest commit message"
+                    autoComplete="off"
+                    disabled={busy}
+                  />
+                </div>
+                <div className="github-pr__field">
+                  <label htmlFor="pr-base">
+                    Base branch <span>(optional)</span>
+                  </label>
+                  <input
+                    id="pr-base"
+                    type="text"
+                    value={prBase}
+                    onChange={(event) => setPrBase(event.target.value)}
+                    placeholder="Defaults to the repository default branch"
+                    spellCheck={false}
+                    autoComplete="off"
+                    disabled={busy}
+                  />
+                </div>
+                <div className="github-pr__field">
+                  <label htmlFor="pr-body">
+                    Description <span>(optional)</span>
+                  </label>
+                  <textarea
+                    id="pr-body"
+                    rows={3}
+                    value={prBody}
+                    onChange={(event) => setPrBody(event.target.value)}
+                    placeholder="Add context for reviewers…"
+                    disabled={busy}
+                  />
+                </div>
+                <label className="checkbox-row github-pr__draft">
+                  <input
+                    type="checkbox"
+                    checked={prDraft}
+                    onChange={(event) => setPrDraft(event.target.checked)}
+                    disabled={busy}
+                  />
+                  <span>Create as draft pull request</span>
+                </label>
+              </div>
+            </details>
             <div className="github-pr__actions">
               <button
                 type="button"
                 className="btn btn--primary btn--small"
-                onClick={onCreatePullRequest}
+                onClick={handleCreatePullRequest}
                 disabled={busy || !canCreatePr}
                 data-testid="create-pr-button"
               >

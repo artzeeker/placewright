@@ -1,30 +1,63 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type {
+  ChangeFileEntry,
   GitBranchInfo,
   GitFileEntry,
   GitHistory,
   GitHubPublishInput,
+  GitHubPullRequestInput,
   GitHubPullRequestResult,
   GitHubStatusResult,
   GitOperationState,
   GitRemoteInfo,
+  GitStatus,
   GitStatusResult,
+  GitWorkingTreeDiff,
   IpcResult,
   Project
 } from '@shared/contracts'
+import { useConfirmDialog } from './ConfirmDialog'
 import { GitBranchesPanel } from './GitBranchesPanel'
 import { GitHubPanel } from './GitHubPanel'
 import { GitHistoryPanel } from './GitHistoryPanel'
 import { GitRemotesPanel } from './GitRemotesPanel'
 import { Icon } from './Icon'
+import { SideBySideDiff } from './SideBySideDiff'
 import { StatusPill } from './StatusPill'
+import '../styles/git-enhancements.css'
 
 type GitTab = 'history' | 'branches' | 'remotes' | 'github'
+type ChangeSection = 'staged' | 'unstaged'
 
 interface GitViewProps {
   project: Project | null
   onGoProjects: () => void
+  onProjectsChanged?: () => void
+  onOpenCodeFile?: (relativePath: string) => void
 }
+
+interface GitDraft {
+  commitMessage: string
+  activeTab: GitTab
+}
+
+interface HistoryLimitState {
+  projectId: string
+  limit: number
+}
+
+interface DiffTarget {
+  path: string
+  staged: boolean
+}
+
+type PerformResult<T> = { ok: true; value: T } | { ok: false; error: string }
+
+const HISTORY_PAGE_SIZE = 80
+const HISTORY_MAX = 500
+
+// Preserve per-project drafts while GitView is unmounted during view switches.
+const gitDrafts = new Map<string, GitDraft>()
 
 const OPERATION_LABELS: Record<Exclude<GitOperationState, null>, string> = {
   merge: 'Merge',
@@ -56,28 +89,178 @@ function errorMessage(error: unknown): string {
   return error instanceof Error && error.message ? error.message : 'Unexpected error.'
 }
 
+function kindFromStatusCode(code: string | null): GitFileEntry['status'] | null {
+  switch (code) {
+    case 'A':
+      return 'added'
+    case 'M':
+      return 'modified'
+    case 'D':
+      return 'deleted'
+    case 'R':
+      return 'renamed'
+    case 'C':
+      return 'copied'
+    case 'T':
+      return 'typechange'
+    case 'U':
+      return 'conflicted'
+    case '?':
+      return 'untracked'
+    default:
+      return null
+  }
+}
+
+/**
+ * A file can be staged and unstaged at the same time (e.g. `AD`, `MD`, `RM`).
+ * Show the status that applies to the list being rendered instead of always
+ * sharing the index-derived entry status.
+ */
+function sectionStatus(entry: GitFileEntry, section: ChangeSection): GitFileEntry['status'] {
+  if (entry.conflicted) return 'conflicted'
+  const code = section === 'staged' ? entry.indexStatus : entry.workTreeStatus
+  return (code ? kindFromStatusCode(code) : null) ?? entry.status
+}
+
+function canCommitStatus(status: GitStatus): boolean {
+  if (status.conflictedCount > 0) return false
+  if (status.operation && status.operation !== 'merge') return false
+  if (status.stagedCount === 0 && status.operation !== 'merge') return false
+  return true
+}
+
+function commitHintFor(status: GitStatus): string {
+  if (status.conflictedCount > 0) {
+    if (status.operation && status.operation !== 'merge') {
+      return `Resolve conflicts, stage them, then Continue or Abort the ${OPERATION_LABELS[status.operation].toLowerCase()}.`
+    }
+    return 'Resolve conflicts before committing.'
+  }
+  if (status.operation && status.operation !== 'merge') {
+    const label = OPERATION_LABELS[status.operation].toLowerCase()
+    return `Use Continue or Abort to finish the ${label} instead of committing.`
+  }
+  if (status.operation === 'merge') {
+    return status.stagedCount === 0
+      ? 'No conflicts remain — commit to finish the merge.'
+      : `${status.stagedCount} staged file${
+          status.stagedCount === 1 ? '' : 's'
+        } — commit to finish the merge.`
+  }
+  if (status.stagedCount === 0) return 'Stage files to enable commit.'
+  return `${status.stagedCount} staged file${status.stagedCount === 1 ? '' : 's'}`
+}
+
+function operationGuidance(
+  operation: Exclude<GitOperationState, null>,
+  conflictedCount: number,
+  stagedCount: number
+): string {
+  switch (operation) {
+    case 'merge':
+      if (conflictedCount > 0) {
+        return 'Resolve conflicted files in Code, stage them here, then commit to finish the merge.'
+      }
+      return stagedCount > 0
+        ? 'All conflicts are resolved. Commit to finish the merge, or abort the merge.'
+        : 'All conflicts are resolved. Commit to finish the merge (even with nothing staged), or abort the merge.'
+    case 'rebase':
+      return conflictedCount > 0
+        ? 'Resolve conflicted files in Code and stage them here, then click Continue to apply the next commit. Do not commit while rebasing; Abort cancels the rebase.'
+        : 'No conflicts remain. Click Continue to apply the next commit in the rebase, or Abort to cancel it. Do not commit while rebasing.'
+    case 'cherry-pick':
+      return conflictedCount > 0
+        ? 'Resolve conflicted files in Code and stage them here, then click Continue to finish the cherry-pick, or Abort to cancel it.'
+        : 'Cherry-pick paused. Click Continue to finish it, or Abort to cancel it.'
+    case 'revert':
+      return conflictedCount > 0
+        ? 'Resolve conflicted files in Code and stage them here, then click Continue to finish the revert, or Abort to cancel it.'
+        : 'Revert paused. Click Continue to finish it, or Abort to cancel it.'
+    case 'bisect':
+      return 'Use "git bisect" in a terminal to mark commits or reset the bisect.'
+  }
+}
+
+function isIdentityError(message: string): boolean {
+  return /Author identity unknown|Committer identity unknown|Please tell me who you are|unable to auto-detect email address|Empty ident name|user\.name|user\.email/i.test(
+    message
+  )
+}
+
+function upstreamRemoteFor(remotes: GitRemoteInfo[], status: GitStatus | null): string | null {
+  const upstream = status?.upstream
+  if (!upstream) return null
+  const branch = status?.branch ?? null
+  if (branch) {
+    const exact = remotes.find((remote) => upstream === `${remote.name}/${branch}`)
+    if (exact) return exact.name
+  }
+  const matches = remotes
+    .filter((remote) => upstream === remote.name || upstream.startsWith(`${remote.name}/`))
+    .sort((a, b) => b.name.length - a.name.length)
+  return matches[0]?.name ?? null
+}
+
+function pickDefaultRemote(
+  remotes: GitRemoteInfo[],
+  previous: string,
+  status: GitStatus | null,
+  preferPrevious: boolean
+): string {
+  if (remotes.length === 0) return ''
+  if (preferPrevious && previous && remotes.some((remote) => remote.name === previous)) {
+    return previous
+  }
+  const upstreamRemote = upstreamRemoteFor(remotes, status)
+  if (upstreamRemote && remotes.some((remote) => remote.name === upstreamRemote)) {
+    return upstreamRemote
+  }
+  if (previous && remotes.some((remote) => remote.name === previous)) {
+    return previous
+  }
+  return remotes.find((remote) => remote.name === 'origin')?.name ?? remotes[0]?.name ?? ''
+}
+
 function GitChangeRow({
   entry,
   section,
   busy,
-  onAction
+  diffOpen,
+  onAction,
+  onToggleDiff,
+  onDiscard,
+  onOpenCode
 }: {
   entry: GitFileEntry
-  section: 'staged' | 'unstaged'
+  section: ChangeSection
   busy: boolean
+  diffOpen: boolean
   onAction: (path: string) => void
+  onToggleDiff: (entry: GitFileEntry, section: ChangeSection) => void
+  onDiscard: (entry: GitFileEntry) => void
+  onOpenCode?: (path: string) => void
 }): React.JSX.Element {
-  const statusClass = entry.conflicted ? 'conflicted' : entry.status
+  const displayStatus = sectionStatus(entry, section)
+  const statusClass = entry.conflicted ? 'conflicted' : displayStatus
   const actionLabel =
     section === 'staged' ? 'Unstage' : entry.conflicted ? 'Mark resolved' : 'Stage'
+  const canOpenCode =
+    Boolean(onOpenCode) &&
+    displayStatus !== 'deleted' &&
+    entry.workTreeStatus !== 'D'
+  const canDiscard = section === 'unstaged' && !entry.conflicted
+  const untracked = entry.status === 'untracked' || entry.workTreeStatus === '?'
   return (
     <div
-      className={`git-file git-file--${statusClass}`}
+      className={`git-file git-file--${statusClass} ${
+        diffOpen ? 'git-file--diff-open' : ''
+      }`}
       data-testid={`git-file-${section}-${entry.path}`}
       data-path={entry.path}
     >
       <span className={`git-file__badge git-file__badge--${statusClass}`}>
-        {FILE_STATUS_LABELS[entry.status]}
+        {FILE_STATUS_LABELS[displayStatus]}
       </span>
       <div
         className="git-file__path"
@@ -91,29 +274,90 @@ function GitChangeRow({
           <span className="git-file__mixed">partially staged</span>
         ) : null}
       </div>
-      <button
-        type="button"
-        className="btn btn--ghost btn--small git-file__action"
-        onClick={() => onAction(entry.path)}
-        disabled={busy}
-        aria-label={`${actionLabel} ${entry.path}`}
-      >
-        {actionLabel}
-      </button>
+      <div className="git-file__actions">
+        <button
+          type="button"
+          className={`btn btn--ghost btn--small git-file__action ${
+            diffOpen ? 'is-active' : ''
+          }`}
+          onClick={() => onToggleDiff(entry, section)}
+          aria-label={`${diffOpen ? 'Hide' : 'Show'} diff for ${entry.path}`}
+          aria-expanded={diffOpen}
+          title={diffOpen ? 'Hide diff preview' : 'Preview changes'}
+        >
+          Diff
+        </button>
+        {canOpenCode && onOpenCode ? (
+          <button
+            type="button"
+            className="btn btn--ghost btn--small git-file__action git-file__action--icon"
+            onClick={() => onOpenCode(entry.path)}
+            aria-label={`Open in Code: ${entry.path}`}
+            title="Open in Code"
+          >
+            <Icon name="code" size={13} />
+          </button>
+        ) : null}
+        {canDiscard ? (
+          <button
+            type="button"
+            className="btn btn--ghost btn--small git-file__action git-file__action--danger"
+            onClick={() => onDiscard(entry)}
+            disabled={busy}
+            aria-label={`Discard ${entry.path}`}
+            title={untracked ? 'Delete untracked file' : 'Discard unstaged changes'}
+          >
+            Discard
+          </button>
+        ) : null}
+        <button
+          type="button"
+          className="btn btn--ghost btn--small git-file__action"
+          onClick={() => onAction(entry.path)}
+          disabled={busy}
+          aria-label={`${actionLabel} ${entry.path}`}
+        >
+          {actionLabel}
+        </button>
+      </div>
     </div>
   )
 }
 
-export function GitView({ project, onGoProjects }: GitViewProps): React.JSX.Element {
-  const [statusResult, setStatusResult] = useState<GitStatusResult | null>(null)
-  const [history, setHistory] = useState<GitHistory | null>(null)
-  const [branches, setBranches] = useState<GitBranchInfo[]>([])
-  const [remotes, setRemotes] = useState<GitRemoteInfo[]>([])
-  const [github, setGithub] = useState<GitHubStatusResult | null>(null)
+export function GitView({
+  project,
+  onGoProjects,
+  onProjectsChanged,
+  onOpenCodeFile
+}: GitViewProps): React.JSX.Element {
+  const [statusState, setStatusState] = useState<{
+    projectId: string
+    value: GitStatusResult
+  } | null>(null)
+  const [historyState, setHistoryState] = useState<{
+    projectId: string
+    value: GitHistory
+  } | null>(null)
+  const [branchesState, setBranchesState] = useState<{
+    projectId: string
+    value: GitBranchInfo[]
+  } | null>(null)
+  const [remotesState, setRemotesState] = useState<{
+    projectId: string
+    value: GitRemoteInfo[]
+  } | null>(null)
+  const [githubState, setGithubState] = useState<{
+    projectId: string
+    value: GitHubStatusResult
+  } | null>(null)
   const [tab, setTab] = useState<GitTab>('history')
-  const [historyLimit, setHistoryLimit] = useState(80)
+  const [historyLimitState, setHistoryLimitState] = useState<HistoryLimitState>(() => ({
+    projectId: project?.id ?? '',
+    limit: HISTORY_PAGE_SIZE
+  }))
   const [refreshTick, setRefreshTick] = useState(0)
   const [loading, setLoading] = useState(false)
+  const [historyLoading, setHistoryLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
@@ -123,90 +367,146 @@ export function GitView({ project, onGoProjects }: GitViewProps): React.JSX.Elem
   const [lastPullRequest, setLastPullRequest] = useState<GitHubPullRequestResult | null>(
     null
   )
+  const [diffTarget, setDiffTarget] = useState<DiffTarget | null>(null)
+  const [diffData, setDiffData] = useState<GitWorkingTreeDiff | null>(null)
+  const [diffLoading, setDiffLoading] = useState(false)
+  const [diffError, setDiffError] = useState<string | null>(null)
+  const [diffReloadKey, setDiffReloadKey] = useState(0)
+  const [showIdentityForm, setShowIdentityForm] = useState(false)
+  const [identityName, setIdentityName] = useState('')
+  const [identityEmail, setIdentityEmail] = useState('')
+
+  const { confirm, dialog: confirmDialog } = useConfirmDialog()
+
+  const busyRef = useRef(false)
+  const busyTokenRef = useRef(0)
+  const activeProjectIdRef = useRef<string | null>(project?.id ?? null)
+  const projectEpochRef = useRef(0)
+  const mountedRef = useRef(true)
+  const manualRemoteRef = useRef(false)
 
   const projectId = project?.id ?? ''
   const projectExists = project?.exists ?? false
 
+  const statusResult =
+    statusState && statusState.projectId === projectId ? statusState.value : null
+  const history = historyState && historyState.projectId === projectId ? historyState.value : null
+  const branches =
+    branchesState && branchesState.projectId === projectId ? branchesState.value : []
+  const remotes = remotesState && remotesState.projectId === projectId ? remotesState.value : []
+  const github = githubState && githubState.projectId === projectId ? githubState.value : null
+  const status = statusResult?.status ?? null
+  const busy = busyAction !== null
+  const effectiveHistoryLimit =
+    historyLimitState.projectId === projectId ? historyLimitState.limit : HISTORY_PAGE_SIZE
+  const activeRemote = pickDefaultRemote(remotes, selectedRemote, status, true)
+
   useEffect(() => {
-    setStatusResult(null)
-    setHistory(null)
-    setBranches([])
-    setRemotes([])
-    setGithub(null)
-    setTab('history')
-    setHistoryLimit(80)
-    setLoading(false)
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
+
+  // Reset per-project state and restore any cached draft for the new project.
+  useEffect(() => {
+    const nextProjectId = project?.id ?? ''
+    activeProjectIdRef.current = nextProjectId || null
+    projectEpochRef.current += 1
+    busyTokenRef.current += 1
+    busyRef.current = false
+    manualRemoteRef.current = false
+    const draft = nextProjectId ? gitDrafts.get(nextProjectId) : undefined
+    setStatusState(null)
+    setHistoryState(null)
+    setBranchesState(null)
+    setRemotesState(null)
+    setGithubState(null)
+    setTab(draft?.activeTab ?? 'history')
+    setHistoryLimitState((previous) =>
+      previous.projectId === nextProjectId && previous.limit === HISTORY_PAGE_SIZE
+        ? previous
+        : { projectId: nextProjectId, limit: HISTORY_PAGE_SIZE }
+    )
+    setLoading(Boolean(nextProjectId && project?.exists))
+    setHistoryLoading(false)
     setError(null)
     setActionError(null)
     setNotice(null)
     setBusyAction(null)
-    setCommitMessage('')
+    setCommitMessage(draft?.commitMessage ?? '')
     setSelectedRemote('')
     setLastPullRequest(null)
+    setDiffTarget(null)
+    setDiffData(null)
+    setDiffLoading(false)
+    setDiffError(null)
+    setDiffReloadKey(0)
+    setShowIdentityForm(false)
+    setIdentityName('')
+    setIdentityEmail('')
   }, [project?.id])
 
+  // Load status, branches, remotes, and GitHub CLI status. History has its own effect.
   useEffect(() => {
-    if (!projectId || !projectExists) {
-      return
-    }
+    if (!projectId || !projectExists) return
+    const epoch = projectEpochRef.current
     let cancelled = false
+    const active = (): boolean =>
+      !cancelled &&
+      mountedRef.current &&
+      activeProjectIdRef.current === projectId &&
+      projectEpochRef.current === epoch
     setLoading(true)
     setError(null)
 
     void (async () => {
       try {
         const statusRes = await window.placewright.git.status(projectId)
-        if (cancelled) return
+        if (!active()) return
         if (!statusRes.ok) {
-          setStatusResult(null)
+          setStatusState(null)
           setError(statusRes.error)
           return
         }
-        setStatusResult(statusRes.value)
+        setStatusState({ projectId, value: statusRes.value })
         if (!statusRes.value.status.isRepo) {
-          setHistory(null)
-          setBranches([])
-          setRemotes([])
-          setGithub(null)
+          setHistoryState(null)
+          setBranchesState(null)
+          setRemotesState(null)
+          setGithubState(null)
           setSelectedRemote('')
+          setDiffTarget(null)
           return
         }
 
-        const [historyRes, branchesRes, remotesRes, githubRes] = await Promise.all([
-          window.placewright.git.history(projectId, historyLimit),
+        const [branchesRes, remotesRes, githubRes] = await Promise.all([
           window.placewright.git.branches(projectId),
           window.placewright.git.remotes(projectId),
           window.placewright.git.githubStatus(projectId)
         ])
-        if (cancelled) return
+        if (!active()) return
         const failures: string[] = []
-        if (historyRes.ok) {
-          setHistory(historyRes.value)
-        } else {
-          failures.push(historyRes.error)
-        }
         if (branchesRes.ok) {
-          setBranches(branchesRes.value.branches)
+          setBranchesState({ projectId, value: branchesRes.value.branches })
         } else {
           failures.push(branchesRes.error)
         }
         if (remotesRes.ok) {
-          setRemotes(remotesRes.value.remotes)
-          setSelectedRemote((previous) => {
-            if (remotesRes.value.remotes.some((remote) => remote.name === previous)) {
-              return previous
-            }
-            return (
-              remotesRes.value.remotes.find((remote) => remote.name === 'origin')?.name ??
-              remotesRes.value.remotes[0]?.name ??
-              ''
+          setRemotesState({ projectId, value: remotesRes.value.remotes })
+          setSelectedRemote((previous) =>
+            pickDefaultRemote(
+              remotesRes.value.remotes,
+              previous,
+              statusRes.value.status,
+              manualRemoteRef.current
             )
-          })
+          )
         } else {
           failures.push(remotesRes.error)
         }
         if (githubRes.ok) {
-          setGithub(githubRes.value)
+          setGithubState({ projectId, value: githubRes.value })
         } else {
           failures.push(githubRes.error)
         }
@@ -214,11 +514,11 @@ export function GitView({ project, onGoProjects }: GitViewProps): React.JSX.Elem
           setError(failures[0])
         }
       } catch (caught) {
-        if (!cancelled) {
+        if (active()) {
           setError(errorMessage(caught))
         }
       } finally {
-        if (!cancelled) {
+        if (active()) {
           setLoading(false)
         }
       }
@@ -227,30 +527,175 @@ export function GitView({ project, onGoProjects }: GitViewProps): React.JSX.Elem
     return () => {
       cancelled = true
     }
-  }, [projectId, projectExists, refreshTick, historyLimit])
+  }, [projectId, projectExists, refreshTick])
+
+  // History is fetched independently so pagination never re-runs all other IPC calls.
+  useEffect(() => {
+    if (!projectId || !projectExists || statusResult?.status.isRepo !== true) return
+    const epoch = projectEpochRef.current
+    let cancelled = false
+    const active = (): boolean =>
+      !cancelled &&
+      mountedRef.current &&
+      activeProjectIdRef.current === projectId &&
+      projectEpochRef.current === epoch
+    const limit = effectiveHistoryLimit
+    setHistoryLoading(true)
+
+    void (async () => {
+      try {
+        const result = await window.placewright.git.history(projectId, limit)
+        if (!active()) return
+        if (!result.ok) {
+          setError((previous) => previous ?? result.error)
+          return
+        }
+        setHistoryState({ projectId, value: result.value })
+      } catch (caught) {
+        if (active()) {
+          setError((previous) => previous ?? errorMessage(caught))
+        }
+      } finally {
+        if (active()) {
+          setHistoryLoading(false)
+        }
+      }
+    })()
+
+    return () => {
+      cancelled = true
+    }
+  }, [
+    projectId,
+    projectExists,
+    statusResult?.status.isRepo,
+    refreshTick,
+    effectiveHistoryLimit
+  ])
+
+  // Fetch the selected working-tree / staged file diff.
+  useEffect(() => {
+    if (!projectId || !diffTarget) {
+      setDiffData(null)
+      setDiffError(null)
+      setDiffLoading(false)
+      return
+    }
+    const target = diffTarget
+    const epoch = projectEpochRef.current
+    let cancelled = false
+    const active = (): boolean =>
+      !cancelled &&
+      mountedRef.current &&
+      activeProjectIdRef.current === projectId &&
+      projectEpochRef.current === epoch
+    setDiffLoading(true)
+    setDiffError(null)
+    setDiffData(null)
+
+    void (async () => {
+      try {
+        const result = await window.placewright.git.workingTreeDiff(
+          projectId,
+          target.path,
+          target.staged
+        )
+        if (!active()) return
+        if (!result.ok) {
+          setDiffError(result.error)
+          return
+        }
+        setDiffData(result.value)
+      } catch (caught) {
+        if (active()) {
+          setDiffError(errorMessage(caught))
+        }
+      } finally {
+        if (active()) {
+          setDiffLoading(false)
+        }
+      }
+    })()
+
+    return () => {
+      cancelled = true
+    }
+  }, [projectId, diffTarget, diffReloadKey])
+
+  useEffect(() => {
+    if (!diffTarget) return
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return
+      if (document.querySelector('[data-testid="confirm-dialog"]')) return
+      setDiffTarget(null)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => {
+      window.removeEventListener('keydown', onKeyDown)
+    }
+  }, [diffTarget])
+
+  function isActiveProject(id: string): boolean {
+    return mountedRef.current && activeProjectIdRef.current === id
+  }
+
+  function storeDraft(next: Partial<GitDraft>): void {
+    if (!projectId) return
+    const existing = gitDrafts.get(projectId)
+    gitDrafts.set(projectId, {
+      commitMessage: next.commitMessage ?? existing?.commitMessage ?? '',
+      activeTab: next.activeTab ?? existing?.activeTab ?? tab
+    })
+  }
+
+  function updateCommitMessage(value: string): void {
+    setCommitMessage(value)
+    storeDraft({ commitMessage: value, activeTab: tab })
+  }
+
+  function selectTab(nextTab: GitTab): void {
+    setTab(nextTab)
+    storeDraft({ commitMessage, activeTab: nextTab })
+  }
 
   async function perform<T>(
     key: string,
     task: () => Promise<IpcResult<T>>
-  ): Promise<T | null> {
-    if (busyAction !== null) {
-      return null
-    }
+  ): Promise<PerformResult<T> | null> {
+    if (busyRef.current) return null
+    const startedProjectId = projectId
+    const startedEpoch = projectEpochRef.current
+    if (!isActiveProject(startedProjectId)) return null
+    const token = busyTokenRef.current + 1
+    busyTokenRef.current = token
+    busyRef.current = true
     setBusyAction(key)
     setActionError(null)
     setNotice(null)
+    const active = (): boolean =>
+      mountedRef.current &&
+      activeProjectIdRef.current === startedProjectId &&
+      projectEpochRef.current === startedEpoch
     try {
       const result = await task()
+      if (!active()) return null
       if (!result.ok) {
         setActionError(result.error)
-        return null
+        return { ok: false, error: result.error }
       }
-      return result.value
+      return { ok: true, value: result.value }
     } catch (caught) {
-      setActionError(errorMessage(caught))
-      return null
+      if (!active()) return null
+      const message = errorMessage(caught)
+      setActionError(message)
+      return { ok: false, error: message }
     } finally {
-      setBusyAction(null)
+      if (busyTokenRef.current === token) {
+        busyRef.current = false
+        if (active()) {
+          setBusyAction(null)
+        }
+      }
     }
   }
 
@@ -263,35 +708,46 @@ export function GitView({ project, onGoProjects }: GitViewProps): React.JSX.Elem
     triggerRefresh()
   }
 
-  async function handleInit(): Promise<void> {
+  function handleLoadMoreHistory(): void {
     if (!projectId) return
-    const value = await perform('init', () => window.placewright.git.init(projectId))
-    if (value) {
-      setStatusResult(value)
-      setNotice('Git repository initialized.')
-      triggerRefresh()
-    }
+    if (effectiveHistoryLimit >= HISTORY_MAX) return
+    setHistoryLimitState({
+      projectId,
+      limit: Math.min(effectiveHistoryLimit + HISTORY_PAGE_SIZE, HISTORY_MAX)
+    })
+  }
+
+  async function handleInit(): Promise<void> {
+    const pid = projectId
+    if (!pid) return
+    const result = await perform('init', () => window.placewright.git.init(pid))
+    if (!result?.ok || !isActiveProject(pid)) return
+    setStatusState({ projectId: pid, value: result.value })
+    setNotice('Git repository initialized.')
+    onProjectsChanged?.()
+    triggerRefresh()
   }
 
   async function handleStage(paths: string[]): Promise<void> {
-    if (!projectId || paths.length === 0) return
-    const value = await perform('stage', () =>
-      window.placewright.git.stage(projectId, paths)
-    )
-    if (value) {
-      setStatusResult(value)
-      triggerRefresh()
+    const pid = projectId
+    if (!pid || paths.length === 0) return
+    const result = await perform('stage', () => window.placewright.git.stage(pid, paths))
+    if (!result?.ok || !isActiveProject(pid)) return
+    // Stage returns the fresh status; do not re-run history/branches/remotes/gh.
+    setStatusState({ projectId: pid, value: result.value })
+    if (diffTarget && paths.includes(diffTarget.path)) {
+      setDiffReloadKey((key) => key + 1)
     }
   }
 
   async function handleUnstage(paths: string[]): Promise<void> {
-    if (!projectId || paths.length === 0) return
-    const value = await perform('unstage', () =>
-      window.placewright.git.unstage(projectId, paths)
-    )
-    if (value) {
-      setStatusResult(value)
-      triggerRefresh()
+    const pid = projectId
+    if (!pid || paths.length === 0) return
+    const result = await perform('unstage', () => window.placewright.git.unstage(pid, paths))
+    if (!result?.ok || !isActiveProject(pid)) return
+    setStatusState({ projectId: pid, value: result.value })
+    if (diffTarget && paths.includes(diffTarget.path)) {
+      setDiffReloadKey((key) => key + 1)
     }
   }
 
@@ -306,196 +762,371 @@ export function GitView({ project, onGoProjects }: GitViewProps): React.JSX.Elem
   }
 
   async function handleCommit(): Promise<void> {
-    if (!projectId || !commitMessage.trim()) return
-    const value = await perform('commit', () =>
-      window.placewright.git.commit(projectId, commitMessage)
-    )
-    if (value) {
-      setStatusResult(value)
-      setCommitMessage('')
-      setNotice('Commit created.')
-      triggerRefresh()
+    const pid = projectId
+    const currentStatus = statusResult?.status
+    if (!pid || !currentStatus) return
+    if (!canCommitStatus(currentStatus) || !commitMessage.trim()) return
+    const message = commitMessage
+    const result = await perform('commit', () => window.placewright.git.commit(pid, message))
+    if (!result) return
+    if (!result.ok) {
+      if (isActiveProject(pid) && isIdentityError(result.error)) {
+        setShowIdentityForm(true)
+      }
+      return
     }
+    if (!isActiveProject(pid)) return
+    setStatusState({ projectId: pid, value: result.value })
+    updateCommitMessage('')
+    setDiffTarget(null)
+    setNotice('Commit created.')
+    triggerRefresh()
   }
 
   async function handleCreateBranch(name: string, switchTo: boolean): Promise<boolean> {
-    if (!projectId) return false
-    const value = await perform('branch-create', () =>
-      window.placewright.git.createBranch(projectId, name, switchTo)
+    const pid = projectId
+    if (!pid) return false
+    const result = await perform('branch-create', () =>
+      window.placewright.git.createBranch(pid, name, switchTo)
     )
-    if (!value) return false
-    setStatusResult(value)
+    if (!result?.ok || !isActiveProject(pid)) return false
+    setStatusState({ projectId: pid, value: result.value })
+    if (switchTo) {
+      setLastPullRequest(null)
+      manualRemoteRef.current = false
+    }
     setNotice(switchTo ? `Created and switched to branch ${name}.` : `Created branch ${name}.`)
     triggerRefresh()
     return true
   }
 
   async function handleSwitchBranch(name: string): Promise<boolean> {
-    if (!projectId) return false
-    const value = await perform('branch-switch', () =>
-      window.placewright.git.switchBranch(projectId, name)
+    const pid = projectId
+    if (!pid) return false
+    const result = await perform('branch-switch', () =>
+      window.placewright.git.switchBranch(pid, name)
     )
-    if (!value) return false
-    setStatusResult(value)
+    if (!result?.ok || !isActiveProject(pid)) return false
+    setStatusState({ projectId: pid, value: result.value })
+    setLastPullRequest(null)
+    manualRemoteRef.current = false
     setNotice(`Switched to ${name}.`)
     triggerRefresh()
     return true
   }
 
   async function handleDeleteBranch(name: string): Promise<void> {
-    if (!projectId) return
-    const confirmed = window.confirm(
-      `Delete branch "${name}"?\n\nThis uses safe delete (git branch -d). Only fully merged branches are removed; unmerged branches are refused.`
+    const pid = projectId
+    if (!pid) return
+    const confirmed = await confirm({
+      title: 'Delete branch?',
+      message: `Delete branch "${name}"?`,
+      detail:
+        'This uses safe delete (git branch -d). Only fully merged branches are removed; unmerged branches are refused.',
+      confirmLabel: 'Delete branch',
+      tone: 'danger'
+    })
+    if (!confirmed || !isActiveProject(pid)) return
+    const result = await perform('branch-delete', () =>
+      window.placewright.git.deleteBranch(pid, name)
     )
-    if (!confirmed) return
-    const value = await perform('branch-delete', () =>
-      window.placewright.git.deleteBranch(projectId, name)
-    )
-    if (value) {
-      setStatusResult(value)
-      setNotice(`Deleted branch ${name}.`)
-      triggerRefresh()
-    }
+    if (!result?.ok || !isActiveProject(pid)) return
+    setStatusState({ projectId: pid, value: result.value })
+    setLastPullRequest(null)
+    manualRemoteRef.current = false
+    setNotice(`Deleted branch ${name}.`)
+    triggerRefresh()
   }
 
   async function handleAddRemote(name: string, url: string): Promise<boolean> {
-    if (!projectId) return false
-    const value = await perform('remote-add', () =>
-      window.placewright.git.addRemote(projectId, name, url)
+    const pid = projectId
+    if (!pid) return false
+    const result = await perform('remote-add', () =>
+      window.placewright.git.addRemote(pid, name, url)
     )
-    if (!value) return false
-    setRemotes(value.remotes)
-    setSelectedRemote((previous) => {
-      if (value.remotes.some((remote) => remote.name === previous)) return previous
-      return (
-        value.remotes.find((remote) => remote.name === 'origin')?.name ??
-        value.remotes[0]?.name ??
-        ''
+    if (!result?.ok || !isActiveProject(pid)) return false
+    const nextRemotes = result.value.remotes
+    setRemotesState({ projectId: pid, value: nextRemotes })
+    setSelectedRemote((previous) =>
+      pickDefaultRemote(
+        nextRemotes,
+        previous,
+        statusResult?.status ?? null,
+        manualRemoteRef.current
       )
-    })
+    )
     setNotice(`Added remote ${name}.`)
     triggerRefresh()
     return true
   }
 
   async function handleRemoveRemote(name: string): Promise<void> {
-    if (!projectId) return
-    const confirmed = window.confirm(
-      `Remove remote "${name}"?\n\nRemote-tracking branches for this remote may be removed from your local repository. This does not delete the remote repository.`
+    const pid = projectId
+    if (!pid) return
+    const confirmed = await confirm({
+      title: 'Remove remote?',
+      message: `Remove remote "${name}"?`,
+      detail:
+        'Remote-tracking branches for this remote may be removed from your local repository. This does not delete the remote repository.',
+      confirmLabel: 'Remove remote',
+      tone: 'danger'
+    })
+    if (!confirmed || !isActiveProject(pid)) return
+    const result = await perform('remote-remove', () =>
+      window.placewright.git.removeRemote(pid, name)
     )
-    if (!confirmed) return
-    const value = await perform('remote-remove', () =>
-      window.placewright.git.removeRemote(projectId, name)
+    if (!result?.ok || !isActiveProject(pid)) return
+    const nextRemotes = result.value.remotes
+    setRemotesState({ projectId: pid, value: nextRemotes })
+    setSelectedRemote((previous) =>
+      pickDefaultRemote(
+        nextRemotes,
+        previous,
+        statusResult?.status ?? null,
+        manualRemoteRef.current
+      )
     )
-    if (value) {
-      setRemotes(value.remotes)
-      setSelectedRemote((previous) => {
-        if (value.remotes.some((remote) => remote.name === previous)) return previous
-        return (
-          value.remotes.find((remote) => remote.name === 'origin')?.name ??
-          value.remotes[0]?.name ??
-          ''
-        )
-      })
-      setNotice(`Removed remote ${name}.`)
-      triggerRefresh()
+    if (github?.repo?.remoteName === name) {
+      setLastPullRequest(null)
     }
+    setNotice(`Removed remote ${name}.`)
+    triggerRefresh()
   }
 
   async function handleFetch(): Promise<void> {
-    if (!projectId || !selectedRemote) return
-    const remote = selectedRemote
-    const value = await perform('fetch', () =>
-      window.placewright.git.fetch(projectId, remote)
+    const pid = projectId
+    const remote = activeRemote
+    if (!pid || !remote) return
+    const result = await perform('fetch', () =>
+      window.placewright.git.fetch(pid, remote)
     )
-    if (value) {
-      setStatusResult(value.status)
-      setNotice(`Fetched from ${remote}.`)
-      triggerRefresh()
-    }
+    if (!result?.ok || !isActiveProject(pid)) return
+    setStatusState({ projectId: pid, value: result.value.status })
+    setNotice(`Fetched from ${remote}.`)
+    triggerRefresh()
   }
 
   async function handlePull(): Promise<void> {
-    if (!projectId) return
-    const value = await perform('pull', () => window.placewright.git.pull(projectId))
-    if (value) {
-      setStatusResult(value.status)
-      setNotice('Pulled latest changes (fast-forward only).')
-      triggerRefresh()
-    }
+    const pid = projectId
+    if (!pid) return
+    const result = await perform('pull', () => window.placewright.git.pull(pid))
+    if (!result?.ok || !isActiveProject(pid)) return
+    setStatusState({ projectId: pid, value: result.value.status })
+    setNotice('Pulled latest changes (fast-forward only).')
+    triggerRefresh()
   }
 
   async function handlePush(): Promise<void> {
-    const status = statusResult?.status
-    if (!projectId || !selectedRemote || !status?.branch) return
-    const remote = selectedRemote
-    const branch = status.branch
-    const value = await perform('push', () =>
-      window.placewright.git.push(projectId, remote, branch)
+    const pid = projectId
+    const currentStatus = statusResult?.status
+    const remote = activeRemote
+    if (!pid || !remote || !currentStatus?.branch) return
+    const branch = currentStatus.branch
+    const result = await perform('push', () =>
+      window.placewright.git.push(pid, remote, branch)
     )
-    if (value) {
-      setStatusResult(value.status)
-      setNotice(`Pushed ${branch} to ${remote}.`)
-      triggerRefresh()
-    }
+    if (!result?.ok || !isActiveProject(pid)) return
+    setStatusState({ projectId: pid, value: result.value.status })
+    setNotice(`Pushed ${branch} to ${remote}.`)
+    triggerRefresh()
   }
 
-  async function handleCreatePullRequest(): Promise<void> {
-    const status = statusResult?.status
+  async function handleCreatePullRequest(input?: GitHubPullRequestInput): Promise<void> {
+    const pid = projectId
+    const currentStatus = statusResult?.status
     const repo = github?.repo
-    if (!projectId || !repo || !status?.branch) return
-    const confirmed = window.confirm(
-      `Push branch "${status.branch}" to ${repo.remoteName} and create a pull request on ${repo.slug}?\n\nThis publishes your commits to GitHub and uses your commit messages for the pull request.`
-    )
-    if (!confirmed) return
-    const value = await perform('github-pr', () =>
-      window.placewright.git.createPullRequest(projectId)
-    )
-    if (value) {
-      setStatusResult(value.status)
-      setLastPullRequest(value)
-      setNotice(
-        value.created
-          ? `Pull request created${value.number ? ` #${value.number}` : ''}.`
-          : 'An open pull request already exists for this branch.'
-      )
-      triggerRefresh()
+    if (!pid || !repo || !currentStatus?.branch) return
+    const branch = currentStatus.branch
+    const detailParts: string[] = []
+    if (input?.title) detailParts.push(`Title: ${input.title}`)
+    if (input?.base) detailParts.push(`Base: ${input.base}`)
+    if (input?.draft) detailParts.push('Draft pull request')
+    if (input?.body) {
+      const preview =
+        input.body.length > 160 ? `${input.body.slice(0, 157)}…` : input.body
+      detailParts.push(`Description: ${preview}`)
     }
+    const confirmed = await confirm({
+      title: 'Create pull request?',
+      message: `Push branch "${branch}" to ${repo.remoteName} and create a pull request on ${repo.slug}?`,
+      detail: `${
+        detailParts.length > 0 ? `${detailParts.join(' · ')}. ` : ''
+      }This publishes your commits to GitHub and uses your commit messages for the pull request.`,
+      confirmLabel: 'Create pull request',
+      tone: 'primary'
+    })
+    if (!confirmed || !isActiveProject(pid)) return
+    const result = await perform('github-pr', () =>
+      window.placewright.git.createPullRequest(pid, input)
+    )
+    if (!result?.ok || !isActiveProject(pid)) return
+    setStatusState({ projectId: pid, value: result.value.status })
+    setLastPullRequest(result.value)
+    setNotice(
+      result.value.created
+        ? `Pull request created${result.value.number ? ` #${result.value.number}` : ''}.`
+        : 'An open pull request already exists for this branch.'
+    )
+    triggerRefresh()
   }
 
   async function handlePublish(input: GitHubPublishInput): Promise<boolean> {
-    if (!projectId) return false
-    const confirmed = window.confirm(
-      `Create ${input.visibility} GitHub repository "${input.name}" from this project and push the current branch?\n\nThis publishes your commits to GitHub.`
+    const pid = projectId
+    if (!pid) return false
+    const confirmed = await confirm({
+      title: 'Publish repository to GitHub?',
+      message: `Create ${input.visibility} GitHub repository "${input.name}" from this project and push the current branch?`,
+      detail: 'This publishes your commits to GitHub.',
+      confirmLabel: 'Publish to GitHub',
+      tone: 'primary'
+    })
+    if (!confirmed || !isActiveProject(pid)) return false
+    const result = await perform('github-publish', () =>
+      window.placewright.git.publishRepository(pid, input)
     )
-    if (!confirmed) return false
-    const value = await perform('github-publish', () =>
-      window.placewright.git.publishRepository(projectId, input)
-    )
-    if (!value) return false
-    setStatusResult(value.status)
+    if (!result?.ok || !isActiveProject(pid)) return false
+    setStatusState({ projectId: pid, value: result.value.status })
     setLastPullRequest(null)
-    setNotice(`Published to ${value.url}.`)
+    setNotice(`Published to ${result.value.url}.`)
     triggerRefresh()
     return true
   }
 
   async function handleOpenGitHub(url: string): Promise<void> {
-    if (!projectId) return
+    const pid = projectId
+    if (!pid) return
     try {
-      const result = await window.placewright.git.openGitHub(projectId, url)
-      if (!result.ok) {
+      const result = await window.placewright.git.openGitHub(pid, url)
+      if (!result.ok && isActiveProject(pid)) {
         setActionError(result.error)
       }
     } catch (caught) {
-      setActionError(errorMessage(caught))
+      if (isActiveProject(pid)) {
+        setActionError(errorMessage(caught))
+      }
     }
   }
 
-  const status = statusResult?.status ?? null
-  const busy = busyAction !== null
+  async function handleContinueOperation(): Promise<void> {
+    const pid = projectId
+    const operation = statusResult?.status.operation
+    if (!pid || !operation) return
+    const label = OPERATION_LABELS[operation]
+    const result = await perform('continue', () =>
+      window.placewright.git.continueOperation(pid)
+    )
+    if (!result?.ok || !isActiveProject(pid)) return
+    setStatusState({ projectId: pid, value: result.value })
+    setDiffTarget(null)
+    setNotice(`${label} continued.`)
+    triggerRefresh()
+  }
+
+  async function handleAbortOperation(): Promise<void> {
+    const pid = projectId
+    const operation = statusResult?.status.operation
+    if (!pid || !operation) return
+    const label = OPERATION_LABELS[operation]
+    const confirmed = await confirm({
+      title: `Abort ${label.toLowerCase()}?`,
+      message: `Abort the in-progress ${label.toLowerCase()}?`,
+      detail:
+        'Any conflict resolutions or progress made during the operation will be discarded. This cannot be undone.',
+      confirmLabel: `Abort ${label.toLowerCase()}`,
+      tone: 'danger'
+    })
+    if (!confirmed || !isActiveProject(pid)) return
+    const result = await perform('abort', () =>
+      window.placewright.git.abortOperation(pid)
+    )
+    if (!result?.ok || !isActiveProject(pid)) return
+    setStatusState({ projectId: pid, value: result.value })
+    setDiffTarget(null)
+    setNotice(`${label} aborted.`)
+    triggerRefresh()
+  }
+
+  async function handleSaveIdentity(): Promise<void> {
+    const pid = projectId
+    if (!pid) return
+    const name = identityName.trim()
+    const email = identityEmail.trim()
+    if (!name || !email) {
+      setActionError('Enter a Git author name and email.')
+      return
+    }
+    const result = await perform('identity', () =>
+      window.placewright.git.setIdentity(pid, name, email)
+    )
+    if (!result?.ok || !isActiveProject(pid)) return
+    setShowIdentityForm(false)
+    setNotice(`Git identity saved as ${name} <${email}>.`)
+  }
+
+  async function handleDiscard(entry: GitFileEntry): Promise<void> {
+    const pid = projectId
+    if (!pid) return
+    const untracked = entry.status === 'untracked' || entry.workTreeStatus === '?'
+    const confirmed = await confirm({
+      title: untracked ? 'Delete untracked file?' : 'Discard changes?',
+      message: untracked
+        ? `Permanently delete untracked file "${entry.path}"?`
+        : `Discard unstaged changes to "${entry.path}"?`,
+      detail: untracked
+        ? 'This file is not tracked by Git. Deleting it removes it from disk and cannot be undone.'
+        : entry.staged
+          ? 'This reverts the working-tree edits back to the staged version. Your staged snapshot is kept.'
+          : 'This reverts the file to the last committed version. Unstaged edits will be lost and cannot be undone.',
+      confirmLabel: untracked ? 'Delete file' : 'Discard changes',
+      tone: 'danger'
+    })
+    if (!confirmed || !isActiveProject(pid)) return
+    const result = await perform('discard', () =>
+      window.placewright.git.discard(pid, [entry.path])
+    )
+    if (!result?.ok || !isActiveProject(pid)) return
+    setStatusState({ projectId: pid, value: result.value })
+    if (diffTarget?.path === entry.path) {
+      setDiffTarget(null)
+    }
+    setNotice(
+      untracked
+        ? `Deleted untracked file ${entry.path}.`
+        : `Discarded changes to ${entry.path}.`
+    )
+  }
+
+  function handleToggleDiff(entry: GitFileEntry, section: ChangeSection): void {
+    const staged = section === 'staged'
+    setDiffTarget((previous) => {
+      if (previous && previous.path === entry.path && previous.staged === staged) {
+        return null
+      }
+      return { path: entry.path, staged }
+    })
+  }
+
   const stagedFiles = status?.files.filter((file) => file.staged) ?? []
   const unstagedFiles = status?.files.filter((file) => file.unstaged) ?? []
+  const canCommitNow = status ? canCommitStatus(status) : false
+  const canSubmitCommit = Boolean(status) && !busy && commitMessage.trim() !== '' && canCommitNow
+  const visiblePullRequest =
+    lastPullRequest && status && lastPullRequest.branch === status.branch
+      ? lastPullRequest
+      : null
+  const diffFile: ChangeFileEntry | null = diffData
+    ? {
+        path: diffData.path,
+        status: 'modified',
+        decision: 'pending',
+        diff: diffData.diff,
+        additions: 0,
+        deletions: 0,
+        binary: diffData.binary,
+        beforeHash: null,
+        afterHash: null
+      }
+    : null
 
   return (
     <div className="view git-view">
@@ -689,8 +1320,11 @@ export function GitView({ project, onGoProjects }: GitViewProps): React.JSX.Elem
                     <span>Remote</span>
                     <select
                       aria-label="Remote"
-                      value={selectedRemote}
-                      onChange={(event) => setSelectedRemote(event.target.value)}
+                      value={activeRemote}
+                      onChange={(event) => {
+                        manualRemoteRef.current = true
+                        setSelectedRemote(event.target.value)
+                      }}
                       disabled={remotes.length === 0 || busy}
                     >
                       {remotes.length === 0 ? (
@@ -708,7 +1342,7 @@ export function GitView({ project, onGoProjects }: GitViewProps): React.JSX.Elem
                     type="button"
                     className="btn btn--secondary btn--small"
                     onClick={() => void handleFetch()}
-                    disabled={busy || !selectedRemote}
+                    disabled={busy || !activeRemote}
                   >
                     <Icon name="refresh" size={14} />
                     {busyAction === 'fetch' ? 'Fetching…' : 'Fetch'}
@@ -738,7 +1372,7 @@ export function GitView({ project, onGoProjects }: GitViewProps): React.JSX.Elem
                     onClick={() => void handlePush()}
                     disabled={
                       busy ||
-                      !selectedRemote ||
+                      !activeRemote ||
                       !status.branch ||
                       !status.hasCommits ||
                       status.detached
@@ -793,12 +1427,48 @@ export function GitView({ project, onGoProjects }: GitViewProps): React.JSX.Elem
                       data-testid="git-operation-banner"
                     >
                       <Icon name="alert" size={16} />
-                      <span>
-                        <strong>{OPERATION_LABELS[status.operation]} in progress.</strong>{' '}
-                        {status.conflictedCount > 0
-                          ? 'Resolve conflicted files in Code, stage them here, then commit. Pull and branch switches wait until it finishes.'
-                          : 'Stage the resolved files and commit to finish, or abort the operation in Git externally.'}
-                      </span>
+                      <div className="git-operation-banner__content">
+                        <span>
+                          <strong>{OPERATION_LABELS[status.operation]} in progress.</strong>{' '}
+                          {operationGuidance(
+                            status.operation,
+                            status.conflictedCount,
+                            status.stagedCount
+                          )}
+                        </span>
+                        {status.operation !== 'bisect' ? (
+                          <div className="git-operation-banner__actions">
+                            <button
+                              type="button"
+                              className="btn btn--primary btn--small"
+                              onClick={() => void handleContinueOperation()}
+                              disabled={busy || status.conflictedCount > 0}
+                              title={
+                                status.conflictedCount > 0
+                                  ? 'Resolve and stage all conflicts before continuing.'
+                                  : `Continue ${OPERATION_LABELS[
+                                      status.operation
+                                    ].toLowerCase()}`
+                              }
+                              data-testid="git-operation-continue"
+                            >
+                              {busyAction === 'continue' ? 'Continuing…' : 'Continue'}
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn--danger-soft btn--small"
+                              onClick={() => void handleAbortOperation()}
+                              disabled={busy}
+                              title={`Abort ${OPERATION_LABELS[
+                                status.operation
+                              ].toLowerCase()}`}
+                              data-testid="git-operation-abort"
+                            >
+                              {busyAction === 'abort' ? 'Aborting…' : 'Abort'}
+                            </button>
+                          </div>
+                        ) : null}
+                      </div>
                     </div>
                   ) : null}
                   {status.conflictedCount > 0 ? (
@@ -854,7 +1524,13 @@ export function GitView({ project, onGoProjects }: GitViewProps): React.JSX.Elem
                                 entry={entry}
                                 section="staged"
                                 busy={busy}
+                                diffOpen={
+                                  diffTarget?.path === entry.path && diffTarget.staged
+                                }
                                 onAction={(path) => void handleUnstage([path])}
+                                onToggleDiff={handleToggleDiff}
+                                onDiscard={(file) => void handleDiscard(file)}
+                                onOpenCode={onOpenCodeFile}
                               />
                             ))
                           )}
@@ -883,7 +1559,13 @@ export function GitView({ project, onGoProjects }: GitViewProps): React.JSX.Elem
                                 entry={entry}
                                 section="unstaged"
                                 busy={busy}
+                                diffOpen={
+                                  diffTarget?.path === entry.path && !diffTarget.staged
+                                }
                                 onAction={(path) => void handleStage([path])}
+                                onToggleDiff={handleToggleDiff}
+                                onDiscard={(file) => void handleDiscard(file)}
+                                onOpenCode={onOpenCodeFile}
                               />
                             ))
                           )}
@@ -899,39 +1581,95 @@ export function GitView({ project, onGoProjects }: GitViewProps): React.JSX.Elem
                       void handleCommit()
                     }}
                   >
-                    <label htmlFor="git-commit-message">Commit message</label>
+                    <div className="git-commit-form__head">
+                      <label htmlFor="git-commit-message">Commit message</label>
+                      <button
+                        type="button"
+                        className="link-btn git-identity-toggle"
+                        aria-expanded={showIdentityForm}
+                        aria-controls="git-identity-form"
+                        onClick={() => setShowIdentityForm((visible) => !visible)}
+                      >
+                        Git identity
+                      </button>
+                    </div>
                     <textarea
                       id="git-commit-message"
                       rows={3}
                       value={commitMessage}
-                      onChange={(event) => setCommitMessage(event.target.value)}
-                      placeholder="Describe your changes…"
+                      onChange={(event) => updateCommitMessage(event.target.value)}
+                      onKeyDown={(event) => {
+                        if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+                          event.preventDefault()
+                          void handleCommit()
+                        }
+                      }}
+                      placeholder="Describe your changes… (Ctrl+Enter to commit)"
                       disabled={busy}
                     />
                     <div className="git-commit-form__footer">
-                      <span className="git-hint">
-                        {status.conflictedCount > 0
-                          ? 'Resolve conflicts before committing.'
-                          : status.stagedCount === 0
-                            ? 'Stage files to enable commit.'
-                            : `${status.stagedCount} staged file${
-                                status.stagedCount === 1 ? '' : 's'
-                              }`}
-                      </span>
+                      <span className="git-hint">{commitHintFor(status)}</span>
                       <button
                         type="submit"
                         className="btn btn--primary btn--small"
-                        disabled={
-                          busy ||
-                          !commitMessage.trim() ||
-                          status.stagedCount === 0 ||
-                          status.conflictedCount > 0
-                        }
+                        disabled={!canSubmitCommit}
                       >
                         {busyAction === 'commit' ? 'Committing…' : 'Commit staged changes'}
                       </button>
                     </div>
                   </form>
+                  {showIdentityForm ? (
+                    <form
+                      id="git-identity-form"
+                      className="git-identity-card"
+                      data-testid="git-identity-form"
+                      onSubmit={(event) => {
+                        event.preventDefault()
+                        void handleSaveIdentity()
+                      }}
+                    >
+                      <div className="git-identity-card__head">
+                        <strong>Git identity</strong>
+                        <span>Saved to this repository&apos;s local Git config (user.name / user.email).</span>
+                      </div>
+                      <div className="git-identity-card__row">
+                        <div className="git-identity-card__field">
+                          <label htmlFor="git-identity-name">Author name</label>
+                          <input
+                            id="git-identity-name"
+                            type="text"
+                            value={identityName}
+                            onChange={(event) => setIdentityName(event.target.value)}
+                            placeholder="Ada Lovelace"
+                            autoComplete="name"
+                            disabled={busy}
+                          />
+                        </div>
+                        <div className="git-identity-card__field">
+                          <label htmlFor="git-identity-email">Author email</label>
+                          <input
+                            id="git-identity-email"
+                            type="email"
+                            value={identityEmail}
+                            onChange={(event) => setIdentityEmail(event.target.value)}
+                            placeholder="ada@example.com"
+                            autoComplete="email"
+                            disabled={busy}
+                          />
+                        </div>
+                      </div>
+                      <div className="git-identity-card__actions">
+                        <span className="git-hint">Used when creating commits.</span>
+                        <button
+                          type="submit"
+                          className="btn btn--primary btn--small"
+                          disabled={busy || !identityName.trim() || !identityEmail.trim()}
+                        >
+                          {busyAction === 'identity' ? 'Saving…' : 'Save identity'}
+                        </button>
+                      </div>
+                    </form>
+                  ) : null}
                 </aside>
 
                 <section className="git-main card">
@@ -943,7 +1681,7 @@ export function GitView({ project, onGoProjects }: GitViewProps): React.JSX.Elem
                         role="tab"
                         aria-selected={tab === item.id}
                         className={`code-tab ${tab === item.id ? 'is-active' : ''}`}
-                        onClick={() => setTab(item.id)}
+                        onClick={() => selectTab(item.id)}
                       >
                         <Icon name={item.icon} size={15} />
                         {item.label}
@@ -955,10 +1693,10 @@ export function GitView({ project, onGoProjects }: GitViewProps): React.JSX.Elem
                       <GitHistoryPanel
                         projectId={projectId}
                         history={history}
-                        loading={loading}
+                        loading={historyLoading || (loading && !history)}
                         busy={busy}
                         githubRepo={github?.repo ?? null}
-                        onLoadMore={() => setHistoryLimit((limit) => limit + 80)}
+                        onLoadMore={handleLoadMoreHistory}
                         onOpenGitHub={(url) => void handleOpenGitHub(url)}
                       />
                     ) : tab === 'branches' ? (
@@ -984,20 +1722,92 @@ export function GitView({ project, onGoProjects }: GitViewProps): React.JSX.Elem
                         github={github}
                         remotes={remotes}
                         busyAction={busyAction}
-                        lastPullRequest={lastPullRequest}
-                        onCreatePullRequest={() => void handleCreatePullRequest()}
+                        lastPullRequest={visiblePullRequest}
+                        onCreatePullRequest={(input) => void handleCreatePullRequest(input)}
                         onPublish={handlePublish}
                         onOpenGitHub={(url) => void handleOpenGitHub(url)}
-                        onGoRemotes={() => setTab('remotes')}
+                        onGoRemotes={() => selectTab('remotes')}
                       />
                     )}
                   </div>
                 </section>
               </div>
+
+              {diffTarget ? (
+                <aside
+                  className="git-diff-drawer"
+                  role="dialog"
+                  aria-modal="false"
+                  aria-label={`Diff preview for ${diffTarget.path}`}
+                  data-testid="git-diff-preview"
+                >
+                  <header className="git-diff-drawer__head">
+                    <div className="git-diff-drawer__title">
+                      <span className="git-diff-drawer__eyebrow">
+                        {diffTarget.staged ? 'Staged changes' : 'Working tree changes'}
+                      </span>
+                      <strong className="git-diff-drawer__path">{diffTarget.path}</strong>
+                    </div>
+                    <div className="git-diff-drawer__controls">
+                      {diffData?.binary ? <StatusPill tone="warning">Binary</StatusPill> : null}
+                      {diffData?.truncated ? (
+                        <StatusPill tone="warning">Truncated</StatusPill>
+                      ) : null}
+                      <button
+                        type="button"
+                        className="icon-btn"
+                        aria-label="Close diff preview"
+                        title="Close diff preview"
+                        onClick={() => setDiffTarget(null)}
+                      >
+                        <Icon name="close" size={15} />
+                      </button>
+                    </div>
+                  </header>
+                  <div className="git-diff-drawer__body">
+                    {diffLoading ? (
+                      <div className="git-diff-drawer__state" role="status">
+                        <span className="spinner" aria-hidden="true" />
+                        <p>Loading diff…</p>
+                      </div>
+                    ) : diffError ? (
+                      <div className="notice notice--danger" role="alert">
+                        <Icon name="alert" size={15} />
+                        <span>{diffError}</span>
+                      </div>
+                    ) : diffData && diffFile ? (
+                      diffData.binary ? (
+                        <SideBySideDiff file={diffFile} />
+                      ) : !diffData.diff.trim() ? (
+                        <div
+                          className="git-diff-drawer__state"
+                          data-testid="git-diff-empty"
+                        >
+                          <Icon name="file" size={22} />
+                          <p>
+                            No textual changes to preview
+                            {diffTarget.staged ? ' in the staged snapshot' : ''}.
+                          </p>
+                        </div>
+                      ) : (
+                        <>
+                          <SideBySideDiff file={diffFile} />
+                          {diffData.truncated ? (
+                            <p className="git-diff-drawer__note">
+                              Diff truncated — showing the beginning of the change.
+                            </p>
+                          ) : null}
+                        </>
+                      )
+                    ) : null}
+                  </div>
+                </aside>
+              ) : null}
             </>
           )}
         </>
       ) : null}
+      {confirmDialog}
     </div>
   )
 }
