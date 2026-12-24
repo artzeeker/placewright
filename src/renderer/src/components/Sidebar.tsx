@@ -97,15 +97,15 @@ export function Sidebar({
         onClick={() => onNavigate('settings')}
         title="Open agent settings"
       >
-        <div className="agent-card__top">
+        <span className="agent-card__top">
           <span className={`status-dot status-dot--${tone}`} aria-hidden="true" />
           <span className="agent-card__label">AI agent</span>
-        </div>
-        <div className="agent-card__name">{agent?.name ?? 'DeepSeek Harness'}</div>
-        <div className="agent-card__status">
+        </span>
+        <span className="agent-card__name">{agent?.name ?? 'Agent'}</span>
+        <span className="agent-card__status">
           {agentStatusLabel(agent?.status)}
           {agent?.version ? ` · ${agent.version}` : ''}
-        </div>
+        </span>
         <span className="agent-card__link">
           Agent settings <Icon name="arrowRight" size={13} />
         </span>

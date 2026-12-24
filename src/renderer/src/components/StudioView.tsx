@@ -18,6 +18,22 @@ type StatusMode = 'initial' | 'refresh' | 'poll'
 const EMPTY_CONSOLE =
   'No console output yet. Run scripts or start a playtest in Studio to see output here.'
 
+const MAX_CONSOLE_CHARS = 200_000
+const CONSOLE_STICK_THRESHOLD_PX = 24
+
+interface StudioViewCacheEntry {
+  selectedStudioId: string
+  consoleText: string
+  clearedBaseline: string | null
+  screenshot: StudioScreenshotResult | null
+  rawConsole: string
+  consoleUpdatedAt: string | null
+}
+
+// Preserve the Studio cockpit's live snapshot while the user switches to
+// another view and comes back, without persisting it across app launches.
+const studioViewCache = new Map<string, StudioViewCacheEntry>()
+
 const ROJO_STATE_LABELS: Record<RojoServerStatus['state'], string> = {
   stopped: 'Stopped',
   starting: 'Starting',
@@ -45,40 +61,85 @@ function errorMessage(error: unknown): string {
   return error instanceof Error && error.message ? error.message : 'Unexpected error.'
 }
 
+function joinConsoleText(previous: string, addition: string): string {
+  if (!addition) return previous
+  if (!previous) return addition
+  const separator = previous.endsWith('\n') || addition.startsWith('\n') ? '' : '\n'
+  return `${previous}${separator}${addition}`
+}
+
 function mergeConsoleText(previous: string, incoming: string): string {
   if (!incoming) return previous
   if (!previous) return incoming
   if (incoming === previous) return previous
+  // Studio returns cumulative snapshots, so a longer snapshot that starts with
+  // the previous one supersedes it. Repeated log lines are preserved because
+  // the whole prefix is compared, never a substring.
   if (incoming.startsWith(previous)) return incoming
-  if (previous.includes(incoming)) return previous
-  if (previous.endsWith(`${incoming}`)) return previous
-  const separator =
-    previous.endsWith('\n') || incoming.startsWith('\n') ? '' : previous.length > 0 ? '\n' : ''
-  return `${previous}${separator}${incoming}`
+
+  // Rolling snapshots or chunked output: strip the longest suffix of previous
+  // that overlaps the start of incoming before appending the remainder.
+  const maxOverlap = Math.min(previous.length, incoming.length)
+  for (let length = maxOverlap; length > 0; length -= 1) {
+    if (previous.endsWith(incoming.slice(0, length))) {
+      const remainder = incoming.slice(length)
+      if (!remainder) {
+        // The whole chunk already sits at the tail of previous. It may still
+        // be a genuinely repeated line (e.g. "Hit!"), so never drop it.
+        return joinConsoleText(previous, incoming)
+      }
+      return joinConsoleText(previous, remainder)
+    }
+  }
+  return joinConsoleText(previous, incoming)
+}
+
+function capConsoleText(text: string): string {
+  return text.length > MAX_CONSOLE_CHARS ? text.slice(text.length - MAX_CONSOLE_CHARS) : text
 }
 
 export function StudioView({ project, onGoProjects }: StudioViewProps): React.JSX.Element {
+  const projectId = project?.id ?? ''
+  const projectExists = project?.exists ?? false
+  const initialCache = projectId ? studioViewCache.get(projectId) : undefined
   const [status, setStatus] = useState<StudioCockpitStatus | null>(null)
   const [loading, setLoading] = useState(false)
   const [statusError, setStatusError] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [busyAction, setBusyAction] = useState<string | null>(null)
-  const [selectedStudioId, setSelectedStudioId] = useState('')
-  const [consoleText, setConsoleText] = useState('')
-  const [consoleUpdatedAt, setConsoleUpdatedAt] = useState<string | null>(null)
+  const [selectedStudioId, setSelectedStudioId] = useState(initialCache?.selectedStudioId ?? '')
+  const [consoleText, setConsoleText] = useState(initialCache?.consoleText ?? '')
+  const [consoleUpdatedAt, setConsoleUpdatedAt] = useState<string | null>(
+    initialCache?.consoleUpdatedAt ?? null
+  )
   const [consoleError, setConsoleError] = useState<string | null>(null)
   const [consoleRefreshing, setConsoleRefreshing] = useState(false)
-  const [screenshot, setScreenshot] = useState<StudioScreenshotResult | null>(null)
+  const [screenshot, setScreenshot] = useState<StudioScreenshotResult | null>(
+    initialCache?.screenshot ?? null
+  )
 
-  const projectId = project?.id ?? ''
-  const projectExists = project?.exists ?? false
   const projectIdRef = useRef(projectId)
   projectIdRef.current = projectId
+  const mountedRef = useRef(true)
   const busyActionRef = useRef<string | null>(null)
   busyActionRef.current = busyAction
+  const actionTokenRef = useRef(0)
+  const selectedStudioIdRef = useRef(selectedStudioId)
+  selectedStudioIdRef.current = selectedStudioId
   const statusInFlightRef = useRef(false)
-  const consoleInFlightRef = useRef(false)
+  const statusRequestSeqRef = useRef(0)
+  const pendingRefreshRef = useRef(false)
+  const consoleTextRef = useRef(consoleText)
+  consoleTextRef.current = consoleText
+  const rawConsoleRef = useRef(initialCache?.rawConsole ?? '')
+  const clearedBaselineRef = useRef<string | null>(initialCache?.clearedBaseline ?? null)
+  const consoleRequestSeqRef = useRef(0)
+  const consoleInFlightRef = useRef(0)
+  const pendingConsoleRefreshRef = useRef(false)
+  const consoleRef = useRef<HTMLPreElement>(null)
+  const stickToBottomRef = useRef(true)
+  const stateProjectIdRef = useRef(projectId)
 
   const activeStudio = status
     ? status.studios.find((studio) => studio.id === selectedStudioId) ??
@@ -98,18 +159,101 @@ export function StudioView({ project, onGoProjects }: StudioViewProps): React.JS
     rojoRunning && rojo?.projectId && rojo.projectId !== projectId
   )
 
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
+
+  // Cache the cockpit snapshot per project so switching views and coming back
+  // keeps the selected studio, console log, cleared baseline, and screenshot.
+  useEffect(() => {
+    if (!projectId || stateProjectIdRef.current !== projectId) {
+      return
+    }
+    studioViewCache.set(projectId, {
+      selectedStudioId,
+      consoleText,
+      clearedBaseline: clearedBaselineRef.current,
+      screenshot,
+      rawConsole: rawConsoleRef.current,
+      consoleUpdatedAt
+    })
+  }, [projectId, selectedStudioId, consoleText, screenshot, consoleUpdatedAt])
+
+  // Keep the console pinned to the bottom while the user is already near it.
+  useEffect(() => {
+    if (!stickToBottomRef.current) {
+      return
+    }
+    const element = consoleRef.current
+    if (element) {
+      element.scrollTop = element.scrollHeight
+    }
+  }, [consoleText, selectedStudioId, studioReady])
+
+  function resetConsoleView(): void {
+    consoleRequestSeqRef.current += 1
+    consoleInFlightRef.current = 0
+    pendingConsoleRefreshRef.current = false
+    rawConsoleRef.current = ''
+    clearedBaselineRef.current = null
+    consoleTextRef.current = ''
+    stickToBottomRef.current = true
+    setConsoleText('')
+    setConsoleUpdatedAt(null)
+    setConsoleError(null)
+    setConsoleRefreshing(false)
+  }
+
+  function applyConsoleOutput(raw: string, capturedAt: string): void {
+    const cleared = clearedBaselineRef.current
+    const previousRaw = rawConsoleRef.current
+    let nextVisible: string
+
+    if (cleared !== null) {
+      if (raw.startsWith(cleared)) {
+        // Cumulative output: show only what Studio appended after Clear.
+        nextVisible = raw.slice(cleared.length)
+      } else {
+        // Studio cleared/restarted its console or trimmed its buffer past the
+        // cleared baseline. Drop the stale baseline and fall back cleanly.
+        clearedBaselineRef.current = null
+        nextVisible =
+          raw.length <= cleared.length ? raw : mergeConsoleText(consoleTextRef.current, raw)
+      }
+    } else if (!previousRaw || raw.startsWith(previousRaw)) {
+      nextVisible = raw
+    } else if (raw.length < previousRaw.length) {
+      // Studio restarted or cleared its console; replace instead of appending.
+      nextVisible = raw
+    } else {
+      // Rolling window: preserve earlier lines and merge the overlap.
+      nextVisible = mergeConsoleText(consoleTextRef.current, raw)
+    }
+
+    rawConsoleRef.current = raw
+    const capped = capConsoleText(nextVisible)
+    consoleTextRef.current = capped
+    setConsoleText(capped)
+    setConsoleUpdatedAt(capturedAt)
+  }
+
   function applyStatus(next: StudioCockpitStatus): void {
     setStatus(next)
-    setSelectedStudioId((previous) => {
-      if (previous && next.studios.some((studio) => studio.id === previous)) {
-        return previous
-      }
-      return next.studios[0]?.id ?? ''
-    })
+    const currentSelected = selectedStudioIdRef.current
+    const stillExists =
+      currentSelected !== '' && next.studios.some((studio) => studio.id === currentSelected)
+    const nextSelected = stillExists ? currentSelected : next.studios[0]?.id ?? ''
+    if (nextSelected !== currentSelected) {
+      selectedStudioIdRef.current = nextSelected
+      setSelectedStudioId(nextSelected)
+      resetConsoleView()
+      setScreenshot(null)
+    }
     if (next.studios.length === 0) {
-      setConsoleText('')
-      setConsoleUpdatedAt(null)
-      setConsoleError(null)
+      resetConsoleView()
       setScreenshot(null)
     }
   }
@@ -117,14 +261,23 @@ export function StudioView({ project, onGoProjects }: StudioViewProps): React.JS
   async function fetchStatus(mode: StatusMode): Promise<void> {
     const id = projectIdRef.current
     if (!id) return
-    if (statusInFlightRef.current) return
+    if (statusInFlightRef.current) {
+      if (mode === 'refresh') {
+        pendingRefreshRef.current = true
+        setLoading(true)
+      }
+      return
+    }
+    const requestSeq = statusRequestSeqRef.current + 1
+    statusRequestSeqRef.current = requestSeq
     statusInFlightRef.current = true
     if (mode !== 'poll') {
       setLoading(true)
     }
     try {
       const result = await window.placewright.studio.status(id, mode === 'refresh')
-      if (projectIdRef.current !== id) return
+      if (!mountedRef.current || projectIdRef.current !== id) return
+      if (requestSeq !== statusRequestSeqRef.current) return
       if (!result.ok) {
         setStatusError(result.error)
         return
@@ -132,31 +285,59 @@ export function StudioView({ project, onGoProjects }: StudioViewProps): React.JS
       setStatusError(null)
       applyStatus(result.value)
     } catch (caught) {
-      if (projectIdRef.current === id) {
+      if (
+        mountedRef.current &&
+        projectIdRef.current === id &&
+        requestSeq === statusRequestSeqRef.current
+      ) {
         setStatusError(errorMessage(caught))
       }
     } finally {
-      statusInFlightRef.current = false
-      if (mode !== 'poll') {
-        setLoading(false)
+      if (requestSeq === statusRequestSeqRef.current) {
+        statusInFlightRef.current = false
+        if (
+          mode !== 'poll' &&
+          !pendingRefreshRef.current &&
+          mountedRef.current &&
+          projectIdRef.current === id
+        ) {
+          setLoading(false)
+        }
+        if (pendingRefreshRef.current) {
+          pendingRefreshRef.current = false
+          if (mountedRef.current && projectIdRef.current === id) {
+            void fetchStatus('refresh')
+          }
+        }
       }
     }
   }
 
   useEffect(() => {
+    stateProjectIdRef.current = projectId
+    const cached = projectId ? studioViewCache.get(projectId) : undefined
     setStatus(null)
     setLoading(false)
     setStatusError(null)
     setActionError(null)
     setNotice(null)
     setBusyAction(null)
-    setSelectedStudioId('')
-    setConsoleText('')
-    setConsoleUpdatedAt(null)
-    setConsoleError(null)
-    setConsoleRefreshing(false)
-    setScreenshot(null)
     busyActionRef.current = null
+    actionTokenRef.current += 1
+    statusRequestSeqRef.current += 1
+    statusInFlightRef.current = false
+    pendingRefreshRef.current = false
+    resetConsoleView()
+    const cachedStudioId = cached?.selectedStudioId ?? ''
+    selectedStudioIdRef.current = cachedStudioId
+    setSelectedStudioId(cachedStudioId)
+    const cachedConsoleText = cached?.consoleText ?? ''
+    consoleTextRef.current = cachedConsoleText
+    setConsoleText(cachedConsoleText)
+    rawConsoleRef.current = cached?.rawConsole ?? ''
+    clearedBaselineRef.current = cached?.clearedBaseline ?? null
+    setConsoleUpdatedAt(cached?.consoleUpdatedAt ?? null)
+    setScreenshot(cached?.screenshot ?? null)
     if (!projectId || !projectExists) {
       return
     }
@@ -189,64 +370,124 @@ export function StudioView({ project, onGoProjects }: StudioViewProps): React.JS
     const studioId = activeStudio.id
     let cancelled = false
 
-    async function pollConsole(): Promise<void> {
-      if (consoleInFlightRef.current) return
-      consoleInFlightRef.current = true
-      try {
-        const result = await window.placewright.studio.console(requestProjectId, studioId)
-        if (cancelled) return
-        if (!result.ok) {
-          setConsoleError(result.error)
-          return
-        }
-        setConsoleError(null)
-        setConsoleText((previous) => mergeConsoleText(previous, result.value.text))
-        setConsoleUpdatedAt(result.value.capturedAt)
-      } catch (caught) {
-        if (!cancelled) {
-          setConsoleError(errorMessage(caught))
-        }
-      } finally {
-        consoleInFlightRef.current = false
-      }
+    function pollConsole(): void {
+      if (cancelled || document.visibilityState !== 'visible') return
+      if (consoleInFlightRef.current !== 0) return
+      void runConsoleRequest(requestProjectId, studioId, false)
     }
 
-    void pollConsole()
-    const timer = window.setInterval(() => {
-      if (document.visibilityState === 'visible') {
-        void pollConsole()
-      }
-    }, 1500)
+    pollConsole()
+    const timer = window.setInterval(pollConsole, 1500)
     return () => {
       cancelled = true
       window.clearInterval(timer)
+      // Invalidate any request that is still in flight for this studio.
+      consoleRequestSeqRef.current += 1
+      consoleInFlightRef.current = 0
+      pendingConsoleRefreshRef.current = false
+      setConsoleRefreshing(false)
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [projectId, activeStudio?.id, studioReady])
+
+  async function runConsoleRequest(
+    targetProjectId: string,
+    targetStudioId: string,
+    manual: boolean
+  ): Promise<void> {
+    if (consoleInFlightRef.current !== 0) {
+      if (manual) {
+        pendingConsoleRefreshRef.current = true
+        setConsoleRefreshing(true)
+      }
+      return
+    }
+    const requestSeq = consoleRequestSeqRef.current + 1
+    consoleRequestSeqRef.current = requestSeq
+    consoleInFlightRef.current = requestSeq
+    if (manual) {
+      setConsoleRefreshing(true)
+    }
+    const isCurrent = (): boolean =>
+      mountedRef.current &&
+      projectIdRef.current === targetProjectId &&
+      selectedStudioIdRef.current === targetStudioId &&
+      consoleRequestSeqRef.current === requestSeq
+    try {
+      const result = await window.placewright.studio.console(targetProjectId, targetStudioId)
+      if (!isCurrent()) return
+      if (!result.ok) {
+        setConsoleError(result.error)
+        return
+      }
+      setConsoleError(null)
+      applyConsoleOutput(result.value.text, result.value.capturedAt)
+    } catch (caught) {
+      if (isCurrent()) {
+        setConsoleError(errorMessage(caught))
+      }
+    } finally {
+      if (consoleInFlightRef.current === requestSeq) {
+        consoleInFlightRef.current = 0
+      }
+      if (consoleRequestSeqRef.current === requestSeq) {
+        if (pendingConsoleRefreshRef.current) {
+          pendingConsoleRefreshRef.current = false
+          const nextProjectId = projectIdRef.current
+          const nextStudioId = selectedStudioIdRef.current
+          if (mountedRef.current && nextProjectId && nextStudioId) {
+            void runConsoleRequest(nextProjectId, nextStudioId, true)
+          } else {
+            setConsoleRefreshing(false)
+          }
+        } else if (manual) {
+          setConsoleRefreshing(false)
+        }
+      }
+    }
+  }
 
   async function perform<T>(
     key: string,
+    targetProjectId: string,
+    targetStudioId: string | null,
     task: () => Promise<{ ok: true; value: T } | { ok: false; error: string }>
   ): Promise<T | null> {
     if (busyActionRef.current) {
       return null
     }
+    const actionToken = actionTokenRef.current + 1
+    actionTokenRef.current = actionToken
     busyActionRef.current = key
     setBusyAction(key)
     setActionError(null)
     setNotice(null)
+    const isCurrent = (): boolean =>
+      mountedRef.current &&
+      projectIdRef.current === targetProjectId &&
+      (targetStudioId === null || selectedStudioIdRef.current === targetStudioId)
     try {
       const result = await task()
+      if (!isCurrent()) {
+        return null
+      }
       if (!result.ok) {
         setActionError(result.error)
         return null
       }
       return result.value
     } catch (caught) {
-      setActionError(errorMessage(caught))
+      if (isCurrent()) {
+        setActionError(errorMessage(caught))
+      }
       return null
     } finally {
-      busyActionRef.current = null
-      setBusyAction(null)
+      if (actionTokenRef.current === actionToken) {
+        busyActionRef.current = null
+        if (mountedRef.current) {
+          setBusyAction(null)
+        }
+      }
     }
   }
 
@@ -258,9 +499,11 @@ export function StudioView({ project, onGoProjects }: StudioViewProps): React.JS
 
   async function handleRojoStart(): Promise<void> {
     if (!projectId) return
-    const value = await perform('rojo-start', () =>
-      window.placewright.studio.rojoStart(projectId)
+    const targetProjectId = projectId
+    const value = await perform('rojo-start', targetProjectId, null, () =>
+      window.placewright.studio.rojoStart(targetProjectId)
     )
+    if (!mountedRef.current || projectIdRef.current !== targetProjectId) return
     if (value) {
       applyStatus(value)
       setNotice('Rojo server started.')
@@ -271,9 +514,11 @@ export function StudioView({ project, onGoProjects }: StudioViewProps): React.JS
 
   async function handleRojoStop(): Promise<void> {
     if (!projectId) return
-    const value = await perform('rojo-stop', () =>
-      window.placewright.studio.rojoStop(projectId)
+    const targetProjectId = projectId
+    const value = await perform('rojo-stop', targetProjectId, null, () =>
+      window.placewright.studio.rojoStop(targetProjectId)
     )
+    if (!mountedRef.current || projectIdRef.current !== targetProjectId) return
     if (value) {
       applyStatus(value)
       setNotice('Rojo server stopped.')
@@ -282,10 +527,21 @@ export function StudioView({ project, onGoProjects }: StudioViewProps): React.JS
 
   async function handlePlay(isStart: boolean): Promise<void> {
     if (!projectId || !activeStudio) return
-    const studioId = activeStudio.id
-    const value = await perform(isStart ? 'play-start' : 'play-stop', () =>
-      window.placewright.studio.setPlay(projectId, studioId, isStart)
+    const targetProjectId = projectId
+    const targetStudioId = activeStudio.id
+    const value = await perform(
+      isStart ? 'play-start' : 'play-stop',
+      targetProjectId,
+      targetStudioId,
+      () => window.placewright.studio.setPlay(targetProjectId, targetStudioId, isStart)
     )
+    if (
+      !mountedRef.current ||
+      projectIdRef.current !== targetProjectId ||
+      selectedStudioIdRef.current !== targetStudioId
+    ) {
+      return
+    }
     if (value) {
       applyStatus(value)
       setNotice(isStart ? 'Playtest started.' : 'Playtest stopped.')
@@ -296,41 +552,76 @@ export function StudioView({ project, onGoProjects }: StudioViewProps): React.JS
 
   async function handleCapture(): Promise<void> {
     if (!projectId || !activeStudio) return
-    const studioId = activeStudio.id
-    const value = await perform('screenshot', () =>
-      window.placewright.studio.screenshot(projectId, studioId)
+    const targetProjectId = projectId
+    const targetStudioId = activeStudio.id
+    const value = await perform('screenshot', targetProjectId, targetStudioId, () =>
+      window.placewright.studio.screenshot(targetProjectId, targetStudioId)
     )
+    if (
+      !mountedRef.current ||
+      projectIdRef.current !== targetProjectId ||
+      selectedStudioIdRef.current !== targetStudioId
+    ) {
+      return
+    }
     if (value) {
       setScreenshot(value)
       setNotice('Screenshot captured.')
     }
   }
 
-  async function handleRefreshConsole(): Promise<void> {
-    if (!projectId || !activeStudio || consoleRefreshing) return
-    setConsoleRefreshing(true)
-    try {
-      const result = await window.placewright.studio.console(projectId, activeStudio.id)
-      if (!result.ok) {
-        setConsoleError(result.error)
-        return
-      }
-      setConsoleError(null)
-      setConsoleText((previous) => mergeConsoleText(previous, result.value.text))
-      setConsoleUpdatedAt(result.value.capturedAt)
-    } catch (caught) {
-      setConsoleError(errorMessage(caught))
-    } finally {
-      setConsoleRefreshing(false)
+  async function handleSaveScreenshot(): Promise<void> {
+    if (!projectId || !project || !screenshot) return
+    const targetProjectId = projectId
+    const screenshotDataUrl = screenshot.dataUrl
+    const suggestedName = `${project.name}-studio`
+    const value = await perform('save-screenshot', targetProjectId, null, () =>
+      window.placewright.studio.saveScreenshot(targetProjectId, screenshotDataUrl, suggestedName)
+    )
+    if (!mountedRef.current || projectIdRef.current !== targetProjectId) return
+    if (!value) return
+    if (value.saved && value.path) {
+      setNotice(`Screenshot saved to ${value.path}`)
+    } else if (value.saved) {
+      setNotice('Screenshot saved.')
+    } else {
+      setNotice('Screenshot save canceled.')
     }
   }
 
-  function handleCompleteSelectStudio(studioId: string): void {
-    if (studioId === activeStudio?.id) return
-    setSelectedStudioId(studioId)
+  function handleRefreshConsole(): void {
+    if (!projectId || !activeStudio) return
+    const targetProjectId = projectId
+    const targetStudioId = activeStudio.id
+    void runConsoleRequest(targetProjectId, targetStudioId, true)
+  }
+
+  function handleClearConsole(): void {
+    consoleRequestSeqRef.current += 1
+    consoleInFlightRef.current = 0
+    pendingConsoleRefreshRef.current = false
+    clearedBaselineRef.current = rawConsoleRef.current || consoleTextRef.current
+    consoleTextRef.current = ''
+    stickToBottomRef.current = true
     setConsoleText('')
     setConsoleUpdatedAt(null)
     setConsoleError(null)
+    setConsoleRefreshing(false)
+  }
+
+  function handleConsoleScroll(): void {
+    const element = consoleRef.current
+    if (!element) return
+    stickToBottomRef.current =
+      element.scrollHeight - element.scrollTop - element.clientHeight <=
+      CONSOLE_STICK_THRESHOLD_PX
+  }
+
+  function handleCompleteSelectStudio(studioId: string): void {
+    if (studioId === selectedStudioIdRef.current) return
+    selectedStudioIdRef.current = studioId
+    setSelectedStudioId(studioId)
+    resetConsoleView()
     setScreenshot(null)
   }
 
@@ -577,6 +868,7 @@ export function StudioView({ project, onGoProjects }: StudioViewProps): React.JS
                       className="studio-rojo-output"
                       data-testid="studio-rojo-output"
                       aria-label="Rojo server output"
+                      tabIndex={0}
                     >
                       {rojo.output.slice(-12).join('\n')}
                     </pre>
@@ -715,23 +1007,28 @@ export function StudioView({ project, onGoProjects }: StudioViewProps): React.JS
               {activeStudio ? (
                 <div className="studio-instance" data-testid="studio-instance">
                   <div className="studio-instance__top">
-                    <label htmlFor="studio-instance-select">Studio instance</label>
                     {status.studios.length > 1 ? (
-                      <select
-                        id="studio-instance-select"
-                        aria-label="Studio instance"
-                        value={activeStudio.id}
-                        onChange={(event) => handleCompleteSelectStudio(event.target.value)}
-                        disabled={busy}
-                      >
-                        {status.studios.map((studio) => (
-                          <option key={studio.id} value={studio.id}>
-                            {studio.name}
-                          </option>
-                        ))}
-                      </select>
+                      <>
+                        <label htmlFor="studio-instance-select">Studio instance</label>
+                        <select
+                          id="studio-instance-select"
+                          aria-label="Studio instance"
+                          value={activeStudio.id}
+                          onChange={(event) => handleCompleteSelectStudio(event.target.value)}
+                          disabled={busy}
+                        >
+                          {status.studios.map((studio) => (
+                            <option key={studio.id} value={studio.id}>
+                              {studio.name}
+                            </option>
+                          ))}
+                        </select>
+                      </>
                     ) : (
-                      <code className="studio-instance__single">{activeStudio.name}</code>
+                      <>
+                        <span className="studio-instance__label">Studio instance</span>
+                        <code className="studio-instance__single">{activeStudio.name}</code>
+                      </>
                     )}
                   </div>
                   <div className="studio-instance__meta">
@@ -815,11 +1112,7 @@ export function StudioView({ project, onGoProjects }: StudioViewProps): React.JS
                   <button
                     type="button"
                     className="btn btn--ghost btn--small"
-                    onClick={() => {
-                      setConsoleText('')
-                      setConsoleUpdatedAt(null)
-                      setConsoleError(null)
-                    }}
+                    onClick={handleClearConsole}
                     disabled={!consoleText}
                   >
                     Clear
@@ -833,10 +1126,12 @@ export function StudioView({ project, onGoProjects }: StudioViewProps): React.JS
                 </div>
               ) : null}
               <pre
+                ref={consoleRef}
                 className="studio-console"
                 data-testid="studio-console"
-                role="log"
                 aria-label="Studio console output"
+                tabIndex={0}
+                onScroll={handleConsoleScroll}
               >
                 {consoleText ||
                   (studioReady
@@ -869,16 +1164,31 @@ export function StudioView({ project, onGoProjects }: StudioViewProps): React.JS
                     <p>Capture the current Studio viewport with screen_capture</p>
                   </div>
                 </div>
-                <button
-                  type="button"
-                  className="btn btn--primary btn--small"
-                  onClick={() => void handleCapture()}
-                  disabled={busy || !studioReady}
-                  data-testid="capture-screenshot"
-                >
-                  <Icon name="camera" size={14} />
-                  {busyAction === 'screenshot' ? 'Capturing…' : 'Capture screenshot'}
-                </button>
+                <div className="studio-card__head-actions">
+                  {screenshot ? (
+                    <button
+                      type="button"
+                      className="btn btn--secondary btn--small studio-save-shot"
+                      onClick={() => void handleSaveScreenshot()}
+                      disabled={busy}
+                      title="Save the captured screenshot as a PNG file"
+                      data-testid="save-screenshot"
+                    >
+                      <Icon name="file" size={14} />
+                      {busyAction === 'save-screenshot' ? 'Saving…' : 'Save PNG'}
+                    </button>
+                  ) : null}
+                  <button
+                    type="button"
+                    className="btn btn--primary btn--small"
+                    onClick={() => void handleCapture()}
+                    disabled={busy || !studioReady}
+                    data-testid="capture-screenshot"
+                  >
+                    <Icon name="camera" size={14} />
+                    {busyAction === 'screenshot' ? 'Capturing…' : 'Capture screenshot'}
+                  </button>
+                </div>
               </div>
               {screenshot ? (
                 <div className="studio-shot">

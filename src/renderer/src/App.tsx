@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import {
+  Suspense,
+  lazy,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState
+} from 'react'
 import type {
   AcpProbeResult,
   AgentDetection,
@@ -11,13 +19,19 @@ import type {
 import { AGENT_IDS } from '@shared/contracts'
 import { Icon } from './components/Icon'
 import { ChatView } from './components/ChatView'
-import { CodeView } from './components/CodeView'
+import { useConfirmDialog } from './components/ConfirmDialog'
+import { ErrorBoundary } from './components/ErrorBoundary'
 import { GitView } from './components/GitView'
 import { ProjectsView } from './components/ProjectsView'
 import { ScaffoldWizard } from './components/ScaffoldWizard'
 import { SettingsView } from './components/SettingsView'
 import { StudioView } from './components/StudioView'
 import { Sidebar, type View } from './components/Sidebar'
+
+// CodeView pulls in Monaco (~7 MB), so load it only when the Code view opens.
+const CodeView = lazy(() =>
+  import('./components/CodeView').then((mod) => ({ default: mod.CodeView }))
+)
 
 function unwrap<T>(result: IpcResult<T>): T {
   if (!result.ok) {
@@ -46,65 +60,114 @@ export default function App() {
   const [codeDirty, setCodeDirty] = useState(false)
   const [probeResult, setProbeResult] = useState<AcpProbeResult | null>(null)
   const [probeError, setProbeError] = useState<string | null>(null)
+  const overrideDraftsRef = useRef<Partial<Record<AgentId, string>>>({})
+  const allowUnloadRef = useRef(false)
+  const { confirm, dialog: confirmDialog } = useConfirmDialog()
 
   useEffect(() => {
     let cancelled = false
 
     void (async () => {
-      const [projectsResult, settingsResult, agentsResult, infoResult] = await Promise.all([
-        window.placewright.projects.list(),
-        window.placewright.settings.get(),
-        window.placewright.agent.list(),
-        window.placewright.app.info()
-      ])
+      try {
+        const [projectsResult, settingsResult, agentsResult, infoResult] = await Promise.all([
+          window.placewright.projects.list(),
+          window.placewright.settings.get(),
+          window.placewright.agent.list(),
+          window.placewright.app.info()
+        ])
 
-      if (cancelled) {
-        return
-      }
-
-      if (projectsResult.ok) {
-        setProjects(projectsResult.value)
-      } else {
-        setError(projectsResult.error)
-      }
-
-      if (settingsResult.ok) {
-        setSettings(settingsResult.value)
-        setActiveAgentId(settingsResult.value.activeAgentId)
-        setOverrideInput(
-          settingsResult.value.agentOverridePaths[settingsResult.value.activeAgentId] ?? ''
-        )
-        const activeId = settingsResult.value.activeProjectId
-        if (
-          activeId &&
-          projectsResult.ok &&
-          projectsResult.value.some((project) => project.id === activeId)
-        ) {
-          setActiveProjectId(activeId)
+        if (cancelled) {
+          return
         }
-      } else {
-        setError((current) => current ?? settingsResult.error)
-      }
 
-      if (agentsResult.ok) {
-        setAgents(agentsResult.value)
-      } else {
-        setError((current) => current ?? agentsResult.error)
-      }
+        if (projectsResult.ok) {
+          setProjects(projectsResult.value)
+        } else {
+          setError(projectsResult.error)
+        }
 
-      if (infoResult.ok) {
-        setAppInfo(infoResult.value)
-      } else {
-        setError((current) => current ?? infoResult.error)
-      }
+        if (settingsResult.ok) {
+          setSettings(settingsResult.value)
+          setActiveAgentId(settingsResult.value.activeAgentId)
+          setOverrideInput(
+            settingsResult.value.agentOverridePaths[settingsResult.value.activeAgentId] ?? ''
+          )
+          const activeId = settingsResult.value.activeProjectId
+          if (
+            activeId &&
+            projectsResult.ok &&
+            projectsResult.value.some((project) => project.id === activeId)
+          ) {
+            setActiveProjectId(activeId)
+          }
+        } else {
+          setError((current) => current ?? settingsResult.error)
+        }
 
-      setLoading(false)
+        if (agentsResult.ok) {
+          setAgents(agentsResult.value)
+        } else {
+          setError((current) => current ?? agentsResult.error)
+        }
+
+        if (infoResult.ok) {
+          setAppInfo(infoResult.value)
+        } else {
+          setError((current) => current ?? infoResult.error)
+        }
+      } catch (caught) {
+        if (!cancelled) {
+          setError(toMessage(caught))
+        }
+      } finally {
+        if (!cancelled) {
+          setLoading(false)
+        }
+      }
     })()
 
     return () => {
       cancelled = true
     }
   }, [])
+
+  // Keep the main process informed so closing the window can guard unsaved Code edits.
+  useEffect(() => {
+    void window.placewright.app.setUnsavedChanges(codeDirty).catch(() => undefined)
+    return () => {
+      void window.placewright.app.setUnsavedChanges(false).catch(() => undefined)
+    }
+  }, [codeDirty])
+
+  useEffect(() => {
+    if (!codeDirty) {
+      allowUnloadRef.current = false
+      return
+    }
+    let retryTimer: number | null = null
+    const handleBeforeUnload = (event: BeforeUnloadEvent): void => {
+      if (allowUnloadRef.current) {
+        return
+      }
+      event.preventDefault()
+      event.returnValue = ''
+      // Electron fires BrowserWindow's close event before beforeunload, so the
+      // main-process discard dialog has already run when this guard is reached.
+      // Re-issue the close on the next tick so the renderer guard cannot
+      // deadlock a close the main process already approved.
+      retryTimer = window.setTimeout(() => {
+        allowUnloadRef.current = true
+        window.close()
+      }, 0)
+    }
+    window.addEventListener('beforeunload', handleBeforeUnload)
+    return () => {
+      if (retryTimer !== null) {
+        window.clearTimeout(retryTimer)
+      }
+      window.removeEventListener('beforeunload', handleBeforeUnload)
+    }
+  }, [codeDirty])
 
   const activeProject = useMemo(
     () => projects.find((project) => project.id === activeProjectId) ?? null,
@@ -177,9 +240,14 @@ export default function App() {
     if (busyAction) {
       return
     }
-    const confirmed = window.confirm(
-      `Remove "${project.name}" from Placewright?\n\nFiles on disk will not be deleted.`
-    )
+    const confirmed = await confirm({
+      title: `Remove "${project.name}" from Placewright?`,
+      message:
+        'Files on disk will not be deleted, but local chat history and pending review snapshots for this project will be permanently removed.',
+      confirmLabel: 'Remove project',
+      cancelLabel: 'Cancel',
+      tone: 'danger'
+    })
     if (!confirmed) {
       return
     }
@@ -220,11 +288,40 @@ export default function App() {
     }
   }
 
+  async function handleRelocateProject(project: Project): Promise<void> {
+    if (busyAction) {
+      return
+    }
+    setError(null)
+    setBusyAction(`relocate:${project.id}`)
+    try {
+      const picked = unwrap(await window.placewright.projects.pickFolder())
+      if (!picked) {
+        return
+      }
+      const relocated = unwrap(await window.placewright.projects.relocate(project.id, picked))
+      setProjects((current) =>
+        current.map((item) => (item.id === relocated.id ? relocated : item))
+      )
+      if (activeProjectId === relocated.id) {
+        setProbeResult(null)
+        setProbeError(null)
+      }
+      await loadProjects()
+    } catch (caught) {
+      setError(toMessage(caught))
+    } finally {
+      setBusyAction(null)
+    }
+  }
+
   async function handleScaffoldCreated(project: Project): Promise<void> {
     setActiveProjectId(project.id)
     setSettings((current) =>
       current ? { ...current, activeProjectId: project.id } : current
     )
+    setProbeResult(null)
+    setProbeError(null)
     try {
       await loadProjects()
     } catch (caught) {
@@ -232,18 +329,30 @@ export default function App() {
     }
   }
 
+  function handleOverrideInputChange(nextValue: string): void {
+    setOverrideInput(nextValue)
+    const saved = settings?.agentOverridePaths[activeAgentId] ?? ''
+    if (nextValue === saved) {
+      delete overrideDraftsRef.current[activeAgentId]
+    } else {
+      overrideDraftsRef.current[activeAgentId] = nextValue
+    }
+  }
+
   async function handleSaveOverride(nextPath: string): Promise<void> {
     if (busyAction) {
       return
     }
+    const targetAgentId = activeAgentId
     setError(null)
     setBusyAction('save-override')
     try {
       const saved = unwrap(
-        await window.placewright.settings.setAgentOverride(activeAgentId, nextPath)
+        await window.placewright.settings.setAgentOverride(targetAgentId, nextPath)
       )
       setSettings(saved)
-      setOverrideInput(saved.agentOverridePaths[activeAgentId] ?? '')
+      delete overrideDraftsRef.current[targetAgentId]
+      setOverrideInput(saved.agentOverridePaths[targetAgentId] ?? '')
       const detected = await window.placewright.agent.list()
       if (detected.ok) {
         setAgents(detected.value)
@@ -281,13 +390,18 @@ export default function App() {
     if (busyAction || agentId === activeAgentId) {
       return
     }
+    const currentSaved = settings?.agentOverridePaths[activeAgentId] ?? ''
+    if (overrideInput !== currentSaved) {
+      overrideDraftsRef.current[activeAgentId] = overrideInput
+    }
     setError(null)
     setBusyAction('agent-select')
     try {
       const saved = unwrap(await window.placewright.settings.setActiveAgent(agentId))
       setSettings(saved)
       setActiveAgentId(saved.activeAgentId)
-      setOverrideInput(saved.agentOverridePaths[saved.activeAgentId] ?? '')
+      const draft = overrideDraftsRef.current[saved.activeAgentId]
+      setOverrideInput(draft ?? saved.agentOverridePaths[saved.activeAgentId] ?? '')
       setProbeResult(null)
       setProbeError(null)
     } catch (caught) {
@@ -318,14 +432,19 @@ export default function App() {
     }
   }
 
-  function handleNavigate(nextView: View): void {
+  async function handleNavigate(nextView: View): Promise<void> {
     if (nextView === view) {
       return
     }
     if (view === 'code' && codeDirty && nextView !== 'code') {
-      const confirmed = window.confirm(
-        'You have unsaved changes in the code editor. Leave Code and discard them?'
-      )
+      const confirmed = await confirm({
+        title: 'Discard unsaved changes?',
+        message: 'You have unsaved changes in the code editor.',
+        detail: 'Leaving Code now will discard those edits.',
+        confirmLabel: 'Discard and leave',
+        cancelLabel: 'Stay in Code',
+        tone: 'danger'
+      })
       if (!confirmed) {
         return
       }
@@ -341,7 +460,7 @@ export default function App() {
         projectCount={projects.length}
         agent={activeAgent}
         version={appInfo?.version ?? ''}
-        onNavigate={handleNavigate}
+        onNavigate={(nextView) => void handleNavigate(nextView)}
       />
 
       <main
@@ -376,64 +495,79 @@ export default function App() {
             <p>Opening your workspace…</p>
           </div>
         ) : view === 'projects' ? (
-          <ProjectsView
-            projects={projects}
-            activeProjectId={activeProjectId}
-            agent={activeAgent}
-            busyAction={busyAction}
-            onAdd={() => void handleAddProject()}
-            onNewProject={() => setScaffoldOpen(true)}
-            onOpen={(project) => void handleOpenProject(project)}
-            onRemove={(project) => void handleRemoveProject(project)}
-            onReveal={(project) => void handleRevealProject(project)}
-            onOpenChat={() => setView('chat')}
-            onGoSettings={() => setView('settings')}
-          />
+          <ErrorBoundary scope="projects">
+            <ProjectsView
+              projects={projects}
+              activeProjectId={activeProjectId}
+              agent={activeAgent}
+              busyAction={busyAction}
+              onAdd={() => void handleAddProject()}
+              onNewProject={() => setScaffoldOpen(true)}
+              onOpen={(project) => void handleOpenProject(project)}
+              onRemove={(project) => void handleRemoveProject(project)}
+              onReveal={(project) => void handleRevealProject(project)}
+              onRelocateProject={(project) => void handleRelocateProject(project)}
+              onOpenChat={() => void handleNavigate('chat')}
+              onGoSettings={() => void handleNavigate('settings')}
+            />
+          </ErrorBoundary>
         ) : view === 'code' ? (
-          <CodeView
-            project={activeProject}
-            onGoProjects={() => handleNavigate('projects')}
-            onGoChat={() => handleNavigate('chat')}
-            onDirtyChange={setCodeDirty}
-          />
+          <ErrorBoundary scope="code">
+            <Suspense fallback={<div className="view-loading">Loading Code workspace…</div>}>
+              <CodeView
+                project={activeProject}
+                onGoProjects={() => void handleNavigate('projects')}
+                onGoChat={() => void handleNavigate('chat')}
+                onDirtyChange={setCodeDirty}
+              />
+            </Suspense>
+          </ErrorBoundary>
         ) : view === 'git' ? (
-          <GitView
-            project={activeProject}
-            onGoProjects={() => handleNavigate('projects')}
-          />
+          <ErrorBoundary scope="git">
+            <GitView
+              project={activeProject}
+              onGoProjects={() => void handleNavigate('projects')}
+            />
+          </ErrorBoundary>
         ) : view === 'chat' ? (
-          <ChatView
-            activeProject={activeProject}
-            agent={activeAgent}
-            agents={agents}
-            activeAgentId={activeAgentId}
-            onSelectAgent={(agentId) => void handleSelectAgent(agentId)}
-            onGoProjects={() => setView('projects')}
-            onGoSettings={() => setView('settings')}
-          />
+          <ErrorBoundary scope="chat">
+            <ChatView
+              activeProject={activeProject}
+              agent={activeAgent}
+              agents={agents}
+              activeAgentId={activeAgentId}
+              onSelectAgent={(agentId) => void handleSelectAgent(agentId)}
+              onGoProjects={() => void handleNavigate('projects')}
+              onGoSettings={() => void handleNavigate('settings')}
+            />
+          </ErrorBoundary>
         ) : view === 'studio' ? (
-          <StudioView
-            project={activeProject}
-            onGoProjects={() => handleNavigate('projects')}
-          />
+          <ErrorBoundary scope="studio">
+            <StudioView
+              project={activeProject}
+              onGoProjects={() => void handleNavigate('projects')}
+            />
+          </ErrorBoundary>
         ) : (
-          <SettingsView
-            settings={settings}
-            agents={agents}
-            activeAgentId={activeAgentId}
-            activeAgent={activeAgent}
-            appInfo={appInfo}
-            activeProject={activeProject}
-            overrideInput={overrideInput}
-            probeResult={probeResult}
-            probeError={probeError}
-            busyAction={busyAction}
-            onOverrideInputChange={setOverrideInput}
-            onSaveOverride={(nextPath) => void handleSaveOverride(nextPath)}
-            onSelectAgent={(agentId) => void handleSelectAgent(agentId)}
-            onRefreshAgent={() => void handleRefreshAgent()}
-            onProbe={() => void handleProbe()}
-          />
+          <ErrorBoundary scope="settings">
+            <SettingsView
+              settings={settings}
+              agents={agents}
+              activeAgentId={activeAgentId}
+              activeAgent={activeAgent}
+              appInfo={appInfo}
+              activeProject={activeProject}
+              overrideInput={overrideInput}
+              probeResult={probeResult}
+              probeError={probeError}
+              busyAction={busyAction}
+              onOverrideInputChange={handleOverrideInputChange}
+              onSaveOverride={(nextPath) => void handleSaveOverride(nextPath)}
+              onSelectAgent={(agentId) => void handleSelectAgent(agentId)}
+              onRefreshAgent={() => void handleRefreshAgent()}
+              onProbe={() => void handleProbe()}
+            />
+          </ErrorBoundary>
         )}
       </main>
 
@@ -443,6 +577,8 @@ export default function App() {
           onCreated={(project) => void handleScaffoldCreated(project)}
         />
       ) : null}
+
+      {confirmDialog}
     </div>
   )
 }

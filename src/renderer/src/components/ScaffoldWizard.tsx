@@ -32,6 +32,62 @@ const TOOL_DETAILS: Array<{
   { key: 'lune', name: 'Lune', description: 'Standalone Luau runtime for local scripts and automation' }
 ]
 
+// Keep in sync with src/main/scaffold/toolchainPins.ts so the wizard shows the
+// exact versions that rokit.toml will pin before the project is created.
+const PINNED_TOOLCHAIN: Array<{
+  name: string
+  version: string
+  spec: string
+  optional: boolean
+}> = [
+  { name: 'Rojo', version: '7.7.1', spec: 'rojo-rbx/rojo@7.7.1', optional: false },
+  { name: 'Wally', version: '0.3.2', spec: 'UpliftGames/wally@0.3.2', optional: false },
+  { name: 'Selene', version: '0.33.0', spec: 'Kampfkarren/selene@0.33.0', optional: true },
+  { name: 'StyLua', version: '2.6.0', spec: 'JohnnyMorganz/StyLua@2.6.0', optional: true },
+  { name: 'Lune', version: '0.11.2', spec: 'lune-org/lune@0.11.2', optional: true }
+]
+
+const FOCUSABLE_SELECTOR = [
+  'a[href]',
+  'button:not([disabled])',
+  'input:not([disabled]):not([type="hidden"])',
+  'select:not([disabled])',
+  'textarea:not([disabled])',
+  '[tabindex]:not([tabindex="-1"])'
+].join(',')
+
+interface TargetPreview {
+  path: string
+  note: string | null
+}
+
+function buildTargetPreview(parentDir: string, projectName: string): TargetPreview | null {
+  const parent = parentDir.trim()
+  const name = projectName.trim()
+  if (!parent || !name) return null
+
+  // "C:" is drive-relative on Windows (the current folder on that drive), not
+  // the drive root. Do not present "C:\name" as if it resolved to the root.
+  if (/^[A-Za-z]:$/.test(parent)) {
+    return {
+      path: `${parent}\\…\\${name}`,
+      note: 'Drive-relative path: the project will be created in the current folder on that drive. Use the drive root (for example C:\\) or Browse… to pick an exact location.'
+    }
+  }
+
+  const windowsStyle =
+    /^[A-Za-z]:/.test(parent) || parent.includes('\\') || parent.startsWith('\\\\')
+  const separator = windowsStyle ? '\\' : '/'
+
+  if (/^[\\/]+$/.test(parent)) {
+    return { path: `${separator}${name}`, note: null }
+  }
+
+  const trimmedParent = parent.replace(/[\\/]+$/, '')
+  const normalizedParent = windowsStyle ? trimmedParent.replace(/\//g, '\\') : trimmedParent
+  return { path: `${normalizedParent}${separator}${name}`, note: null }
+}
+
 function errorMessage(error: unknown): string {
   return error instanceof Error && error.message ? error.message : 'Unexpected error.'
 }
@@ -72,14 +128,35 @@ export function ScaffoldWizard({ onClose, onCreated }: ScaffoldWizardProps) {
   const [preflight, setPreflight] = useState<ScaffoldPreflight | null>(null)
   const [preflightLoading, setPreflightLoading] = useState(true)
   const [preflightError, setPreflightError] = useState<string | null>(null)
+  const [preflightAttempt, setPreflightAttempt] = useState(0)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [result, setResult] = useState<ScaffoldCreateResult | null>(null)
 
   const nameInputRef = useRef<HTMLInputElement>(null)
+  const dialogRef = useRef<HTMLElement>(null)
+
+  useEffect(() => {
+    const focusTimer = requestAnimationFrame(() => nameInputRef.current?.focus())
+    return () => {
+      cancelAnimationFrame(focusTimer)
+    }
+  }, [])
+
+  useEffect(() => {
+    const previouslyFocused =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null
+    return () => {
+      if (previouslyFocused && document.contains(previouslyFocused)) {
+        previouslyFocused.focus()
+      }
+    }
+  }, [])
 
   useEffect(() => {
     let cancelled = false
+    setPreflightLoading(true)
+    setPreflightError(null)
     void (async () => {
       try {
         const response = await window.placewright.scaffold.preflight()
@@ -105,18 +182,47 @@ export function ScaffoldWizard({ onClose, onCreated }: ScaffoldWizardProps) {
         }
       }
     })()
-
-    const focusTimer = requestAnimationFrame(() => nameInputRef.current?.focus())
     return () => {
       cancelled = true
-      cancelAnimationFrame(focusTimer)
     }
-  }, [])
+  }, [preflightAttempt])
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent): void => {
       if (event.key === 'Escape' && !busy) {
+        event.preventDefault()
         onClose()
+        return
+      }
+      if (event.key !== 'Tab') {
+        return
+      }
+      const dialog = dialogRef.current
+      if (!dialog) {
+        return
+      }
+      const focusables = Array.from(
+        dialog.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)
+      ).filter(
+        (element) =>
+          element.getClientRects().length > 0 && element.tabIndex !== -1
+      )
+      if (focusables.length === 0) {
+        event.preventDefault()
+        dialog.focus()
+        return
+      }
+      const first = focusables[0]
+      const last = focusables[focusables.length - 1]
+      const active = document.activeElement
+      if (event.shiftKey) {
+        if (active === first || !dialog.contains(active)) {
+          event.preventDefault()
+          last.focus()
+        }
+      } else if (active === last || !dialog.contains(active)) {
+        event.preventDefault()
+        first.focus()
       }
     }
     window.addEventListener('keydown', handleKeyDown)
@@ -126,16 +232,22 @@ export function ScaffoldWizard({ onClose, onCreated }: ScaffoldWizardProps) {
   const trimmedName = projectName.trim()
   const nameError = useMemo(() => projectNameError(projectName), [projectName])
   const targetPreview = useMemo(() => {
-    if (!parentDir.trim() || !trimmedName) return null
-    return `${parentDir.trim().replace(/[\\/]+$/, '')}\\${trimmedName}`
+    return buildTargetPreview(parentDir, trimmedName)
   }, [parentDir, trimmedName])
   const canSubmit = Boolean(
     trimmedName && parentDir.trim() && !nameError && !busy && !preflightLoading
   )
   const rokitAvailable = preflight?.rokit.available === true
   const gitAvailable = preflight?.git.available === true
-  const toolchainCheckboxDisabled = preflightLoading || (preflight !== null && !rokitAvailable)
-  const gitCheckboxDisabled = preflightLoading || (preflight !== null && !gitAvailable)
+  const toolchainCheckboxDisabled = !rokitAvailable
+  const gitCheckboxDisabled = !gitAvailable
+
+  function retryPreflight(): void {
+    setPreflight(null)
+    setPreflightError(null)
+    setPreflightLoading(true)
+    setPreflightAttempt((current) => current + 1)
+  }
 
   async function chooseParentFolder(): Promise<void> {
     setError(null)
@@ -213,10 +325,12 @@ export function ScaffoldWizard({ onClose, onCreated }: ScaffoldWizardProps) {
       }}
     >
       <section
+        ref={dialogRef}
         className="wizard"
         role="dialog"
         aria-modal="true"
         aria-labelledby={modalTitleId}
+        tabIndex={-1}
       >
         {stepResult && result ? (
           <>
@@ -433,7 +547,12 @@ export function ScaffoldWizard({ onClose, onCreated }: ScaffoldWizardProps) {
                 {targetPreview ? (
                   <div className="wizard-target">
                     <span>Target folder</span>
-                    <code>{targetPreview}</code>
+                    <code>{targetPreview.path}</code>
+                    {targetPreview.note ? (
+                      <p className="wizard-target__note" role="note">
+                        {targetPreview.note}
+                      </p>
+                    ) : null}
                   </div>
                 ) : null}
               </section>
@@ -457,6 +576,24 @@ export function ScaffoldWizard({ onClose, onCreated }: ScaffoldWizardProps) {
 
               <section className="wizard-section">
                 <h3>Toolchain</h3>
+                <div
+                  className="wizard-pins"
+                  data-testid="scaffold-pinned-versions"
+                  aria-label="Pinned toolchain versions"
+                >
+                  <span className="wizard-pins__label">
+                    Pinned versions written to rokit.toml
+                  </span>
+                  <ul className="wizard-pins__list">
+                    {PINNED_TOOLCHAIN.map((tool) => (
+                      <li key={tool.name} title={tool.spec}>
+                        <span>{tool.name}</span>
+                        <code>{tool.version}</code>
+                        {tool.optional ? <em>optional</em> : null}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
                 <div className="chips wizard-required-chips">
                   <span className="chip">Rokit · pinned versions</span>
                   <span className="chip">Rojo</span>
@@ -484,9 +621,21 @@ export function ScaffoldWizard({ onClose, onCreated }: ScaffoldWizardProps) {
 
                 <div className="wizard-preflight" aria-label="Toolchain preflight">
                   {preflightError ? (
-                    <p className="field-error" role="alert">
-                      Preflight check failed: {preflightError}
-                    </p>
+                    <div className="wizard-preflight__error">
+                      <p className="field-error" role="alert">
+                        Preflight check failed: {preflightError}
+                      </p>
+                      <button
+                        type="button"
+                        className="btn btn--secondary btn--small"
+                        onClick={retryPreflight}
+                        disabled={busy || preflightLoading}
+                        data-testid="scaffold-preflight-retry"
+                      >
+                        <Icon name="refresh" size={14} />
+                        {preflightLoading ? 'Checking…' : 'Retry check'}
+                      </button>
+                    </div>
                   ) : (
                     <>
                       <div className="wizard-preflight__row">
