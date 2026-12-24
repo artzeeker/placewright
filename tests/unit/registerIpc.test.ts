@@ -1,0 +1,895 @@
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  AGENT_IDS,
+  IPC_CHANNELS,
+  type ChatSessionDetail,
+  type GitStatusResult,
+  type IpcResult,
+  type Project,
+  type ProjectChangesEntry,
+  type Settings,
+  type StudioSaveScreenshotResult
+} from '@shared/contracts'
+import {
+  registerIpcHandlers,
+  type IpcServices
+} from '../../src/main/ipc/registerIpc'
+
+const electronMock = vi.hoisted(() => {
+  const handlers = new Map<
+    string,
+    (...args: unknown[]) => Promise<unknown>
+  >()
+  const dialog = {
+    showOpenDialog: vi.fn(),
+    showSaveDialog: vi.fn(),
+    showMessageBoxSync: vi.fn()
+  }
+  const shell = {
+    openExternal: vi.fn(),
+    openPath: vi.fn()
+  }
+  const browserWindow = {
+    getFocusedWindow: vi.fn(() => null),
+    getAllWindows: vi.fn(() => [])
+  }
+  return { handlers, dialog, shell, browserWindow }
+})
+
+vi.mock('electron', () => ({
+  ipcMain: {
+    handle: vi.fn(
+      (
+        channel: string,
+        handler: (...args: unknown[]) => Promise<unknown>
+      ): void => {
+        electronMock.handlers.set(channel, handler)
+      }
+    )
+  },
+  dialog: electronMock.dialog,
+  shell: electronMock.shell,
+  BrowserWindow: electronMock.browserWindow
+}))
+
+const FOLDER_PICKER_ERROR =
+  'Folder must be selected using the native folder picker.'
+const SHUTTING_DOWN_ERROR = 'Placewright is shutting down.'
+
+function makeProject(overrides: Partial<Project> = {}): Project {
+  return {
+    id: 'project-1',
+    name: 'Demo',
+    path: '/tmp/demo',
+    createdAt: '2024-01-01T00:00:00.000Z',
+    lastOpenedAt: null,
+    exists: true,
+    isGitRepo: true,
+    ...overrides
+  }
+}
+
+function createServices() {
+  const settings: Settings = {
+    activeAgentId: AGENT_IDS.deepseekHarness,
+    agentOverridePaths: {
+      [AGENT_IDS.deepseekHarness]: '',
+      [AGENT_IDS.omp]: ''
+    },
+    activeProjectId: ''
+  }
+
+  const services = {
+    appInfo: vi.fn(() => ({
+      name: 'Placewright',
+      version: '0.1.0',
+      platform: 'win32',
+      arch: 'x64',
+      userDataPath: '/tmp/user-data',
+      databasePath: '/tmp/user-data/placewright.db',
+      logPath: '/tmp/user-data/logs/placewright.log',
+      electronVersion: '45.0.0',
+      nodeVersion: '22.0.0'
+    })),
+    projectService: {
+      list: vi.fn(),
+      listAsync: vi.fn(),
+      register: vi.fn((folderPath: string) =>
+        makeProject({ id: 'project-new', path: folderPath })
+      ),
+      open: vi.fn((projectId: string) => makeProject({ id: projectId })),
+      remove: vi.fn(),
+      relocate: vi.fn((projectId: string, folderPath: string) =>
+        makeProject({ id: projectId, path: folderPath })
+      ),
+      findById: vi.fn(
+        (projectId: string): Project | null => makeProject({ id: projectId })
+      )
+    },
+    settingsService: {
+      getSettings: vi.fn(() => settings),
+      getAgentOverridePath: vi.fn(() => ''),
+      setAgentOverridePath: vi.fn(),
+      setActiveAgentId: vi.fn(),
+      setActiveProjectId: vi.fn()
+    },
+    agentService: {
+      detect: vi.fn(),
+      detectAll: vi.fn(),
+      getProvider: vi.fn()
+    },
+    supervisor: {
+      terminateAll: vi.fn(async () => undefined)
+    },
+    logger: {
+      debug: vi.fn(),
+      info: vi.fn(),
+      warn: vi.fn(),
+      error: vi.fn()
+    },
+    defaultProbeCwd: '/tmp/probe',
+    chatService: {
+      listSessions: vi.fn(),
+      createSession: vi.fn(),
+      getSession: vi.fn(),
+      sendMessage: vi.fn(async () => undefined),
+      cancelTurn: vi.fn(async () => undefined),
+      respondPermission: vi.fn(),
+      closeSession: vi.fn(async () => undefined),
+      deleteSession: vi.fn(async () => undefined),
+      decideChanges: vi.fn(),
+      closeProjectSessions: vi.fn(async () => undefined),
+      listChangesByProject: vi.fn(),
+      restartSession: vi.fn(),
+      readProjectGuidance: vi.fn()
+    },
+    scaffoldService: {
+      preflight: vi.fn(),
+      create: vi.fn()
+    },
+    filesService: {
+      list: vi.fn(),
+      read: vi.fn(),
+      write: vi.fn(),
+      createFile: vi.fn(),
+      createDirectory: vi.fn(),
+      renamePath: vi.fn(),
+      deletePath: vi.fn()
+    },
+    gitService: {
+      getStatus: vi.fn(),
+      init: vi.fn(),
+      stagePaths: vi.fn(),
+      unstagePaths: vi.fn(),
+      commit: vi.fn(),
+      getHistory: vi.fn(),
+      getCommitDetail: vi.fn(),
+      getBranches: vi.fn(),
+      createBranch: vi.fn(),
+      switchBranch: vi.fn(),
+      deleteBranch: vi.fn(),
+      getRemotes: vi.fn(),
+      addRemote: vi.fn(),
+      removeRemote: vi.fn(),
+      fetch: vi.fn(),
+      pull: vi.fn(),
+      push: vi.fn(),
+      getGitHubStatus: vi.fn(),
+      resolveGitHubOpenUrl: vi.fn(),
+      createPullRequest: vi.fn(),
+      publishRepository: vi.fn(),
+      getWorkingTreeDiff: vi.fn(),
+      discardPaths: vi.fn(),
+      setIdentity: vi.fn(),
+      continueOperation: vi.fn(),
+      abortOperation: vi.fn(),
+      shutdown: vi.fn(async () => undefined)
+    },
+    studioService: {
+      getCockpitStatus: vi.fn(),
+      setPlay: vi.fn(),
+      getConsole: vi.fn(),
+      getScreenshot: vi.fn(),
+      startRojo: vi.fn(),
+      stopRojo: vi.fn(),
+      handleProjectRemoved: vi.fn(async () => undefined),
+      shutdown: vi.fn(async () => undefined)
+    },
+    setUnsavedChanges: vi.fn(),
+    isShuttingDown: vi.fn(() => false)
+  }
+
+  return services
+}
+
+type MockServices = ReturnType<typeof createServices>
+
+async function invoke<T = unknown>(
+  channel: string,
+  ...args: unknown[]
+): Promise<IpcResult<T>> {
+  const handler = electronMock.handlers.get(channel)
+  if (!handler) {
+    throw new Error(`No IPC handler registered for channel: ${channel}`)
+  }
+  return (await handler({}, ...args)) as IpcResult<T>
+}
+
+describe('registerIpcHandlers', () => {
+  let tempRoot: string
+  let services: MockServices
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    electronMock.handlers.clear()
+    electronMock.dialog.showOpenDialog.mockReset()
+    electronMock.dialog.showSaveDialog.mockReset()
+    electronMock.dialog.showMessageBoxSync.mockReset()
+    electronMock.shell.openExternal.mockReset()
+    electronMock.shell.openPath.mockReset()
+    electronMock.browserWindow.getFocusedWindow.mockReset()
+    electronMock.browserWindow.getFocusedWindow.mockReturnValue(null)
+
+    tempRoot = mkdtempSync(path.join(os.tmpdir(), 'placewright-ipc-test-'))
+    services = createServices()
+    registerIpcHandlers(services as unknown as IpcServices)
+  })
+
+  afterEach(() => {
+    rmSync(tempRoot, { recursive: true, force: true })
+  })
+
+  describe('folder approval', () => {
+    it('rejects an arbitrary unapproved path for projects:register', async () => {
+      const victimPath = path.join(tempRoot, 'victim')
+      services.projectService.listAsync.mockResolvedValue([])
+
+      const result = await invoke(IPC_CHANNELS.projectsRegister, victimPath)
+
+      expect(result).toEqual({ ok: false, error: FOLDER_PICKER_ERROR })
+      expect(services.projectService.register).not.toHaveBeenCalled()
+    })
+
+    it('accepts a folder returned by projects:pick-folder', async () => {
+      const approvedPath = path.join(tempRoot, 'approved-project')
+      electronMock.dialog.showOpenDialog.mockResolvedValue({
+        canceled: false,
+        filePaths: [approvedPath]
+      })
+
+      const pickerResult = await invoke<string | null>(
+        IPC_CHANNELS.projectsPickFolder
+      )
+      expect(pickerResult).toEqual({ ok: true, value: approvedPath })
+      expect(electronMock.dialog.showOpenDialog).toHaveBeenCalledTimes(1)
+
+      const registerResult = await invoke<Project>(
+        IPC_CHANNELS.projectsRegister,
+        approvedPath
+      )
+      expect(registerResult.ok).toBe(true)
+      expect(services.projectService.register).toHaveBeenCalledWith(approvedPath)
+    })
+
+    it('accepts an already registered project path without the picker', async () => {
+      const existingPath = path.join(tempRoot, 'existing-project')
+      services.projectService.listAsync.mockResolvedValue([
+        makeProject({ id: 'existing-id', path: existingPath })
+      ])
+
+      const result = await invoke<Project>(
+        IPC_CHANNELS.projectsRegister,
+        existingPath
+      )
+
+      expect(result.ok).toBe(true)
+      expect(services.projectService.register).toHaveBeenCalledWith(existingPath)
+    })
+
+    it('requires projects:pick-folder approval before relocating and then relocates', async () => {
+      const targetPath = path.join(tempRoot, 'relocated-project')
+
+      const rejected = await invoke(
+        IPC_CHANNELS.projectsRelocate,
+        'project-1',
+        targetPath
+      )
+      expect(rejected).toEqual({ ok: false, error: FOLDER_PICKER_ERROR })
+      expect(services.projectService.relocate).not.toHaveBeenCalled()
+
+      electronMock.dialog.showOpenDialog.mockResolvedValue({
+        canceled: false,
+        filePaths: [targetPath]
+      })
+      await invoke(IPC_CHANNELS.projectsPickFolder)
+
+      const relocated = await invoke<Project>(
+        IPC_CHANNELS.projectsRelocate,
+        'project-1',
+        targetPath
+      )
+      expect(relocated.ok).toBe(true)
+      expect(services.projectService.relocate).toHaveBeenCalledWith(
+        'project-1',
+        targetPath
+      )
+    })
+
+    it('requires projects:pick-folder approval before scaffold:create', async () => {
+      const parentDir = path.join(tempRoot, 'projects')
+      const targetPath = path.join(parentDir, 'Game')
+      const request = {
+        projectName: 'Game',
+        parentDir,
+        templateId: 'luau-rojo-basic',
+        tools: { selene: false, stylua: false, lune: false },
+        gitInit: false,
+        installToolchain: false
+      }
+
+      const rejected = await invoke(IPC_CHANNELS.scaffoldCreate, request)
+      expect(rejected).toEqual({ ok: false, error: FOLDER_PICKER_ERROR })
+      expect(services.scaffoldService.create).not.toHaveBeenCalled()
+
+      electronMock.dialog.showOpenDialog.mockResolvedValue({
+        canceled: false,
+        filePaths: [parentDir]
+      })
+      await invoke(IPC_CHANNELS.projectsPickFolder)
+
+      services.scaffoldService.create.mockResolvedValue({
+        targetPath,
+        manifest: {},
+        gitInitialized: false,
+        toolchain: {
+          attempted: false,
+          toolsInstalled: false,
+          buildVerified: null,
+          error: null,
+          guidance: []
+        }
+      })
+      const createdProject = makeProject({ id: 'created-id', path: targetPath })
+      services.projectService.register.mockReturnValue(createdProject)
+      services.projectService.open.mockReturnValue(createdProject)
+
+      const created = await invoke(IPC_CHANNELS.scaffoldCreate, request)
+      expect(created.ok).toBe(true)
+      expect(services.scaffoldService.create).toHaveBeenCalledWith(request)
+      expect(services.projectService.register).toHaveBeenCalledWith(targetPath)
+      expect(services.projectService.open).toHaveBeenCalledWith('created-id')
+      expect(services.settingsService.setActiveProjectId).toHaveBeenCalledWith(
+        'created-id'
+      )
+    })
+  })
+
+  describe('projects handlers', () => {
+    it('uses projectService.listAsync for projects:list', async () => {
+      const projects = [makeProject()]
+      services.projectService.listAsync.mockResolvedValue(projects)
+
+      const result = await invoke<Project[]>(IPC_CHANNELS.projectsList)
+
+      expect(result).toEqual({ ok: true, value: projects })
+      expect(services.projectService.listAsync).toHaveBeenCalledTimes(1)
+    })
+
+    it('closes chat sessions and studio resources before removing a project', async () => {
+      const order: string[] = []
+      services.chatService.closeProjectSessions.mockImplementation(
+        async () => {
+          order.push('chat')
+          return undefined
+        }
+      )
+      services.studioService.handleProjectRemoved.mockImplementation(
+        async () => {
+          order.push('studio')
+          return undefined
+        }
+      )
+      services.projectService.remove.mockImplementation(() => {
+        order.push('remove')
+      })
+
+      const result = await invoke(IPC_CHANNELS.projectsRemove, 'project-1')
+
+      expect(result).toEqual({ ok: true, value: undefined })
+      expect(services.chatService.closeProjectSessions).toHaveBeenCalledWith(
+        'project-1'
+      )
+      expect(services.studioService.handleProjectRemoved).toHaveBeenCalledWith(
+        'project-1'
+      )
+      expect(services.projectService.remove).toHaveBeenCalledWith('project-1')
+      expect(order).toEqual(['chat', 'studio', 'remove'])
+    })
+  })
+
+  describe('files handlers', () => {
+    it('forwards expectedModifiedAt to filesService.write', async () => {
+      const saved = {
+        path: 'src/init.luau',
+        size: 3,
+        modifiedAt: '2024-01-02T03:04:05.000Z'
+      }
+      services.filesService.write.mockResolvedValue(saved)
+      const options = { expectedModifiedAt: '2024-01-01T00:00:00.000Z' }
+
+      const result = await invoke(
+        IPC_CHANNELS.filesWrite,
+        'project-1',
+        'src/init.luau',
+        'abc',
+        options
+      )
+
+      expect(result).toEqual({ ok: true, value: saved })
+      expect(services.filesService.write).toHaveBeenCalledWith(
+        'project-1',
+        'src/init.luau',
+        'abc',
+        options
+      )
+    })
+
+    it('rejects invalid files:write options', async () => {
+      const invalidOptions: unknown[] = [
+        null,
+        'not-an-object',
+        42,
+        [],
+        { expectedModifiedAt: 42 },
+        { expectedModifiedAt: '' },
+        { expectedModifiedAt: {} }
+      ]
+
+      for (const options of invalidOptions) {
+        const result = await invoke(
+          IPC_CHANNELS.filesWrite,
+          'project-1',
+          'file.txt',
+          'content',
+          options
+        )
+        expect(result.ok).toBe(false)
+      }
+      expect(services.filesService.write).not.toHaveBeenCalled()
+    })
+
+    it('validates required strings for create-file, rename, and delete', async () => {
+      const created = {
+        path: 'new.txt',
+        size: 0,
+        modifiedAt: '2024-01-02T03:04:05.000Z'
+      }
+      services.filesService.createFile.mockResolvedValue(created)
+
+      expect(
+        (await invoke(IPC_CHANNELS.filesCreateFile, 'project-1', '')).ok
+      ).toBe(false)
+      expect(
+        (await invoke(IPC_CHANNELS.filesCreateFile, 'project-1', 'new.txt', 7))
+          .ok
+      ).toBe(false)
+      expect(services.filesService.createFile).not.toHaveBeenCalled()
+
+      const createResult = await invoke(
+        IPC_CHANNELS.filesCreateFile,
+        'project-1',
+        'new.txt'
+      )
+      expect(createResult).toEqual({ ok: true, value: created })
+      expect(services.filesService.createFile).toHaveBeenCalledWith(
+        'project-1',
+        'new.txt',
+        ''
+      )
+
+      services.filesService.renamePath.mockResolvedValue({
+        oldPath: 'a.txt',
+        newPath: 'b.txt'
+      })
+      expect(
+        (await invoke(IPC_CHANNELS.filesRename, 'project-1', 'a.txt', '')).ok
+      ).toBe(false)
+      expect(services.filesService.renamePath).not.toHaveBeenCalled()
+      expect(
+        await invoke(IPC_CHANNELS.filesRename, 'project-1', 'a.txt', 'b.txt')
+      ).toEqual({ ok: true, value: undefined })
+      expect(services.filesService.renamePath).toHaveBeenCalledWith(
+        'project-1',
+        'a.txt',
+        'b.txt'
+      )
+
+      services.filesService.deletePath.mockResolvedValue(undefined)
+      expect(
+        (await invoke(IPC_CHANNELS.filesDelete, 'project-1', '   ')).ok
+      ).toBe(false)
+      expect(services.filesService.deletePath).not.toHaveBeenCalled()
+      expect(
+        await invoke(IPC_CHANNELS.filesDelete, 'project-1', 'b.txt')
+      ).toEqual({ ok: true, value: undefined })
+      expect(services.filesService.deletePath).toHaveBeenCalledWith(
+        'project-1',
+        'b.txt'
+      )
+    })
+
+    it('wires files:create-directory', async () => {
+      const directory = {
+        name: 'lib',
+        path: 'lib',
+        kind: 'directory',
+        children: []
+      }
+      services.filesService.createDirectory.mockResolvedValue(directory)
+
+      const result = await invoke(
+        IPC_CHANNELS.filesCreateDirectory,
+        'project-1',
+        'lib'
+      )
+
+      expect(result).toEqual({ ok: true, value: directory })
+      expect(services.filesService.createDirectory).toHaveBeenCalledWith(
+        'project-1',
+        'lib'
+      )
+    })
+  })
+
+  describe('chat handlers', () => {
+    it('delegates list-changes, restart-session, and get-guidance', async () => {
+      const changes = [
+        { sessionId: 'session-1' }
+      ] as unknown as ProjectChangesEntry[]
+      const detail = { id: 'session-1' } as unknown as ChatSessionDetail
+      services.chatService.listChangesByProject.mockReturnValue(changes)
+      services.chatService.restartSession.mockResolvedValue(detail)
+      services.chatService.readProjectGuidance.mockResolvedValue('# Guide')
+
+      expect(await invoke(IPC_CHANNELS.chatListChanges, 'project-1')).toEqual({
+        ok: true,
+        value: changes
+      })
+      expect(services.chatService.listChangesByProject).toHaveBeenCalledWith(
+        'project-1'
+      )
+
+      expect(await invoke(IPC_CHANNELS.chatRestartSession, 'session-1')).toEqual({
+        ok: true,
+        value: detail
+      })
+      expect(services.chatService.restartSession).toHaveBeenCalledWith(
+        'session-1'
+      )
+
+      expect(await invoke(IPC_CHANNELS.chatGetGuidance, 'project-1')).toEqual({
+        ok: true,
+        value: '# Guide'
+      })
+      expect(services.chatService.readProjectGuidance).toHaveBeenCalledWith(
+        'project-1'
+      )
+
+      expect((await invoke(IPC_CHANNELS.chatGetGuidance, '')).ok).toBe(false)
+    })
+  })
+
+  describe('git handlers', () => {
+    it('delegates working-tree-diff, discard, set-identity, continue-operation, and abort-operation', async () => {
+      const diff = {
+        path: 'a.txt',
+        staged: false,
+        diff: 'diff',
+        truncated: false,
+        binary: false
+      }
+      const status = {
+        git: { available: true, version: '2.0.0', path: 'git', message: null },
+        status: {}
+      } as unknown as GitStatusResult
+      services.gitService.getWorkingTreeDiff.mockResolvedValue(diff)
+      services.gitService.discardPaths.mockResolvedValue(status)
+      services.gitService.setIdentity.mockResolvedValue(undefined)
+      services.gitService.continueOperation.mockResolvedValue(status)
+      services.gitService.abortOperation.mockResolvedValue(status)
+
+      expect(
+        await invoke(
+          IPC_CHANNELS.gitWorkingTreeDiff,
+          'project-1',
+          'a.txt',
+          false
+        )
+      ).toEqual({ ok: true, value: diff })
+      expect(services.gitService.getWorkingTreeDiff).toHaveBeenCalledWith(
+        'project-1',
+        'a.txt',
+        false
+      )
+      expect(
+        (
+          await invoke(
+            IPC_CHANNELS.gitWorkingTreeDiff,
+            'project-1',
+            'a.txt',
+            'not-boolean'
+          )
+        ).ok
+      ).toBe(false)
+
+      expect(
+        await invoke(IPC_CHANNELS.gitDiscard, 'project-1', ['a.txt'])
+      ).toEqual({ ok: true, value: status })
+      expect(services.gitService.discardPaths).toHaveBeenCalledWith(
+        'project-1',
+        ['a.txt']
+      )
+
+      expect(
+        await invoke(
+          IPC_CHANNELS.gitSetIdentity,
+          'project-1',
+          'Test User',
+          'test@example.com'
+        )
+      ).toEqual({ ok: true, value: undefined })
+      expect(services.gitService.setIdentity).toHaveBeenCalledWith(
+        'project-1',
+        'Test User',
+        'test@example.com'
+      )
+
+      expect(
+        await invoke(IPC_CHANNELS.gitContinueOperation, 'project-1')
+      ).toEqual({ ok: true, value: status })
+      expect(services.gitService.continueOperation).toHaveBeenCalledWith(
+        'project-1'
+      )
+
+      expect(
+        await invoke(IPC_CHANNELS.gitAbortOperation, 'project-1')
+      ).toEqual({ ok: true, value: status })
+      expect(services.gitService.abortOperation).toHaveBeenCalledWith(
+        'project-1'
+      )
+    })
+  })
+
+  describe('studio:save-screenshot', () => {
+    const validPng = Buffer.from([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d,
+      0x49, 0x48, 0x44, 0x52
+    ])
+    const validPngDataUrl = `data:image/png;base64,${validPng.toString('base64')}`
+
+    it('rejects image/svg+xml and invalid magic bytes', async () => {
+      const svgDataUrl = `data:image/svg+xml;base64,${Buffer.from(
+        '<svg xmlns="http://www.w3.org/2000/svg"></svg>'
+      ).toString('base64')}`
+
+      const svgResult = await invoke(
+        IPC_CHANNELS.studioSaveScreenshot,
+        'project-1',
+        svgDataUrl,
+        'capture.svg'
+      )
+      expect(svgResult.ok).toBe(false)
+
+      const bogus = Buffer.from('this is definitely not a png image').toString(
+        'base64'
+      )
+      const bogusResult = await invoke(
+        IPC_CHANNELS.studioSaveScreenshot,
+        'project-1',
+        `data:image/png;base64,${bogus}`,
+        'fake.png'
+      )
+      expect(bogusResult.ok).toBe(false)
+
+      const tinyPng = Buffer.from([
+        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a
+      ])
+      const tinyResult = await invoke(
+        IPC_CHANNELS.studioSaveScreenshot,
+        'project-1',
+        `data:image/png;base64,${tinyPng.toString('base64')}`
+      )
+      expect(tinyResult.ok).toBe(false)
+
+      const gifLabeledPng = Buffer.from([
+        0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00
+      ])
+      const mismatchResult = await invoke(
+        IPC_CHANNELS.studioSaveScreenshot,
+        'project-1',
+        `data:image/png;base64,${gifLabeledPng.toString('base64')}`
+      )
+      expect(mismatchResult.ok).toBe(false)
+
+      expect(electronMock.dialog.showSaveDialog).not.toHaveBeenCalled()
+    })
+
+    it('writes a valid PNG screenshot to the path chosen in the save dialog', async () => {
+      const targetPath = path.join(tempRoot, 'My Capture.png')
+      electronMock.dialog.showSaveDialog.mockResolvedValue({
+        canceled: false,
+        filePath: targetPath
+      })
+
+      const result = await invoke<StudioSaveScreenshotResult>(
+        IPC_CHANNELS.studioSaveScreenshot,
+        'project-1',
+        validPngDataUrl,
+        '../../My Capture'
+      )
+
+      expect(result).toEqual({
+        ok: true,
+        value: { saved: true, path: targetPath }
+      })
+      expect(readFileSync(targetPath).equals(validPng)).toBe(true)
+      expect(services.projectService.findById).toHaveBeenCalledWith('project-1')
+      expect(electronMock.dialog.showSaveDialog).toHaveBeenCalledTimes(1)
+      const options = electronMock.dialog.showSaveDialog.mock.calls[0][0] as {
+        defaultPath?: string
+        filters?: Array<{ name: string; extensions: string[] }>
+      }
+      expect(options.defaultPath).toBe('My Capture.png')
+      expect(options.defaultPath).not.toContain('..')
+      expect(options.filters?.[0]?.extensions).toContain('png')
+    })
+
+    it('returns saved false when the save dialog is canceled', async () => {
+      electronMock.dialog.showSaveDialog.mockResolvedValue({
+        canceled: true,
+        filePath: ''
+      })
+
+      const result = await invoke<StudioSaveScreenshotResult>(
+        IPC_CHANNELS.studioSaveScreenshot,
+        'project-1',
+        validPngDataUrl
+      )
+
+      expect(result).toEqual({ ok: true, value: { saved: false, path: null } })
+    })
+
+    it('rejects screenshots for an unknown project', async () => {
+      services.projectService.findById.mockReturnValue(null)
+
+      const result = await invoke(
+        IPC_CHANNELS.studioSaveScreenshot,
+        'missing-project',
+        validPngDataUrl
+      )
+
+      expect(result.ok).toBe(false)
+      expect(electronMock.dialog.showSaveDialog).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('app and settings handlers', () => {
+    it('validates and forwards app:set-unsaved-changes', async () => {
+      expect(
+        (await invoke(IPC_CHANNELS.appSetUnsavedChanges, 'yes')).ok
+      ).toBe(false)
+      expect(services.setUnsavedChanges).not.toHaveBeenCalled()
+
+      expect(await invoke(IPC_CHANNELS.appSetUnsavedChanges, true)).toEqual({
+        ok: true,
+        value: undefined
+      })
+      expect(services.setUnsavedChanges).toHaveBeenCalledWith(true)
+    })
+
+    it('picks an agent override executable with a native file dialog', async () => {
+      expect(
+        (await invoke(IPC_CHANNELS.settingsPickAgentOverride, 'not-an-agent'))
+          .ok
+      ).toBe(false)
+      expect(electronMock.dialog.showOpenDialog).not.toHaveBeenCalled()
+
+      const selected = 'C:\\tools\\agent.exe'
+      electronMock.dialog.showOpenDialog.mockResolvedValue({
+        canceled: false,
+        filePaths: [selected]
+      })
+
+      const result = await invoke(
+        IPC_CHANNELS.settingsPickAgentOverride,
+        AGENT_IDS.deepseekHarness
+      )
+      expect(result).toEqual({ ok: true, value: selected })
+      const options = electronMock.dialog.showOpenDialog.mock.calls[0][0] as {
+        properties?: string[]
+        filters?: Array<{ name: string; extensions: string[] }>
+      }
+      expect(options.properties).toContain('openFile')
+      if (process.platform === 'win32') {
+        const extensions =
+          options.filters?.flatMap((filter) => filter.extensions) ?? []
+        expect(extensions).toEqual(
+          expect.arrayContaining(['exe', 'cmd', 'bat', '*'])
+        )
+      }
+
+      electronMock.dialog.showOpenDialog.mockResolvedValue({
+        canceled: true,
+        filePaths: []
+      })
+      expect(
+        await invoke(IPC_CHANNELS.settingsPickAgentOverride, AGENT_IDS.omp)
+      ).toEqual({ ok: true, value: null })
+    })
+  })
+
+  describe('shutdown guard and error redaction', () => {
+    it('rejects mutating handlers while shutting down but still allows reads', async () => {
+      services.isShuttingDown.mockReturnValue(true)
+
+      const mutations: Array<[string, unknown[]]> = [
+        [IPC_CHANNELS.filesWrite, ['project-1', 'a.txt', 'content']],
+        [IPC_CHANNELS.projectsRegister, ['C:\\Users\\victim']],
+        [IPC_CHANNELS.projectsRemove, ['project-1']],
+        [IPC_CHANNELS.gitCommit, ['project-1', 'message']],
+        [IPC_CHANNELS.gitDiscard, ['project-1', ['a.txt']]],
+        [IPC_CHANNELS.chatSendMessage, ['session-1', 'hello']],
+        [IPC_CHANNELS.studioSaveScreenshot, ['project-1', 'data:image/png;base64,AA==']],
+        [IPC_CHANNELS.appSetUnsavedChanges, [true]]
+      ]
+
+      for (const [channel, args] of mutations) {
+        const result = await invoke(channel, ...args)
+        expect(result).toEqual({ ok: false, error: SHUTTING_DOWN_ERROR })
+      }
+
+      expect(services.filesService.write).not.toHaveBeenCalled()
+      expect(services.projectService.register).not.toHaveBeenCalled()
+      expect(services.projectService.remove).not.toHaveBeenCalled()
+      expect(services.gitService.commit).not.toHaveBeenCalled()
+      expect(services.gitService.discardPaths).not.toHaveBeenCalled()
+      expect(services.chatService.sendMessage).not.toHaveBeenCalled()
+      expect(services.setUnsavedChanges).not.toHaveBeenCalled()
+
+      services.projectService.listAsync.mockResolvedValue([makeProject()])
+      const listResult = await invoke<Project[]>(IPC_CHANNELS.projectsList)
+      expect(listResult.ok).toBe(true)
+      expect(services.projectService.listAsync).toHaveBeenCalled()
+    })
+
+    it('redacts secrets from errors returned and logged by handle()', async () => {
+      const secretError = new Error(
+        'request failed Authorization: Bearer supersecret123 sk-1234567890abcdef'
+      )
+      services.filesService.write.mockRejectedValue(secretError)
+
+      const result = await invoke(
+        IPC_CHANNELS.filesWrite,
+        'project-1',
+        'a.txt',
+        'content'
+      )
+
+      expect(result.ok).toBe(false)
+      if (!result.ok) {
+        expect(result.error).not.toContain('supersecret123')
+        expect(result.error).not.toContain('sk-1234567890abcdef')
+        expect(result.error).toContain('Bearer [redacted]')
+        expect(result.error).toContain('[redacted-key]')
+      }
+      const logged = services.logger.warn.mock.calls[0]?.[1] as
+        | { error?: string }
+        | undefined
+      expect(logged?.error).not.toContain('supersecret123')
+      expect(logged?.error).not.toContain('sk-1234567890abcdef')
+    })
+  })
+})

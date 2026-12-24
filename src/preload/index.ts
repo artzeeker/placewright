@@ -8,6 +8,8 @@ import {
   type AgentDetection,
   type AcpProbeResult,
   type ChatEvent,
+  type FileNode,
+  type FileWriteOptions,
   type GitBranchesResult,
   type GitCommitDetail,
   type GitHubPublishInput,
@@ -19,8 +21,11 @@ import {
   type GitOperationResult,
   type GitRemotesResult,
   type GitStatusResult,
+  type GitWorkingTreeDiff,
+  type ProjectChangesEntry,
   type StudioCockpitStatus,
   type StudioConsoleResult,
+  type StudioSaveScreenshotResult,
   type StudioScreenshotResult,
   type ProjectFileTree,
   type SavedFile,
@@ -39,7 +44,9 @@ function invoke<T>(channel: string, ...args: unknown[]): Promise<IpcResult<T>> {
 
 const api: PlacewrightApi = {
   app: {
-    info: () => invoke<AppInfo>(IPC_CHANNELS.appInfo)
+    info: () => invoke<AppInfo>(IPC_CHANNELS.appInfo),
+    setUnsavedChanges: (dirty) =>
+      invoke<void>(IPC_CHANNELS.appSetUnsavedChanges, dirty)
   },
   projects: {
     list: () => invoke<Project[]>(IPC_CHANNELS.projectsList),
@@ -47,14 +54,18 @@ const api: PlacewrightApi = {
     register: (folderPath) => invoke<Project>(IPC_CHANNELS.projectsRegister, folderPath),
     open: (projectId) => invoke<Project>(IPC_CHANNELS.projectsOpen, projectId),
     remove: (projectId) => invoke<void>(IPC_CHANNELS.projectsRemove, projectId),
-    reveal: (projectId) => invoke<void>(IPC_CHANNELS.projectsReveal, projectId)
+    reveal: (projectId) => invoke<void>(IPC_CHANNELS.projectsReveal, projectId),
+    relocate: (projectId, folderPath) =>
+      invoke<Project>(IPC_CHANNELS.projectsRelocate, projectId, folderPath)
   },
   settings: {
     get: () => invoke<Settings>(IPC_CHANNELS.settingsGet),
     setAgentOverride: (agentId, launcherPath) =>
       invoke<Settings>(IPC_CHANNELS.settingsSetAgentOverride, agentId, launcherPath),
     setActiveAgent: (agentId) =>
-      invoke<Settings>(IPC_CHANNELS.settingsSetActiveAgent, agentId)
+      invoke<Settings>(IPC_CHANNELS.settingsSetActiveAgent, agentId),
+    pickAgentOverride: (agentId) =>
+      invoke<string | null>(IPC_CHANNELS.settingsPickAgentOverride, agentId)
   },
   agent: {
     list: () => invoke<AgentDetection[]>(IPC_CHANNELS.agentList),
@@ -65,8 +76,36 @@ const api: PlacewrightApi = {
     list: (projectId) => invoke<ProjectFileTree>(IPC_CHANNELS.filesList, projectId),
     read: (projectId, relativePath) =>
       invoke<TextFileContent>(IPC_CHANNELS.filesRead, projectId, relativePath),
-    write: (projectId, relativePath, content) =>
-      invoke<SavedFile>(IPC_CHANNELS.filesWrite, projectId, relativePath, content)
+    write: (projectId, relativePath, content, options?: FileWriteOptions) =>
+      invoke<SavedFile>(
+        IPC_CHANNELS.filesWrite,
+        projectId,
+        relativePath,
+        content,
+        options
+      ),
+    createFile: (projectId, relativePath, content) =>
+      invoke<SavedFile>(
+        IPC_CHANNELS.filesCreateFile,
+        projectId,
+        relativePath,
+        content
+      ),
+    createDirectory: (projectId, relativePath) =>
+      invoke<FileNode>(
+        IPC_CHANNELS.filesCreateDirectory,
+        projectId,
+        relativePath
+      ),
+    rename: (projectId, oldRelativePath, newRelativePath) =>
+      invoke<void>(
+        IPC_CHANNELS.filesRename,
+        projectId,
+        oldRelativePath,
+        newRelativePath
+      ),
+    delete: (projectId, relativePath) =>
+      invoke<void>(IPC_CHANNELS.filesDelete, projectId, relativePath)
   },
   git: {
     status: (projectId) => invoke<GitStatusResult>(IPC_CHANNELS.gitStatus, projectId),
@@ -126,7 +165,22 @@ const api: PlacewrightApi = {
         IPC_CHANNELS.gitPublishRepository,
         projectId,
         input
-      )
+      ),
+    workingTreeDiff: (projectId, relativePath, staged) =>
+      invoke<GitWorkingTreeDiff>(
+        IPC_CHANNELS.gitWorkingTreeDiff,
+        projectId,
+        relativePath,
+        staged
+      ),
+    discard: (projectId, paths) =>
+      invoke<GitStatusResult>(IPC_CHANNELS.gitDiscard, projectId, paths),
+    setIdentity: (projectId, name, email) =>
+      invoke<void>(IPC_CHANNELS.gitSetIdentity, projectId, name, email),
+    continueOperation: (projectId) =>
+      invoke<GitStatusResult>(IPC_CHANNELS.gitContinueOperation, projectId),
+    abortOperation: (projectId) =>
+      invoke<GitStatusResult>(IPC_CHANNELS.gitAbortOperation, projectId)
   },
   studio: {
     status: (projectId, refresh) =>
@@ -153,6 +207,13 @@ const api: PlacewrightApi = {
         IPC_CHANNELS.studioScreenshot,
         projectId,
         studioId
+      ),
+    saveScreenshot: (projectId, dataUrl, suggestedName) =>
+      invoke<StudioSaveScreenshotResult>(
+        IPC_CHANNELS.studioSaveScreenshot,
+        projectId,
+        dataUrl,
+        suggestedName
       ),
     rojoStart: (projectId) =>
       invoke<StudioCockpitStatus>(
@@ -187,6 +248,12 @@ const api: PlacewrightApi = {
         action,
         paths
       ),
+    listChanges: (projectId) =>
+      invoke<ProjectChangesEntry[]>(IPC_CHANNELS.chatListChanges, projectId),
+    restartSession: (sessionId) =>
+      invoke<ChatSessionDetail>(IPC_CHANNELS.chatRestartSession, sessionId),
+    getGuidance: (projectId) =>
+      invoke<string | null>(IPC_CHANNELS.chatGetGuidance, projectId),
     onEvent: (listener) => {
       const wrapped = (_event: IpcRendererEvent, payload: ChatEvent): void => {
         listener(payload)

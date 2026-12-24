@@ -472,21 +472,14 @@ process.exit(1)
       chmodSync(fakeGhLauncher, 0o755)
     }
 
-    const env: Record<string, string> = {}
-    for (const [key, value] of Object.entries(process.env)) {
-      if (value !== undefined) env[key] = value
-    }
-    const pathKey = Object.keys(env).find((key) => key.toLowerCase() === 'path') ?? 'PATH'
-    env[pathKey] = `${fakeBin}${path.delimiter}${env[pathKey] ?? ''}`
-    env.FAKE_GH_LOG = logPath
-    env.FAKE_GH_BARE = barePath
-    env.PLACEWRIGHT_USER_DATA = fixture.userDataDir
-    env.PLACEWRIGHT_ALLOW_MULTIPLE_INSTANCES = '1'
-    env.ELECTRON_DISABLE_SECURITY_WARNINGS = '1'
-
-    app = await electron.launch({ args: ['.'], cwd: process.cwd(), env })
-    page = await app.firstWindow()
-    await page.waitForLoadState('domcontentloaded')
+    const pathKey =
+      Object.keys(process.env).find((key) => key.toLowerCase() === 'path') ?? 'PATH'
+    ;({ app, page } = await launchApp(fixture.userDataDir, {
+      PLACEWRIGHT_GH_PATH: fakeGhLauncher,
+      FAKE_GH_LOG: logPath,
+      FAKE_GH_BARE: barePath,
+      [pathKey]: `${fakeBin}${path.delimiter}${process.env[pathKey] ?? ''}`
+    }))
     await addProject(app, page, fixture)
     await openGitView(page)
     await expect(page.getByTestId('git-toolbar')).toBeVisible({ timeout: 20_000 })

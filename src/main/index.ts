@@ -1,6 +1,6 @@
 import { mkdirSync } from 'node:fs'
 import path from 'node:path'
-import { app, BrowserWindow, Menu, session, shell } from 'electron'
+import { app, BrowserWindow, dialog, Menu, session, shell } from 'electron'
 import { IPC_CHANNELS, type AppInfo, type ChatEvent } from '@shared/contracts'
 import { AppDatabase } from './database/database'
 import { ProjectRepository } from './database/projectRepository'
@@ -25,6 +25,7 @@ interface Runtime {
   supervisor: ProcessSupervisor
   chatService: ChatService
   studioService: StudioService
+  gitService: GitService
   userDataPath: string
   databasePath: string
   logPath: string
@@ -34,6 +35,9 @@ interface Runtime {
 let mainWindow: BrowserWindow | null = null
 let runtime: Runtime | null = null
 let cleanupStarted = false
+let shuttingDown = false
+let hasUnsavedChanges = false
+let allowCloseWithUnsaved = false
 
 app.setName('Placewright')
 
@@ -42,6 +46,52 @@ if (userDataOverride) {
   const resolved = path.resolve(userDataOverride)
   mkdirSync(resolved, { recursive: true })
   app.setPath('userData', resolved)
+}
+
+function buildContentSecurityPolicy(): string {
+  const rendererUrl = process.env.ELECTRON_RENDERER_URL
+  let devOrigin: string | null = null
+  if (rendererUrl) {
+    try {
+      const parsed = new URL(rendererUrl)
+      if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+        devOrigin = parsed.origin
+      }
+    } catch {
+      devOrigin = null
+    }
+  }
+
+  if (!devOrigin) {
+    return [
+      "default-src 'self'",
+      "script-src 'self'",
+      "style-src 'self' 'unsafe-inline'",
+      "img-src 'self' data:",
+      "font-src 'self'",
+      "connect-src 'self'",
+      "worker-src 'self' blob:",
+      "frame-src 'none'",
+      "object-src 'none'",
+      "base-uri 'none'",
+      "form-action 'none'"
+    ].join('; ')
+  }
+
+  const wsOrigin = devOrigin.replace(/^http/i, 'ws')
+  return [
+    "default-src 'self'",
+    `script-src 'self' 'unsafe-inline' ${devOrigin}`,
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data:",
+    "font-src 'self'",
+    `connect-src 'self' ${devOrigin} ${wsOrigin} ws: http:`,
+    "worker-src 'self' blob:",
+    "frame-src 'none'",
+    "object-src 'none'",
+    "base-uri 'none'",
+    "form-action 'none'"
+  ].join('; ')
 }
 
 function initializeRuntime(): Runtime {
@@ -115,7 +165,11 @@ function initializeRuntime(): Runtime {
     scaffoldService,
     filesService,
     gitService,
-    studioService
+    studioService,
+    setUnsavedChanges: (dirty) => {
+      hasUnsavedChanges = dirty
+    },
+    isShuttingDown: () => shuttingDown || cleanupStarted
   })
 
   logger.info('Placewright started', {
@@ -132,6 +186,7 @@ function initializeRuntime(): Runtime {
     supervisor,
     chatService,
     studioService,
+    gitService,
     userDataPath,
     databasePath,
     logPath,
@@ -162,6 +217,27 @@ function createWindow(): void {
     if (mainWindow === window) {
       mainWindow = null
     }
+    allowCloseWithUnsaved = false
+  })
+
+  window.on('close', (event) => {
+    if (hasUnsavedChanges && !allowCloseWithUnsaved) {
+      event.preventDefault()
+      const choice = dialog.showMessageBoxSync(window, {
+        type: 'warning',
+        buttons: ['Stay', 'Discard and close'],
+        defaultId: 0,
+        cancelId: 0,
+        title: 'Unsaved changes',
+        message: 'You have unsaved changes in the Code editor.',
+        detail: 'Closing Placewright now will discard your unsaved edits.'
+      })
+      if (choice === 1) {
+        allowCloseWithUnsaved = true
+        hasUnsavedChanges = false
+        window.close()
+      }
+    }
   })
 
   window.once('ready-to-show', () => {
@@ -169,8 +245,17 @@ function createWindow(): void {
   })
 
   window.webContents.setWindowOpenHandler(({ url }) => {
-    if (/^https?:\/\//i.test(url)) {
-      void shell.openExternal(url)
+    try {
+      const parsed = new URL(url)
+      if (
+        (parsed.protocol === 'https:' || parsed.protocol === 'http:') &&
+        parsed.username === '' &&
+        parsed.password === ''
+      ) {
+        void shell.openExternal(parsed.toString())
+      }
+    } catch {
+      // Ignore malformed URLs and deny the window open request.
     }
     return { action: 'deny' }
   })
@@ -215,6 +300,18 @@ if (!hasSingleInstanceLock) {
       callback(false)
     })
     session.defaultSession.setPermissionCheckHandler(() => false)
+    const contentSecurityPolicy = buildContentSecurityPolicy()
+    session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
+      const responseHeaders: Record<string, string[]> = {}
+      for (const [key, value] of Object.entries(details.responseHeaders ?? {})) {
+        if (key.toLowerCase() === 'content-security-policy') {
+          continue
+        }
+        responseHeaders[key] = value
+      }
+      responseHeaders['Content-Security-Policy'] = [contentSecurityPolicy]
+      callback({ responseHeaders })
+    })
 
     runtime = initializeRuntime()
     createWindow()
@@ -238,6 +335,7 @@ if (!hasSingleInstanceLock) {
     }
     event.preventDefault()
     cleanupStarted = true
+    shuttingDown = true
 
     void (async () => {
       if (runtime) {
@@ -251,6 +349,12 @@ if (!hasSingleInstanceLock) {
           await runtime.studioService.shutdown()
         } catch (error) {
           runtime.logger.error('Failed to close Studio services', error)
+        }
+
+        try {
+          await runtime.gitService.shutdown()
+        } catch (error) {
+          runtime.logger.error('Failed to close Git processes', error)
         }
 
         try {

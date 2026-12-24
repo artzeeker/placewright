@@ -115,6 +115,10 @@ export interface SavedFile {
   modifiedAt: string
 }
 
+export interface FileWriteOptions {
+  expectedModifiedAt?: string
+}
+
 export type GitFileKind =
   | 'modified'
   | 'added'
@@ -174,6 +178,14 @@ export interface GitBinaryStatus {
 export interface GitStatusResult {
   git: GitBinaryStatus
   status: GitStatus
+}
+
+export interface GitWorkingTreeDiff {
+  path: string
+  staged: boolean
+  diff: string
+  truncated: boolean
+  binary: boolean
 }
 
 export interface GitHubCliStatus {
@@ -264,6 +276,9 @@ export interface GitOperationResult {
 
 export interface GitHubPullRequestInput {
   base?: string
+  title?: string
+  body?: string
+  draft?: boolean
 }
 
 export interface GitHubPullRequestResult {
@@ -371,6 +386,11 @@ export interface StudioScreenshotResult {
   height: number | null
   capturedAt: string
   note: string | null
+}
+
+export interface StudioSaveScreenshotResult {
+  saved: boolean
+  path: string | null
 }
 
 export type ChatSessionState =
@@ -487,6 +507,13 @@ export interface ChangesPart extends TimelinePartBase {
   files: ChangeFileEntry[]
 }
 
+export interface ProjectChangesEntry {
+  sessionId: string
+  sessionTitle: string
+  sessionState: ChatSessionState
+  part: ChangesPart
+}
+
 export type TimelinePart =
   | UserMessagePart
   | AgentMessagePart
@@ -596,6 +623,7 @@ export interface ScaffoldCreateResult extends ScaffoldCreated {
 export interface PlacewrightApi {
   app: {
     info: () => Promise<IpcResult<AppInfo>>
+    setUnsavedChanges: (dirty: boolean) => Promise<IpcResult<void>>
   }
   projects: {
     list: () => Promise<IpcResult<Project[]>>
@@ -604,11 +632,13 @@ export interface PlacewrightApi {
     open: (projectId: string) => Promise<IpcResult<Project>>
     remove: (projectId: string) => Promise<IpcResult<void>>
     reveal: (projectId: string) => Promise<IpcResult<void>>
+    relocate: (projectId: string, folderPath: string) => Promise<IpcResult<Project>>
   }
   settings: {
     get: () => Promise<IpcResult<Settings>>
     setAgentOverride: (agentId: AgentId, launcherPath: string) => Promise<IpcResult<Settings>>
     setActiveAgent: (agentId: AgentId) => Promise<IpcResult<Settings>>
+    pickAgentOverride: (agentId: AgentId) => Promise<IpcResult<string | null>>
   }
   agent: {
     list: () => Promise<IpcResult<AgentDetection[]>>
@@ -620,8 +650,24 @@ export interface PlacewrightApi {
     write: (
       projectId: string,
       relativePath: string,
-      content: string
+      content: string,
+      options?: FileWriteOptions
     ) => Promise<IpcResult<SavedFile>>
+    createFile: (
+      projectId: string,
+      relativePath: string,
+      content?: string
+    ) => Promise<IpcResult<SavedFile>>
+    createDirectory: (
+      projectId: string,
+      relativePath: string
+    ) => Promise<IpcResult<FileNode>>
+    rename: (
+      projectId: string,
+      oldRelativePath: string,
+      newRelativePath: string
+    ) => Promise<IpcResult<void>>
+    delete: (projectId: string, relativePath: string) => Promise<IpcResult<void>>
   }
   git: {
     status: (projectId: string) => Promise<IpcResult<GitStatusResult>>
@@ -663,6 +709,22 @@ export interface PlacewrightApi {
       projectId: string,
       input: GitHubPublishInput
     ) => Promise<IpcResult<GitHubPublishResult>>
+    workingTreeDiff: (
+      projectId: string,
+      relativePath: string,
+      staged: boolean
+    ) => Promise<IpcResult<GitWorkingTreeDiff>>
+    discard: (
+      projectId: string,
+      paths: string[]
+    ) => Promise<IpcResult<GitStatusResult>>
+    setIdentity: (
+      projectId: string,
+      name: string,
+      email: string
+    ) => Promise<IpcResult<void>>
+    continueOperation: (projectId: string) => Promise<IpcResult<GitStatusResult>>
+    abortOperation: (projectId: string) => Promise<IpcResult<GitStatusResult>>
   }
   studio: {
     status: (
@@ -682,6 +744,11 @@ export interface PlacewrightApi {
       projectId: string,
       studioId: string
     ) => Promise<IpcResult<StudioScreenshotResult>>
+    saveScreenshot: (
+      projectId: string,
+      dataUrl: string,
+      suggestedName?: string
+    ) => Promise<IpcResult<StudioSaveScreenshotResult>>
     rojoStart: (projectId: string) => Promise<IpcResult<StudioCockpitStatus>>
     rojoStop: (projectId: string) => Promise<IpcResult<StudioCockpitStatus>>
   }
@@ -703,6 +770,9 @@ export interface PlacewrightApi {
       action: 'accept' | 'revert',
       paths?: string[] | null
     ) => Promise<IpcResult<ChangesPart>>
+    listChanges: (projectId: string) => Promise<IpcResult<ProjectChangesEntry[]>>
+    restartSession: (sessionId: string) => Promise<IpcResult<ChatSessionDetail>>
+    getGuidance: (projectId: string) => Promise<IpcResult<string | null>>
     onEvent: (listener: (event: ChatEvent) => void) => () => void
   }
   scaffold: {
@@ -713,20 +783,27 @@ export interface PlacewrightApi {
 
 export const IPC_CHANNELS = {
   appInfo: 'app:info',
+  appSetUnsavedChanges: 'app:set-unsaved-changes',
   projectsList: 'projects:list',
   projectsPickFolder: 'projects:pick-folder',
   projectsRegister: 'projects:register',
   projectsOpen: 'projects:open',
   projectsRemove: 'projects:remove',
   projectsReveal: 'projects:reveal',
+  projectsRelocate: 'projects:relocate',
   settingsGet: 'settings:get',
   settingsSetAgentOverride: 'settings:set-agent-override',
   settingsSetActiveAgent: 'settings:set-active-agent',
+  settingsPickAgentOverride: 'settings:pick-agent-override',
   agentList: 'agent:list',
   agentProbe: 'agent:probe',
   filesList: 'files:list',
   filesRead: 'files:read',
   filesWrite: 'files:write',
+  filesCreateFile: 'files:create-file',
+  filesCreateDirectory: 'files:create-directory',
+  filesRename: 'files:rename',
+  filesDelete: 'files:delete',
   gitStatus: 'git:status',
   gitInit: 'git:init',
   gitStage: 'git:stage',
@@ -748,10 +825,16 @@ export const IPC_CHANNELS = {
   gitOpenGithub: 'git:open-github',
   gitCreatePullRequest: 'git:create-pull-request',
   gitPublishRepository: 'git:publish-repository',
+  gitWorkingTreeDiff: 'git:working-tree-diff',
+  gitDiscard: 'git:discard',
+  gitSetIdentity: 'git:set-identity',
+  gitContinueOperation: 'git:continue-operation',
+  gitAbortOperation: 'git:abort-operation',
   studioStatus: 'studio:status',
   studioSetPlay: 'studio:set-play',
   studioConsole: 'studio:console',
   studioScreenshot: 'studio:screenshot',
+  studioSaveScreenshot: 'studio:save-screenshot',
   studioRojoStart: 'studio:rojo-start',
   studioRojoStop: 'studio:rojo-stop',
   chatListSessions: 'chat:list-sessions',
@@ -763,6 +846,9 @@ export const IPC_CHANNELS = {
   chatCloseSession: 'chat:close-session',
   chatDeleteSession: 'chat:delete-session',
   chatDecideChanges: 'chat:decide-changes',
+  chatListChanges: 'chat:list-changes',
+  chatRestartSession: 'chat:restart-session',
+  chatGetGuidance: 'chat:get-guidance',
   chatEvent: 'chat:event',
   scaffoldPreflight: 'scaffold:preflight',
   scaffoldCreate: 'scaffold:create'
