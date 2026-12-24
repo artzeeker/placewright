@@ -16,6 +16,7 @@ import {
   agentStatusLabel,
   agentStatusTone
 } from '../lib/format'
+import '../styles/views-quiet-studio.css'
 
 interface SettingsViewProps {
   settings: Settings | null
@@ -108,7 +109,7 @@ export function SettingsView({
   }
 
   return (
-    <div className="view">
+    <div className="view settings-view">
       <header className="page-header">
         <div>
           <p className="eyebrow">Configuration</p>
