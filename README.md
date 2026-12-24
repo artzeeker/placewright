@@ -7,7 +7,7 @@
 Placewright is a Windows desktop app that brings project scaffolding, an ACP chat client for AI agents already installed on your machine, code review, Git, and Roblox Studio connectivity together in one workspace.
 
 > [!NOTE]
-> **Status: early development.** The full P0–P6 roadmap is implemented: app shell, local project registry, selectable installed AI agents (**DeepSeek Harness** and **omp**), persistent chat sessions, streaming Markdown replies, tool-call cards, inline permission prompts, cancel, per-turn baseline tracking, colored diffs, accept/revert, a Luau+Rojo scaffold wizard with versioned `.rbxsetup.json`, pinned Rokit toolchain, optional Selene/StyLua/Lune, local Git init, Rojo build verification, a **file explorer**, a locally bundled **Monaco editor** (Luau/Lua highlighting, edit/save/dirty guards), a **side-by-side review surface** with per-file/turn accept and revert, a **Git workspace** with staging/commit, commit graph/history, branches, remotes, push/fetch/fast-forward pull, conflict surfacing, and GitHub CLI flows without storing tokens, and a **Studio cockpit** with Rojo server start/stop, truthful Studio MCP connection states, playtest start/stop, console stream, and screenshot capture/viewing. DeepSeek Harness live prompt validation still depends on valid model authentication in that agent; omp is validated live through ACP auth and a prompt. See [docs/PLAN.md](./docs/PLAN.md), [P0 findings](./docs/P0-SPIKES.md), [P1 chat core](./docs/P1-CHAT.md), [P2 change safety](./docs/P2-CHANGES.md), [P3 scaffold](./docs/P3-SCAFFOLD.md), [P4 Code](./docs/P4-CODE.md), [P5 Git & GitHub](./docs/P5-GIT.md), [P6 Studio](./docs/P6-STUDIO.md), and [AI agents](./docs/AGENTS.md).
+> **Status: P0–P6 + Quiet Studio UI + Hardening complete.** Placewright includes: a **Quiet Studio** dark desktop UI with a global Top Control Bar (`Playtest` / `Capture` / `Rojo`), collapsible 56px sidebar rail (`Ctrl+B`), and `Ctrl+K` Command Palette; local project registry with folder relocation and **Clone repo**; selectable installed AI agents (**DeepSeek Harness** and **omp**) with ACP auto-authentication and session resume/reconnect; persistent chat sessions with **search, pin, inline rename, Markdown export, message queue**, streaming Markdown (with copy-code, Retry, Edit & Resend), `@file` autocomplete, Prompt Starters, collapsible **Studio Drawer** (`Send latest error to AI`), editable `AGENTS.md` project guidance, ACP `plan` / token usage / `configOptions` controls, inline permission prompts with SQLite **Permission Audit**, optional **Desktop Notifications**, and per-turn change safety with baseline pruning, conflict protection, and accept/revert; a Luau+Rojo scaffold wizard with versioned `.rbxsetup.json` and pinned Rokit toolchain; a **Code workspace** with lazy-loaded Monaco, a native **Luau Monarch tokenizer**, multi-tab editing, File CRUD, live **File Watcher**, **Quick Open (`Ctrl+P`)**, **Workspace Search (`Ctrl+Shift+F`)**, **StyLua Format**, **Selene Lint**, and side-by-side Review; a **Git & GitHub workspace** with staging/commit/amend, **Stashes**, history graph, working-tree diffs, discard, conflict continue/abort, local Git identity setup, and GitHub CLI publish/custom PR flows; a **Studio cockpit** (36 MB MCP framing, async process management, Rojo server, playtest, console stream, screenshot capture & save); plus ESLint, GitHub Actions CI, and Windows NSIS/portable packaging with custom icons. Remaining live-environment checks: Roblox Studio playtest/console/screenshot with a real open place, live GitHub publish/PR against a test repo, and DeepSeek Harness live prompt once authenticated in that agent. See [docs/PLAN.md](./docs/PLAN.md) and the implementation notes below.
 
 ## Why Placewright
 
@@ -65,10 +65,14 @@ Prerequisites: Windows 10/11, Node.js 22.12+ (verified on Node 26 and Electron 4
 ```powershell
 npm install
 npm run dev          # Electron + Vite dev server
+npm run typecheck    # TypeScript check (main, preload, renderer)
+npm run lint         # ESLint flat-config check
 npm run build        # typecheck + production bundles in out/
 npm run start        # preview the built app
 npm test             # unit tests (Vitest)
-npm run test:e2e     # build + Playwright Electron smoke test
+npm run test:e2e     # build + Playwright Electron E2E suite
+npm run dist:win:dir # build unpacked Windows app in release/win-unpacked
+npm run dist:win     # build Windows NSIS installer + portable exe in release/
 npm run spike:acp    # DeepSeek Harness ACP handshake/session spike
 npm run spike:omp    # omp ACP handshake/auto-auth/session spike
 npm run spike:studio # Studio MCP / Rojo environment check

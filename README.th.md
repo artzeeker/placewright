@@ -7,7 +7,7 @@
 Placewright คือแอปเดสก์ท็อป Windows ที่รวมการ scaffold โปรเจ็ค, หน้าต่างแชท ACP สำหรับ AI agent ที่ติดตั้งไว้ในเครื่อง, การรีวิวโค้ด, Git และการเชื่อมต่อ Roblox Studio ไว้ใน workspace เดียวกัน
 
 > [!NOTE]
-> **สถานะ: อยู่ระหว่างพัฒนา** — แผน P0–P6 ถูก implement ครบแล้ว: app shell, project registry ในเครื่อง, AI agent ที่ติดตั้งแล้วให้เลือก (**DeepSeek Harness** และ **omp**), chat session ที่เก็บในเครื่อง, streaming Markdown, tool-call card, permission prompt แบบ inline, cancel, baseline ต่อ turn, diff แบบมีสี, accept/revert, wizard สร้างโปรเจ็ค Luau+Rojo พร้อม `.rbxsetup.json`, toolchain Rokit ที่ pin, Selene/StyLua/Lune แบบเลือกได้, `git init` ในเครื่อง, การตรวจ `rojo build`, **file explorer**, **Monaco editor** ที่ bundle ในเครื่อง (highlight Luau/Lua, แก้/บันทึก/เตือน unsaved), **Review** แบบ side-by-side พร้อม accept/revert รายไฟล์และทั้ง turn, **Git workspace** (stage/commit, commit graph/history, branch, remote, push/fetch/pull ff, แสดง conflict, GitHub CLI publish/PR/open link โดยไม่เก็บ token) และ **Studio cockpit** (Rojo server start/stop, สถานะ Studio MCP ตรงจริง, playtest, console stream และ screenshot) prompt จริงกับ DeepSeek Harness ยังต้องรอ model authentication ของ agent นั้น แต่ omp ตรวจผ่าน ACP auth และ prompt จริงแล้ว ดู [แผนฉบับละเอียด](./docs/PLAN.th.md), [ผล P0](./docs/P0-SPIKES.th.md), [P1 chat core](./docs/P1-CHAT.th.md), [P2 change safety](./docs/P2-CHANGES.th.md), [P3 scaffold](./docs/P3-SCAFFOLD.th.md), [P4 Code](./docs/P4-CODE.th.md), [P5 Git & GitHub](./docs/P5-GIT.th.md), [P6 Studio](./docs/P6-STUDIO.th.md) และ [AI agents](./docs/AGENTS.th.md)
+> **สถานะ: P0–P6 + Quiet Studio UI + Hardening ครบแล้ว** — Placewright มีครบทั้งธีม **Quiet Studio** (Top Control Bar กด `Playtest` / `Capture` / `Rojo` ได้จากทุกหน้า, Sidebar พับได้ `Ctrl+B`, Command Palette `Ctrl+K`), project registry พร้อม Relocate และ **Clone repo**, AI agent (**DeepSeek Harness** และ **omp**) พร้อม ACP auto-auth และ session reconnect/resume, แชทที่รองรับ **ค้นหา / ปักหมุด / เปลี่ยนชื่อ / Export Markdown / คิวข้อความ**, Copy code / Retry / Edit & Resend, `@file` autocomplete, Prompt Starters, **Studio Drawer** (`Send latest error to AI`), ไฟล์คำแนะนำ `AGENTS.md`, การ์ด ACP `plan` / token usage / `configOptions`, ตาราง **Permission Audit**, **Desktop Notifications**, change safety ที่ prune snapshot อัตโนมัติ, **Code workspace** แบบ lazy-load Monaco พร้อม **Luau Monarch tokenizer** จริง, Multi-tab, File CRUD, **File Watcher**, **Quick Open (`Ctrl+P`)**, **Workspace Search (`Ctrl+Shift+F`)**, **StyLua Format**, **Selene Lint** และ Review side-by-side, **Git & GitHub** (stage/commit/amend, **Stashes**, working-tree diff, discard, continue/abort, Git identity, GitHub CLI publish + ฟอร์ม PR), **Studio cockpit** (frame limit 36 MB, async `ProcessSupervisor`, save screenshot), ESLint, GitHub Actions CI และตัวติดตั้ง Windows NSIS/portable พร้อมไอคอนแอปจริง สิ่งที่รอตรวจกับสภาพแวดล้อมจริงคือ Roblox Studio ขณะเปิด place จริง, GitHub จริง และ DeepSeek Harness ACP เมื่อ auth พร้อม ดู [แผนฉบับละเอียด](./docs/PLAN.th.md) และเอกสารแต่ละเฟสด้านล่าง
 
 ## ทำไมต้อง Placewright
 
@@ -65,10 +65,14 @@ MVP ที่เสนอคือ **P0–P3**; ปัจจุบัน P4 P5 �
 ```powershell
 npm install
 npm run dev          # Electron + Vite dev server
+npm run typecheck    # ตรวจ TypeScript (main, preload, renderer)
+npm run lint         # ตรวจ ESLint flat config
 npm run build        # typecheck + production bundles ใน out/
 npm run start        # preview built app
 npm test             # unit tests (Vitest)
-npm run test:e2e     # build + Playwright Electron smoke test
+npm run test:e2e     # build + Playwright Electron E2E suite
+npm run dist:win:dir # build โฟลเดอร์ Windows ใน release/win-unpacked
+npm run dist:win     # build ตัวติดตั้ง NSIS + portable exe ใน release/
 npm run spike:acp    # DeepSeek Harness ACP handshake/session spike
 npm run spike:omp    # omp ACP handshake/auto-auth/session spike
 npm run spike:studio # Studio MCP / Rojo environment check
