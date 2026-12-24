@@ -1,4 +1,6 @@
 import { existsSync, readdirSync, statSync } from 'node:fs'
+import { readdir as readdirAsync, stat as statAsync } from 'node:fs/promises'
+import http from 'node:http'
 import net from 'node:net'
 import path from 'node:path'
 import type {
@@ -18,6 +20,7 @@ import type { ProjectService } from '../projects/projectService'
 import {
   StudioMcpClient,
   extractMcpText,
+  isStudioMcpTransportError,
   type McpCallToolResult
 } from './studioMcpClient'
 
@@ -30,11 +33,16 @@ const REQUIRED_STUDIO_TOOLS = [
 ] as const
 
 const ROJO_PROCESS_ID = 'studio-rojo'
+const STUDIO_MCP_PROCESS_ID = 'studio-mcp'
 const ROJO_DEFAULT_PORT = 34872
 const ROJO_PORT_ATTEMPTS = 20
+const ROJO_START_PORT_RETRIES = 4
 const MAX_ROJO_OUTPUT_LINES = 80
+const MAX_ROJO_LINE_BUFFER_CHARS = 16 * 1024
 const MAX_STUDIO_STATE_LOOKUPS = 6
 const MAX_IMAGE_DATA_CHARS = 25_000_000
+const MIN_IMAGE_BYTES = 16
+const STUDIO_CACHE_TTL_MS = 15_000
 
 export interface StudioServiceOptions {
   projectService: ProjectService
@@ -75,16 +83,27 @@ function isFile(candidate: string): boolean {
   }
 }
 
-function isDirectory(candidate: string): boolean {
+async function isFileAsync(candidate: string): Promise<boolean> {
   try {
-    return existsSync(candidate) && statSync(candidate).isDirectory()
+    return (await statAsync(candidate)).isFile()
+  } catch {
+    return false
+  }
+}
+
+async function isDirectoryAsync(candidate: string): Promise<boolean> {
+  try {
+    return (await statAsync(candidate)).isDirectory()
   } catch {
     return false
   }
 }
 
 function stripAnsi(text: string): string {
-  return text.replace(/\u001b\[[0-9;]*m/g, '')
+  return text
+    .replace(/\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)?/g, '')
+    .replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, '')
+    .replace(/\u001b[@-Z\\-_]/g, '')
 }
 
 function sleep(ms: number): Promise<void> {
@@ -142,11 +161,27 @@ function findArrayField(record: Record<string, unknown>, keys: string[]): unknow
   return null
 }
 
-function inferPlayState(
-  record: Record<string, unknown> | null,
-  mode: string | null,
-  state: string | null
+function isNegatedPlayState(value: string): boolean {
+  return /(?:^|[^a-z])(?:can(?:not|'t)|not|non|never)[\s_-]*(?:in[\s_-]*)?(?:play|playing|run|running)/i.test(
+    value
+  )
+}
+
+function inferPlayStateFromText(value: string): boolean | null {
+  if (isNegatedPlayState(value)) return false
+  if (/play|run/i.test(value)) return true
+  if (/edit|stop|idle/i.test(value)) return false
+  return null
+}
+
+export function inferPlayState(
+  record: Record<string, unknown> | string | null,
+  mode: string | null = null,
+  state: string | null = null
 ): boolean | null {
+  if (typeof record === 'string') {
+    return inferPlayStateFromText(record)
+  }
   if (record) {
     const explicit = booleanField(record, [
       'isPlaying',
@@ -168,12 +203,13 @@ function inferPlayState(
   const effectiveState = recordState ?? state
 
   if (effectiveMode) {
-    if (/play/i.test(effectiveMode)) return true
+    if (isNegatedPlayState(effectiveMode)) return false
+    if (/play|run/i.test(effectiveMode)) return true
     if (/edit/i.test(effectiveMode)) return false
-    if (/run/i.test(effectiveMode)) return true
   }
   if (effectiveState) {
-    if (/play/i.test(effectiveState)) return true
+    if (isNegatedPlayState(effectiveState)) return false
+    if (/play|run/i.test(effectiveState)) return true
     if (/edit|stop|idle/i.test(effectiveState)) return false
   }
   return null
@@ -295,12 +331,54 @@ function normalizeImageMime(value: string | undefined | null): string | null {
   return lower === 'image/jpg' ? 'image/jpeg' : lower
 }
 
-interface ExtractedImage {
+export interface ExtractedImage {
   dataUrl: string
   mimeType: string
   width: number | null
   height: number | null
   note: string | null
+}
+
+function detectImageMime(buffer: Buffer): string | null {
+  if (
+    buffer.length >= 4 &&
+    buffer[0] === 0x89 &&
+    buffer[1] === 0x50 &&
+    buffer[2] === 0x4e &&
+    buffer[3] === 0x47
+  ) {
+    return 'image/png'
+  }
+  if (buffer.length >= 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) {
+    return 'image/jpeg'
+  }
+  if (
+    buffer.length >= 12 &&
+    buffer.toString('ascii', 0, 4) === 'RIFF' &&
+    buffer.toString('ascii', 8, 12) === 'WEBP'
+  ) {
+    return 'image/webp'
+  }
+  if (buffer.length >= 6) {
+    const signature = buffer.toString('ascii', 0, 6)
+    if (signature === 'GIF87a' || signature === 'GIF89a') {
+      return 'image/gif'
+    }
+  }
+  return null
+}
+
+function parseImageDataUrl(data: string): { mime: string; payload: string } | null {
+  const match = /^data:([^;,]*)((?:;[^,]*)*),(.*)$/is.exec(data)
+  if (!match) return null
+  const mime = normalizeImageMime(match[1])
+  if (!mime) return null
+  const params = match[2]
+    .split(';')
+    .map((part) => part.trim().toLowerCase())
+    .filter((part) => part.length > 0)
+  if (!params.includes('base64')) return null
+  return { mime, payload: match[3] }
 }
 
 function imageFromBase64(
@@ -311,17 +389,47 @@ function imageFromBase64(
   note: string | null
 ): ExtractedImage | null {
   if (!data || data.length > MAX_IMAGE_DATA_CHARS) return null
-  if (data.startsWith('data:')) {
-    const match = /^data:(image\/[a-z0-9.+-]+);base64,(.+)$/is.exec(data)
-    if (!match) return null
-    const mime = normalizeImageMime(match[1])
-    if (!mime) return null
-    return { dataUrl: `data:${mime};base64,${match[2]}`, mimeType: mime, width, height, note }
+
+  let declaredMime: string | null = null
+  let payload: string
+  if (/^data:/i.test(data)) {
+    const parsed = parseImageDataUrl(data)
+    if (!parsed) return null
+    if (typeof mimeType === 'string' && mimeType.trim().length > 0) {
+      const explicit = normalizeImageMime(mimeType)
+      if (!explicit || explicit !== parsed.mime) return null
+    }
+    declaredMime = parsed.mime
+    payload = parsed.payload
+  } else {
+    if (typeof mimeType === 'string' && mimeType.trim().length > 0) {
+      const explicit = normalizeImageMime(mimeType)
+      if (!explicit) return null
+      declaredMime = explicit
+    }
+    payload = data
   }
-  const mime = normalizeImageMime(mimeType) ?? 'image/png'
-  if (!/^[A-Za-z0-9+/=\r\n]+$/.test(data.slice(0, 200))) return null
+
+  const compact = payload.replace(/\s+/g, '')
+  if (!compact || compact.length > MAX_IMAGE_DATA_CHARS) return null
+  if (compact.length % 4 !== 0) return null
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(compact)) return null
+
+  let decoded: Buffer
+  try {
+    decoded = Buffer.from(compact, 'base64')
+  } catch {
+    return null
+  }
+  if (decoded.length < MIN_IMAGE_BYTES) return null
+
+  const detected = detectImageMime(decoded)
+  if (!detected) return null
+  if (declaredMime !== null && declaredMime !== detected) return null
+
+  const mime = declaredMime ?? detected
   return {
-    dataUrl: `data:${mime};base64,${data.replace(/\s+/g, '')}`,
+    dataUrl: `data:${mime};base64,${compact}`,
     mimeType: mime,
     width,
     height,
@@ -329,21 +437,28 @@ function imageFromBase64(
   }
 }
 
-function extractImageFromMcp(
+export function extractImageFromMcp(
   result: McpCallToolResult
 ): ExtractedImage | null {
   const content = Array.isArray(result.content) ? result.content : []
   const textNotes: string[] = []
+  let directImage: ExtractedImage | null = null
 
   for (const item of content) {
     if (!item || typeof item !== 'object') continue
-    if (item.type === 'image' && typeof item.data === 'string') {
+    if (item.type === 'text' && typeof item.text === 'string') {
+      textNotes.push(item.text)
+      continue
+    }
+    if (!directImage && item.type === 'image' && typeof item.data === 'string') {
       const image = imageFromBase64(item.data, item.mimeType ?? null, null, null, null)
       if (image) {
-        return { ...image, note: textNotes.join('\n').trim() || null }
+        directImage = image
       }
+      continue
     }
     if (
+      !directImage &&
       item.type === 'resource' &&
       item.resource &&
       typeof item.resource.blob === 'string'
@@ -356,16 +471,17 @@ function extractImageFromMcp(
         null
       )
       if (image) {
-        return { ...image, note: textNotes.join('\n').trim() || null }
+        directImage = image
       }
-    }
-    if (item.type === 'text' && typeof item.text === 'string') {
-      textNotes.push(item.text)
     }
   }
 
   const noteText = textNotes.join('\n').trim()
-  const dataUrlMatch = /data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=\r\n]+/i.exec(
+  if (directImage) {
+    return { ...directImage, note: noteText || null }
+  }
+
+  const dataUrlMatch = /data:image\/(?:png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+/i.exec(
     noteText
   )
   if (dataUrlMatch) {
@@ -383,7 +499,7 @@ function extractImageFromMcp(
   const visit = (value: unknown, depth: number, hint: string): ExtractedImage | null => {
     if (depth > 5 || value === null || value === undefined) return null
     if (typeof value === 'string') {
-      if (value.startsWith('data:image/')) {
+      if (/^data:image\//i.test(value)) {
         return imageFromBase64(value, null, null, null, null)
       }
       if (
@@ -403,8 +519,8 @@ function extractImageFromMcp(
     }
     const record = asRecord(value)
     if (!record) return null
-    const mime =
-      normalizeImageMime(stringField(record, ['mimeType', 'mime_type', 'mime'])) ?? null
+    const rawMime = stringField(record, ['mimeType', 'mime_type', 'mime'])
+    if (rawMime !== null && normalizeImageMime(rawMime) === null) return null
     const width = numberField(record, ['width'])
     const height = numberField(record, ['height'])
     for (const key of ['data', 'base64', 'image', 'image_data', 'screenshot', 'blob', 'content']) {
@@ -412,10 +528,10 @@ function extractImageFromMcp(
       if (typeof candidate === 'string' && candidate.length > 0) {
         const found = imageFromBase64(
           candidate,
-          mime,
+          rawMime,
           width,
           height,
-          key === 'image' || key === 'screenshot' ? noteText || null : noteText || null
+          noteText || null
         )
         if (found) return found
       }
@@ -460,10 +576,18 @@ export class StudioService {
   private readonly logger?: Logger
 
   private mcpClient: StudioMcpClient | null = null
+  private mcpPath: string | null = null
+  private mcpConnecting: {
+    path: string
+    promise: Promise<StudioMcpClient>
+  } | null = null
   private rojoStatus: RojoServerStatus = emptyRojoStatus()
   private rojoChild: ReturnType<ProcessSupervisor['spawn']> | null = null
   private rojoProbes = new Map<string, RojoProbe>()
   private rojoStopping = false
+  private rojoGeneration = 0
+  private studioDiscoveryCache: { value: StudioDiscovery; at: number } | null = null
+  private studioProcessCache: { value: boolean | null; at: number } | null = null
 
   constructor(private readonly options: StudioServiceOptions) {
     this.env = options.env ?? process.env
@@ -481,12 +605,15 @@ export class StudioService {
       this.rojoProbes.delete(project.id)
     }
 
-    const discovery = this.discoverStudioInstallation()
-    const [rojo, studioProcessRunning, studio] = await Promise.all([
+    const discovery = await this.discoverStudioInstallation(refresh)
+    const [rojo, studio] = await Promise.all([
       this.buildRojoStatus(project, refresh),
-      this.detectStudioProcess(),
       this.buildStudioSnapshot(discovery)
     ])
+    const studioProcessRunning = await this.detectStudioProcess(
+      refresh,
+      studio.studios.length
+    )
 
     let message: string | null = null
     if (discovery.error) {
@@ -523,7 +650,8 @@ export class StudioService {
     isStart: boolean
   ): Promise<StudioCockpitStatus> {
     const client = await this.requireStudioClient(projectId)
-    await client.callTool(
+    await this.callStudioTool(
+      client,
       'start_stop_play',
       { studio_id: studioId, is_start: isStart },
       20_000
@@ -533,7 +661,8 @@ export class StudioService {
 
   async getConsole(projectId: string, studioId: string): Promise<StudioConsoleResult> {
     const client = await this.requireStudioClient(projectId)
-    const result = await client.callTool(
+    const result = await this.callStudioTool(
+      client,
       'get_console_output',
       { studio_id: studioId },
       12_000
@@ -549,7 +678,8 @@ export class StudioService {
     studioId: string
   ): Promise<StudioScreenshotResult> {
     const client = await this.requireStudioClient(projectId)
-    const result = await client.callTool(
+    const result = await this.callStudioTool(
+      client,
       'screen_capture',
       {
         studio_id: studioId,
@@ -593,9 +723,40 @@ export class StudioService {
       )
     }
 
+    // Claim the start synchronously before any await so concurrent callers cannot collide.
+    const generation = ++this.rojoGeneration
     this.rojoStopping = false
     this.rojoProbes.delete(project.id)
-    const probe = await this.probeRojo(project, true)
+    const startedAt = new Date().toISOString()
+    this.rojoStatus = emptyRojoStatus({
+      state: 'starting',
+      projectId: project.id,
+      startedAt
+    })
+
+    const current = (): boolean => this.rojoGeneration === generation
+    const assertCurrent = (): void => {
+      if (!current()) {
+        throw new Error('Rojo server start was cancelled.')
+      }
+    }
+
+    let probe: RojoProbe
+    try {
+      probe = await this.probeRojo(project, true)
+    } catch (error) {
+      if (current()) {
+        this.rojoStatus = emptyRojoStatus({
+          state: 'error',
+          projectId: project.id,
+          startedAt,
+          message: error instanceof Error ? error.message : String(error)
+        })
+      }
+      throw error
+    }
+    assertCurrent()
+
     if (!probe.available || !probe.projectFile || !probe.launcher) {
       const message = probe.message ?? 'Rojo is not available for this project.'
       this.rojoStatus = emptyRojoStatus({
@@ -608,83 +769,140 @@ export class StudioService {
       throw new Error(message)
     }
 
-    let port: number
-    try {
-      port = await findAvailablePort(ROJO_DEFAULT_PORT, ROJO_PORT_ATTEMPTS)
-    } catch {
-      throw new Error('Could not find a free local port for the Rojo server.')
-    }
+    const launcher = probe.launcher
+    const projectFile = probe.projectFile
+    let nextPortStart = ROJO_DEFAULT_PORT
+    let lastError: Error | null = null
 
-    const url = `http://127.0.0.1:${port}`
-    this.rojoStatus = emptyRojoStatus({
-      state: 'starting',
-      launcher: probe.launcher,
-      version: probe.version,
-      projectFile: probe.projectFile,
-      port,
-      url,
-      projectId: project.id,
-      startedAt: new Date().toISOString()
-    })
-
-    const invocation = buildCommandInvocation(probe.launcher, [
-      'serve',
-      probe.projectFile,
-      '--port',
-      String(port),
-      '--color',
-      'never'
-    ])
-
-    let child: ReturnType<ProcessSupervisor['spawn']>
-    try {
-      child = this.options.supervisor.spawn(ROJO_PROCESS_ID, invocation, {
-        cwd: project.path,
-        env: this.commandEnv(),
-        stdio: ['ignore', 'pipe', 'pipe'],
-        windowsHide: true
-      })
-    } catch (error) {
-      const message = `Could not start Rojo: ${
-        error instanceof Error ? error.message : String(error)
-      }`
+    for (let attempt = 0; attempt < ROJO_START_PORT_RETRIES; attempt += 1) {
+      assertCurrent()
+      let port: number
+      try {
+        port = await findAvailablePort(nextPortStart, ROJO_PORT_ATTEMPTS)
+      } catch {
+        assertCurrent()
+        const message = 'Could not find a free local port for the Rojo server.'
+        this.rojoStatus = emptyRojoStatus({
+          state: 'error',
+          launcher,
+          version: probe.version,
+          projectFile,
+          projectId: project.id,
+          startedAt,
+          message,
+          output: [...this.rojoStatus.output]
+        })
+        throw new Error(message)
+      }
+      assertCurrent()
+      nextPortStart = port + 1
+      const url = `http://127.0.0.1:${port}`
       this.rojoStatus = emptyRojoStatus({
-        state: 'error',
-        launcher: probe.launcher,
+        state: 'starting',
+        launcher,
         version: probe.version,
-        projectFile: probe.projectFile,
+        projectFile,
+        port,
+        url,
         projectId: project.id,
-        message,
-        output: [...this.rojoStatus.output]
+        startedAt,
+        message: null,
+        output: attempt > 0 ? [] : [...this.rojoStatus.output]
       })
-      throw new Error(message)
-    }
 
-    this.rojoChild = child
-    this.rojoStatus.pid = child.pid ?? null
-    this.attachRojoOutput(child, 'stdout')
-    this.attachRojoOutput(child, 'stderr')
-    child.once('error', (error) => {
-      this.handleRojoProcessEnd(child, null, `Rojo process error: ${error.message}`)
-    })
-    child.once('exit', (code, signal) => {
-      this.handleRojoProcessEnd(
-        child,
-        code,
-        signal ? `Rojo server exited unexpectedly (signal ${signal})` : 'Rojo server exited unexpectedly'
-      )
-    })
+      const invocation = buildCommandInvocation(launcher, [
+        'serve',
+        projectFile,
+        '--port',
+        String(port),
+        '--color',
+        'never'
+      ])
 
-    const ready = await waitForPort(port, child, 10_000)
-    if (!ready) {
-      const exited = this.rojoChild !== child || this.rojoStatus.state === 'error'
+      let child: ReturnType<ProcessSupervisor['spawn']>
+      try {
+        child = this.options.supervisor.spawn(ROJO_PROCESS_ID, invocation, {
+          cwd: project.path,
+          env: this.commandEnv(),
+          stdio: ['ignore', 'pipe', 'pipe'],
+          windowsHide: true
+        })
+      } catch (error) {
+        const message = `Could not start Rojo: ${
+          error instanceof Error ? error.message : String(error)
+        }`
+        this.rojoStatus = emptyRojoStatus({
+          state: 'error',
+          launcher,
+          version: probe.version,
+          projectFile,
+          projectId: project.id,
+          startedAt,
+          message,
+          output: [...this.rojoStatus.output]
+        })
+        throw new Error(message)
+      }
+
+      this.rojoChild = child
+      this.rojoStatus.pid = child.pid ?? null
+      this.attachRojoOutput(child, 'stdout')
+      this.attachRojoOutput(child, 'stderr')
+      child.once('error', (error) => {
+        this.handleRojoProcessEnd(child, null, `Rojo process error: ${error.message}`)
+      })
+      child.once('exit', (code, signal) => {
+        this.handleRojoProcessEnd(
+          child,
+          code,
+          signal
+            ? `Rojo server exited unexpectedly (signal ${signal})`
+            : 'Rojo server exited unexpectedly'
+        )
+      })
+      const childClosed = new Promise<void>((resolve) => {
+        child.once('close', () => resolve())
+      })
+
+      const ready = await waitForPort(port, child, 10_000)
+      if (!current()) {
+        if (this.rojoChild === child) {
+          this.rojoChild = null
+        }
+        await this.options.supervisor.terminate(ROJO_PROCESS_ID).catch(() => undefined)
+        throw new Error('Rojo server start was cancelled.')
+      }
+
+      if (ready && this.rojoChild === child && this.rojoStatus.state !== 'error') {
+        this.rojoStatus = {
+          ...this.rojoStatus,
+          state: 'running',
+          pid: child.pid ?? null,
+          startedAt: new Date().toISOString(),
+          message: null
+        }
+        this.logger?.info('Rojo server started', {
+          projectId: project.id,
+          port,
+          pid: child.pid ?? null
+        })
+        return this.getCockpitStatus(projectId)
+      }
+
+      const exited =
+        this.rojoChild !== child || this.rojoStatus.state === 'error' || child.exitCode !== null
+      if (exited) {
+        // Give stdio streams a moment to flush so address-in-use diagnostics are captured.
+        await Promise.race([childClosed, sleep(250)])
+      }
+      const outputText = this.rojoStatus.output.join('\n')
+      const lastOutputLine = this.rojoStatus.output[this.rojoStatus.output.length - 1]
+
       if (!exited) {
         this.rojoChild = null
         await this.options.supervisor.terminate(ROJO_PROCESS_ID).catch(() => undefined)
         const message = `Rojo server did not start listening on ${url} within 10 seconds.${
-          this.rojoStatus.output.length > 0
-            ? ` Last output: ${this.rojoStatus.output[this.rojoStatus.output.length - 1]}`
-            : ''
+          lastOutputLine ? ` Last output: ${lastOutputLine}` : ''
         }`
         this.rojoStatus = {
           ...this.rojoStatus,
@@ -696,31 +914,29 @@ export class StudioService {
         }
         throw new Error(message)
       }
-      const message = this.rojoStatus.message ?? 'Rojo server failed to start.'
-      throw new Error(message)
+
+      const addressInUse =
+        /address already in use|eaddrinuse|port\s+\d+\s+is already in use|already in use/i.test(
+          outputText
+        )
+      if (addressInUse && attempt < ROJO_START_PORT_RETRIES - 1) {
+        if (this.rojoChild === child) {
+          this.rojoChild = null
+        }
+        await this.options.supervisor.terminate(ROJO_PROCESS_ID).catch(() => undefined)
+        continue
+      }
+
+      lastError = new Error(this.rojoStatus.message ?? 'Rojo server failed to start.')
+      throw lastError
     }
 
-    if (this.rojoChild !== child || this.rojoStatus.state === 'error') {
-      throw new Error(this.rojoStatus.message ?? 'Rojo server failed to start.')
-    }
-
-    this.rojoStatus = {
-      ...this.rojoStatus,
-      state: 'running',
-      pid: child.pid ?? null,
-      startedAt: new Date().toISOString(),
-      message: null
-    }
-    this.logger?.info('Rojo server started', {
-      projectId: project.id,
-      port,
-      pid: child.pid ?? null
-    })
-    return this.getCockpitStatus(projectId)
+    throw lastError ?? new Error('Rojo server failed to start.')
   }
 
   async stopRojo(projectId: string): Promise<StudioCockpitStatus> {
     this.requireProject(projectId)
+    this.rojoGeneration += 1
     const child = this.rojoChild
     if (!child && this.rojoStatus.state !== 'starting') {
       if (this.rojoStatus.state === 'error' || this.rojoStatus.state === 'running') {
@@ -753,7 +969,35 @@ export class StudioService {
     return this.getCockpitStatus(projectId)
   }
 
+  async handleProjectRemoved(projectId: string): Promise<void> {
+    this.rojoProbes.delete(projectId)
+    if (this.rojoStatus.projectId !== projectId) {
+      return
+    }
+    this.rojoGeneration += 1
+    const hadChild = this.rojoChild !== null
+    this.rojoStopping = true
+    this.rojoChild = null
+    if (
+      hadChild ||
+      this.rojoStatus.state === 'starting' ||
+      this.rojoStatus.state === 'running'
+    ) {
+      try {
+        await this.options.supervisor.terminate(ROJO_PROCESS_ID)
+      } catch (error) {
+        this.logger?.warn('Failed to stop Rojo server for removed project', {
+          error: error instanceof Error ? error.message : String(error)
+        })
+      }
+    }
+    this.rojoStopping = false
+    this.rojoStatus = emptyRojoStatus()
+    this.logger?.info('Rojo server stopped for removed project', { projectId })
+  }
+
   async shutdown(): Promise<void> {
+    this.rojoGeneration += 1
     this.rojoStopping = true
     this.rojoChild = null
     try {
@@ -763,6 +1007,14 @@ export class StudioService {
     }
     this.rojoStatus = emptyRojoStatus()
     this.rojoStopping = false
+    const pending = this.mcpConnecting
+    if (pending) {
+      try {
+        await pending.promise
+      } catch {
+        // Ignore a connection attempt that failed while shutting down.
+      }
+    }
     await this.resetMcp()
   }
 
@@ -783,17 +1035,29 @@ export class StudioService {
     return env
   }
 
-  private discoverStudioInstallation(): StudioDiscovery {
+  private async discoverStudioInstallation(refresh = false): Promise<StudioDiscovery> {
+    const now = Date.now()
+    if (
+      !refresh &&
+      this.studioDiscoveryCache &&
+      now - this.studioDiscoveryCache.at < STUDIO_CACHE_TTL_MS
+    ) {
+      return this.studioDiscoveryCache.value
+    }
+
     const overrideRaw = envValue(this.env, 'PLACEWRIGHT_STUDIO_MCP_PATH')?.trim()
     const overridePath = overrideRaw ? path.resolve(overrideRaw) : null
-    const overrideValid = overridePath ? isFile(overridePath) : false
+    const overrideValid = overridePath ? await isFileAsync(overridePath) : false
 
     const versionsDirRaw = envValue(this.env, 'PLACEWRIGHT_STUDIO_VERSIONS_DIR')?.trim()
-    const localAppData = envValue(this.env, 'LOCALAPPDATA') ?? ''
+    const localAppDataRaw = envValue(this.env, 'LOCALAPPDATA')?.trim() ?? ''
+    const localAppData = localAppDataRaw ? path.resolve(localAppDataRaw) : null
     const versionsDir =
       versionsDirRaw && versionsDirRaw.length > 0
         ? path.resolve(versionsDirRaw)
-        : path.join(localAppData, 'Roblox', 'Versions')
+        : localAppData
+          ? path.join(localAppData, 'Roblox', 'Versions')
+          : null
 
     interface Candidate {
       directory: string
@@ -803,34 +1067,42 @@ export class StudioService {
     }
 
     const candidates: Candidate[] = []
-    if (isDirectory(versionsDir)) {
+    if (versionsDir && (await isDirectoryAsync(versionsDir))) {
       let entries: string[] = []
       try {
-        entries = readdirSync(versionsDir)
+        entries = await readdirAsync(versionsDir)
       } catch {
         entries = []
       }
-      for (const name of entries) {
-        if (!name.startsWith('version-')) continue
-        const directory = path.join(versionsDir, name)
-        if (!isDirectory(directory)) continue
-        let modified = 0
-        try {
-          modified = statSync(directory).mtimeMs
-        } catch {
-          modified = 0
-        }
-        const studioPath = path.join(directory, 'RobloxStudioBeta.exe')
-        const mcpPath = path.join(directory, 'StudioMCP.exe')
-        const hasStudio = isFile(studioPath)
-        const hasMcp = isFile(mcpPath)
-        if (!hasStudio && !hasMcp) continue
-        candidates.push({
-          directory,
-          studioPath: hasStudio ? studioPath : null,
-          mcpPath: hasMcp ? mcpPath : null,
-          modified
-        })
+      const discovered = await Promise.all(
+        entries
+          .filter((name) => name.startsWith('version-'))
+          .map(async (name): Promise<Candidate | null> => {
+            const directory = path.join(versionsDir, name)
+            if (!(await isDirectoryAsync(directory))) return null
+            let modified = 0
+            try {
+              modified = (await statAsync(directory)).mtimeMs
+            } catch {
+              modified = 0
+            }
+            const studioPath = path.join(directory, 'RobloxStudioBeta.exe')
+            const mcpPath = path.join(directory, 'StudioMCP.exe')
+            const [hasStudio, hasMcp] = await Promise.all([
+              isFileAsync(studioPath),
+              isFileAsync(mcpPath)
+            ])
+            if (!hasStudio && !hasMcp) return null
+            return {
+              directory,
+              studioPath: hasStudio ? studioPath : null,
+              mcpPath: hasMcp ? mcpPath : null,
+              modified
+            }
+          })
+      )
+      for (const item of discovered) {
+        if (item) candidates.push(item)
       }
     }
     candidates.sort((left, right) => right.modified - left.modified)
@@ -840,12 +1112,11 @@ export class StudioService {
       candidates.find((item) => item.mcpPath !== null) ??
       null
 
-    const batchCandidate = path.join(
-      localAppData,
-      'Roblox',
-      'mcp.bat'
-    )
-    const batchPath = isFile(batchCandidate) ? batchCandidate : null
+    let batchPath: string | null = null
+    if (localAppData) {
+      const batchCandidate = path.join(localAppData, 'Roblox', 'mcp.bat')
+      batchPath = (await isFileAsync(batchCandidate)) ? batchCandidate : null
+    }
     const mcpExecutable = overrideValid ? overridePath : candidate?.mcpPath ?? null
     const studioExecutable = candidate?.studioPath ?? null
     const installed = Boolean(mcpExecutable || studioExecutable)
@@ -854,7 +1125,7 @@ export class StudioService {
         ? `PLACEWRIGHT_STUDIO_MCP_PATH points to a file that does not exist: ${overridePath}`
         : null
 
-    return {
+    const value: StudioDiscovery = {
       info: {
         installed,
         versionDir: candidate?.directory ?? null,
@@ -865,6 +1136,8 @@ export class StudioService {
       },
       error
     }
+    this.studioDiscoveryCache = { value, at: Date.now() }
+    return value
   }
 
   private async buildStudioSnapshot(discovery: StudioDiscovery): Promise<{
@@ -897,9 +1170,11 @@ export class StudioService {
       return { mcp: { ...baseMcp, state: 'unavailable', message }, studios: [] }
     }
 
+    let client: StudioMcpClient | null = null
     try {
-      const client = await this.ensureMcpClient(mcpPath)
-      const info = await client.connect()
+      client = await this.ensureMcpClient(mcpPath)
+      const activeClient = client
+      const info = activeClient.info ?? (await activeClient.connect())
       const toolNames = new Set(info.tools.map((tool) => tool.name))
       const missingTools = REQUIRED_STUDIO_TOOLS.filter((name) => !toolNames.has(name))
       const supported = missingTools.length === 0
@@ -911,7 +1186,7 @@ export class StudioService {
         toolCount: info.tools.length,
         supported,
         missingTools: [...missingTools],
-        pid: client.pid,
+        pid: activeClient.pid,
         message: supported
           ? null
           : `Studio MCP is missing required cockpit tools: ${missingTools.join(', ')}. This Studio version is not supported.`
@@ -920,13 +1195,13 @@ export class StudioService {
         return { mcp, studios: [] }
       }
 
-      const listResult = await client.callTool('list_roblox_studios', {}, 10_000)
+      const listResult = await activeClient.callTool('list_roblox_studios', {}, 10_000)
       let studios = parseStudioList(listResult)
       if (studios.length > 0) {
         const detailed = await Promise.all(
           studios.slice(0, MAX_STUDIO_STATE_LOOKUPS).map(async (studio) => {
             try {
-              const stateResult = await client.callTool(
+              const stateResult = await activeClient.callTool(
                 'get_studio_state',
                 { studio_id: studio.id },
                 8_000
@@ -941,10 +1216,14 @@ export class StudioService {
       }
       return { mcp, studios }
     } catch (error) {
-      const message = `Could not connect to Roblox Studio MCP: ${
-        error instanceof Error ? error.message : String(error)
-      }`
-      await this.resetMcp()
+      const transportError = isStudioMcpTransportError(error)
+      if (transportError && client) {
+        await this.resetMcp(client)
+      }
+      const detail = error instanceof Error ? error.message : String(error)
+      const message = transportError
+        ? `Could not connect to Roblox Studio MCP: ${detail}`
+        : `Roblox Studio MCP request failed: ${detail}`
       return {
         mcp: { ...baseMcp, state: 'error', message },
         studios: []
@@ -952,26 +1231,80 @@ export class StudioService {
     }
   }
 
-  private async ensureMcpClient(mcpPath: string): Promise<StudioMcpClient> {
-    if (this.mcpClient && this.mcpClient.isAlive) {
-      return this.mcpClient
+  private ensureMcpClient(mcpPath: string): Promise<StudioMcpClient> {
+    if (this.mcpClient && this.mcpPath === mcpPath && this.mcpClient.isAlive) {
+      return Promise.resolve(this.mcpClient)
     }
-    if (this.mcpClient) {
-      await this.resetMcp()
+    if (this.mcpConnecting) {
+      if (this.mcpConnecting.path === mcpPath) {
+        return this.mcpConnecting.promise
+      }
+      const previous = this.mcpConnecting.promise
+      return previous
+        .catch(() => undefined)
+        .then(() => this.ensureMcpClient(mcpPath))
     }
-    this.mcpClient = new StudioMcpClient({
+    const entry: { path: string; promise: Promise<StudioMcpClient> } = {
+      path: mcpPath,
+      promise: Promise.resolve(null as unknown as StudioMcpClient)
+    }
+    const promise = this.openMcpClient(mcpPath).finally(() => {
+      if (this.mcpConnecting === entry) {
+        this.mcpConnecting = null
+      }
+    })
+    entry.promise = promise
+    this.mcpConnecting = entry
+    return promise
+  }
+
+  private async openMcpClient(mcpPath: string): Promise<StudioMcpClient> {
+    const previous = this.mcpClient
+    const previousPath = this.mcpPath
+    if (previous && (previousPath !== mcpPath || !previous.isAlive)) {
+      this.mcpClient = null
+      this.mcpPath = null
+      try {
+        await previous.close()
+      } catch {
+        // Ignore cleanup errors for a broken MCP connection.
+      }
+    }
+    const client = new StudioMcpClient({
       commandPath: mcpPath,
       env: this.env,
       clientName: 'placewright',
       clientVersion: this.appVersion,
-      logger: this.logger
+      logger: this.logger,
+      supervisor: this.options.supervisor,
+      processId: STUDIO_MCP_PROCESS_ID
     })
-    return this.mcpClient
+    this.mcpClient = client
+    this.mcpPath = mcpPath
+    try {
+      await client.connect()
+      return client
+    } catch (error) {
+      if (this.mcpClient === client) {
+        this.mcpClient = null
+        this.mcpPath = null
+      }
+      try {
+        await client.close()
+      } catch {
+        // Ignore cleanup errors for a failed MCP connection.
+      }
+      throw error
+    }
   }
 
-  private async resetMcp(): Promise<void> {
+  private async resetMcp(expected?: StudioMcpClient | null): Promise<void> {
+    if (expected && this.mcpClient !== expected) {
+      return
+    }
     const client = this.mcpClient
     this.mcpClient = null
+    this.mcpPath = null
     if (client) {
       try {
         await client.close()
@@ -983,7 +1316,7 @@ export class StudioService {
 
   private async requireStudioClient(projectId: string): Promise<StudioMcpClient> {
     const project = this.requireProject(projectId)
-    const discovery = this.discoverStudioInstallation()
+    const discovery = await this.discoverStudioInstallation()
     if (discovery.error) {
       throw new Error(discovery.error)
     }
@@ -995,33 +1328,71 @@ export class StudioService {
           : 'Roblox Studio was not found. Install Roblox Studio to use the cockpit.'
       )
     }
+    let client: StudioMcpClient
     try {
-      const client = await this.ensureMcpClient(mcpPath)
-      const info = await client.connect()
-      const toolNames = new Set(info.tools.map((tool) => tool.name))
-      const missing = REQUIRED_STUDIO_TOOLS.filter((name) => !toolNames.has(name))
-      if (missing.length > 0) {
-        throw new Error(
-          `Studio MCP is missing required cockpit tools: ${missing.join(', ')}.`
-        )
-      }
-      return client
+      client = await this.ensureMcpClient(mcpPath)
     } catch (error) {
-      if (error instanceof Error && /missing required cockpit tools/i.test(error.message)) {
-        throw error
-      }
-      await this.resetMcp()
       throw new Error(
         `Could not connect to Roblox Studio MCP for project "${project.name}": ${
           error instanceof Error ? error.message : String(error)
         }`
       )
     }
+    let info = client.info
+    if (!info) {
+      try {
+        info = await client.connect()
+      } catch (error) {
+        throw new Error(
+          `Could not connect to Roblox Studio MCP for project "${project.name}": ${
+            error instanceof Error ? error.message : String(error)
+          }`
+        )
+      }
+    }
+    const toolNames = new Set(info.tools.map((tool) => tool.name))
+    const missing = REQUIRED_STUDIO_TOOLS.filter((name) => !toolNames.has(name))
+    if (missing.length > 0) {
+      throw new Error(
+        `Studio MCP is missing required cockpit tools: ${missing.join(', ')}.`
+      )
+    }
+    return client
   }
 
-  private async detectStudioProcess(): Promise<boolean | null> {
+  private async callStudioTool(
+    client: StudioMcpClient,
+    name: string,
+    args: Record<string, unknown>,
+    timeoutMs: number
+  ): Promise<McpCallToolResult> {
+    try {
+      return await client.callTool(name, args, timeoutMs)
+    } catch (error) {
+      if (isStudioMcpTransportError(error)) {
+        await this.resetMcp(client)
+      }
+      throw error
+    }
+  }
+
+  private async detectStudioProcess(
+    refresh = false,
+    mcpStudioCount = 0
+  ): Promise<boolean | null> {
+    if (mcpStudioCount > 0) {
+      return true
+    }
     if (this.platform !== 'win32') {
       return null
+    }
+    const now = Date.now()
+    if (
+      !refresh &&
+      this.studioProcessCache &&
+      now - this.studioProcessCache.at < STUDIO_CACHE_TTL_MS
+    ) {
+      return this.studioProcessCache.value
     }
     const systemRoot = envValue(this.env, 'SystemRoot') ?? envValue(this.env, 'WINDIR') ?? 'C:\\Windows'
     const tasklist = path.join(systemRoot, 'System32', 'tasklist.exe')
@@ -1033,16 +1404,25 @@ export class StudioService {
       ['/FI', 'IMAGENAME eq RobloxStudioBeta.exe', '/FO', 'CSV', '/NH'],
       { timeoutMs: 4000, env: this.commandEnv() }
     )
-    if (result.error || result.code !== 0) {
-      return null
-    }
-    return /RobloxStudioBeta\.exe/i.test(result.stdout)
+    const value =
+      result.error || result.code !== 0
+        ? null
+        : /RobloxStudioBeta\.exe/i.test(result.stdout)
+    this.studioProcessCache = { value, at: Date.now() }
+    return value
   }
 
-  private resolveRojoLauncher(): string | null {
+  private resolveRojoLauncher(): {
+    launcher: string | null
+    missingOverride: string | null
+  } {
     const override = envValue(this.env, 'PLACEWRIGHT_ROJO_PATH')?.trim()
     if (override) {
-      return path.resolve(override)
+      const resolved = path.resolve(override)
+      if (!isFile(resolved)) {
+        return { launcher: null, missingOverride: resolved }
+      }
+      return { launcher: resolved, missingOverride: null }
     }
     const pathValue = envValue(this.env, 'PATH') ?? ''
     const delimiter = this.platform === 'win32' ? ';' : ':'
@@ -1056,7 +1436,7 @@ export class StudioService {
       for (const name of names) {
         const candidate = path.join(entry, name)
         if (isFile(candidate)) {
-          return path.resolve(candidate)
+          return { launcher: path.resolve(candidate), missingOverride: null }
         }
       }
     }
@@ -1068,11 +1448,11 @@ export class StudioService {
       for (const name of names) {
         const candidate = path.join(home, '.rokit', 'bin', name)
         if (isFile(candidate)) {
-          return path.resolve(candidate)
+          return { launcher: path.resolve(candidate), missingOverride: null }
         }
       }
     }
-    return null
+    return { launcher: null, missingOverride: null }
   }
 
   private findRojoProjectFile(project: Project): {
@@ -1115,7 +1495,7 @@ export class StudioService {
     }
 
     const fileInfo = this.findRojoProjectFile(project)
-    const launcher = this.resolveRojoLauncher()
+    const { launcher, missingOverride } = this.resolveRojoLauncher()
     if (!fileInfo.file) {
       const probe: RojoProbe = {
         available: false,
@@ -1123,6 +1503,17 @@ export class StudioService {
         version: null,
         projectFile: null,
         message: fileInfo.message
+      }
+      this.rojoProbes.set(project.id, probe)
+      return probe
+    }
+    if (missingOverride) {
+      const probe: RojoProbe = {
+        available: false,
+        launcher: null,
+        version: null,
+        projectFile: fileInfo.file,
+        message: `PLACEWRIGHT_ROJO_PATH points to a file that does not exist: ${missingOverride}`
       }
       this.rojoProbes.set(project.id, probe)
       return probe
@@ -1231,6 +1622,9 @@ export class StudioService {
         buffer = buffer.slice(newlineIndex + 1)
         this.pushRojoOutput(stripAnsi(rawLine).trimEnd())
       }
+      if (buffer.length > MAX_ROJO_LINE_BUFFER_CHARS) {
+        buffer = buffer.slice(-MAX_ROJO_LINE_BUFFER_CHARS)
+      }
     })
     stream.on('end', () => {
       if (buffer.trim()) {
@@ -1304,19 +1698,60 @@ function findAvailablePort(start: number, attempts: number): Promise<number> {
   })
 }
 
-function isPortOpen(port: number, timeoutMs: number): Promise<boolean> {
+function probeRojoHttp(port: number, timeoutMs: number): Promise<boolean> {
   return new Promise((resolve) => {
     let settled = false
-    const socket = net.createConnection({ host: '127.0.0.1', port })
-    const finish = (open: boolean): void => {
+    let request: http.ClientRequest | null = null
+    const finish = (ready: boolean): void => {
       if (settled) return
       settled = true
-      socket.destroy()
-      resolve(open)
+      try {
+        request?.destroy()
+      } catch {
+        // Ignore socket teardown failures.
+      }
+      resolve(ready)
     }
-    socket.setTimeout(timeoutMs, () => finish(false))
-    socket.once('connect', () => finish(true))
-    socket.once('error', () => finish(false))
+    try {
+      request = http.get(
+        {
+          host: '127.0.0.1',
+          port,
+          path: '/api/rojo',
+          timeout: timeoutMs,
+          headers: { accept: 'application/json' }
+        },
+        (response) => {
+          let body = ''
+          response.setEncoding('utf8')
+          response.on('data', (chunk: string) => {
+            if (body.length < 4096) body += chunk
+          })
+          response.on('end', () => {
+            const status = response.statusCode ?? 0
+            if (status < 200 || status >= 300) {
+              finish(false)
+              return
+            }
+            const record = asRecord(parseJsonLoose(body))
+            // Real Rojo returns MessagePack here; the fake/alternate servers return JSON.
+            finish(
+              Boolean(record && typeof record.version === 'string') ||
+                /serverVersion/i.test(body)
+            )
+          })
+          response.on('error', () => finish(false))
+        }
+      )
+    } catch {
+      finish(false)
+      return
+    }
+    request.on('timeout', () => {
+      request?.destroy()
+      finish(false)
+    })
+    request.on('error', () => finish(false))
   })
 }
 
@@ -1327,10 +1762,10 @@ async function waitForPort(
 ): Promise<boolean> {
   const deadline = Date.now() + timeoutMs
   while (Date.now() < deadline) {
-    if (child.exitCode !== null) {
+    if (child.exitCode !== null || child.signalCode !== null) {
       return false
     }
-    if (await isPortOpen(port, 350)) {
+    if (await probeRojoHttp(port, 400)) {
       return true
     }
     await sleep(140)
