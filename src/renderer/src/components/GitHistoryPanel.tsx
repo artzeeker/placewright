@@ -9,6 +9,8 @@ import { Icon } from './Icon'
 import { formatRelativeTime } from '../lib/format'
 import { layoutCommitGraph } from '../lib/gitGraph'
 
+const HISTORY_CAP = 500
+
 interface GitHistoryPanelProps {
   projectId: string
   history: GitHistory | null
@@ -17,6 +19,46 @@ interface GitHistoryPanelProps {
   githubRepo: GitHubRepoInfo | null
   onLoadMore: () => void
   onOpenGitHub: (url: string) => void
+}
+
+interface SelectedCommit {
+  projectId: string
+  hash: string
+}
+
+interface DetailState {
+  projectId: string
+  hash: string
+  detail: GitCommitDetail
+}
+
+interface DetailErrorState {
+  projectId: string
+  hash: string
+  message: string
+}
+
+function patchLineClass(line: string): string {
+  if (line.startsWith('@@')) return 'commit-patch__line--hunk'
+  if (
+    line.startsWith('diff --git') ||
+    line.startsWith('index ') ||
+    line.startsWith('--- ') ||
+    line.startsWith('+++ ') ||
+    line.startsWith('new file mode') ||
+    line.startsWith('deleted file mode') ||
+    line.startsWith('old mode') ||
+    line.startsWith('new mode') ||
+    line.startsWith('similarity index') ||
+    line.startsWith('rename from') ||
+    line.startsWith('rename to') ||
+    line.startsWith('Binary files')
+  ) {
+    return 'commit-patch__line--meta'
+  }
+  if (line.startsWith('+')) return 'commit-patch__line--add'
+  if (line.startsWith('-')) return 'commit-patch__line--del'
+  return 'commit-patch__line--context'
 }
 
 export function GitHistoryPanel({
@@ -28,10 +70,10 @@ export function GitHistoryPanel({
   onLoadMore,
   onOpenGitHub
 }: GitHistoryPanelProps): React.JSX.Element {
-  const [selectedHash, setSelectedHash] = useState<string | null>(null)
-  const [detail, setDetail] = useState<GitCommitDetail | null>(null)
+  const [selected, setSelected] = useState<SelectedCommit | null>(null)
+  const [detail, setDetail] = useState<DetailState | null>(null)
   const [detailLoading, setDetailLoading] = useState(false)
-  const [detailError, setDetailError] = useState<string | null>(null)
+  const [detailError, setDetailError] = useState<DetailErrorState | null>(null)
 
   const layout = useMemo(
     () => layoutCommitGraph(history?.commits ?? []),
@@ -41,51 +83,81 @@ export function GitHistoryPanel({
     () => new Map(layout.rows.map((row) => [row.hash, row])),
     [layout.rows]
   )
+  const activeSelected =
+    selected && selected.projectId === projectId ? selected.hash : null
+  const activeDetail =
+    detail &&
+    detail.projectId === projectId &&
+    detail.hash === activeSelected
+      ? detail.detail
+      : null
+  const activeDetailError =
+    detailError &&
+    detailError.projectId === projectId &&
+    detailError.hash === activeSelected
+      ? detailError.message
+      : null
+
+  const patchLines = useMemo(() => {
+    const patch = activeDetail?.patch ?? ''
+    if (!patch.trim()) return []
+    const lines = patch.replace(/\r\n/g, '\n').split('\n')
+    while (lines.length > 0 && lines[lines.length - 1] === '') {
+      lines.pop()
+    }
+    return lines
+  }, [activeDetail?.patch])
 
   useEffect(() => {
-    setSelectedHash(null)
+    setSelected(null)
     setDetail(null)
+    setDetailLoading(false)
     setDetailError(null)
   }, [projectId])
 
   useEffect(() => {
-    if (!history) {
-      return
-    }
-    setSelectedHash((previous) => {
-      if (previous && history.commits.some((commit) => commit.hash === previous)) {
+    if (!history) return
+    setSelected((previous) => {
+      if (
+        previous &&
+        previous.projectId === projectId &&
+        history.commits.some((commit) => commit.hash === previous.hash)
+      ) {
         return previous
       }
-      return history.commits[0]?.hash ?? null
+      const firstHash = history.commits[0]?.hash
+      return firstHash ? { projectId, hash: firstHash } : null
     })
-  }, [history])
+  }, [history, projectId])
 
   useEffect(() => {
-    if (!selectedHash) {
+    if (!activeSelected) {
       setDetail(null)
       setDetailLoading(false)
       setDetailError(null)
       return
     }
     let cancelled = false
+    setDetail(null)
     setDetailLoading(true)
     setDetailError(null)
     void (async () => {
       try {
-        const result = await window.placewright.git.commitDetail(projectId, selectedHash)
+        const result = await window.placewright.git.commitDetail(projectId, activeSelected)
         if (cancelled) return
         if (!result.ok) {
-          setDetail(null)
-          setDetailError(result.error)
+          setDetailError({ projectId, hash: activeSelected, message: result.error })
           return
         }
-        setDetail(result.value)
+        setDetail({ projectId, hash: activeSelected, detail: result.value })
       } catch (caught) {
         if (!cancelled) {
-          setDetail(null)
-          setDetailError(
-            caught instanceof Error ? caught.message : 'Could not load commit details.'
-          )
+          setDetailError({
+            projectId,
+            hash: activeSelected,
+            message:
+              caught instanceof Error ? caught.message : 'Could not load commit details.'
+          })
         }
       } finally {
         if (!cancelled) setDetailLoading(false)
@@ -94,7 +166,10 @@ export function GitHistoryPanel({
     return () => {
       cancelled = true
     }
-  }, [projectId, selectedHash])
+  }, [projectId, activeSelected])
+
+  const reachedHistoryCap =
+    history !== null && history.commits.length >= HISTORY_CAP
 
   return (
     <div className="git-panel git-history-panel" data-testid="git-history">
@@ -122,7 +197,7 @@ export function GitHistoryPanel({
             {history.commits.map((commit) => {
               const row = rowByHash.get(commit.hash)
               if (!row) return null
-              const isSelected = selectedHash === commit.hash
+              const isSelected = activeSelected === commit.hash
               return (
                 <button
                   type="button"
@@ -131,7 +206,7 @@ export function GitHistoryPanel({
                   aria-pressed={isSelected}
                   data-testid="commit-row"
                   data-hash={commit.hash}
-                  onClick={() => setSelectedHash(commit.hash)}
+                  onClick={() => setSelected({ projectId, hash: commit.hash })}
                 >
                   <CommitGraph row={row} maxLanes={layout.maxLanes} />
                   <span className="commit-row__body">
@@ -173,7 +248,11 @@ export function GitHistoryPanel({
                 </button>
               )
             })}
-            {history.hasMore ? (
+            {reachedHistoryCap ? (
+              <div className="commit-list__more commit-list__cap" data-testid="history-cap">
+                <span>Showing latest {HISTORY_CAP} commits</span>
+              </div>
+            ) : history.hasMore ? (
               <div className="commit-list__more">
                 <button
                   type="button"
@@ -193,28 +272,28 @@ export function GitHistoryPanel({
                 <span className="spinner" aria-hidden="true" />
                 <p>Loading commit…</p>
               </div>
-            ) : detailError ? (
+            ) : activeDetailError ? (
               <div className="notice notice--danger" role="alert">
                 <Icon name="alert" size={15} />
-                <span>{detailError}</span>
+                <span>{activeDetailError}</span>
               </div>
-            ) : detail ? (
+            ) : activeDetail ? (
               <>
                 <div className="commit-detail__head">
                   <div className="commit-detail__titles">
-                    <strong>{detail.commit.subject}</strong>
+                    <strong>{activeDetail.commit.subject}</strong>
                     <span className="commit-detail__meta">
-                      <code title={detail.commit.hash}>{detail.commit.hash}</code>
+                      <code title={activeDetail.commit.hash}>{activeDetail.commit.hash}</code>
                       <span>
-                        {detail.commit.authorName} &lt;{detail.commit.authorEmail}&gt;
+                        {activeDetail.commit.authorName} &lt;{activeDetail.commit.authorEmail}&gt;
                       </span>
-                      <span title={detail.commit.committedAt}>
-                        {new Date(detail.commit.committedAt).toLocaleString()}
+                      <span title={activeDetail.commit.committedAt}>
+                        {new Date(activeDetail.commit.committedAt).toLocaleString()}
                       </span>
                     </span>
-                    {detail.commit.refs.length > 0 ? (
+                    {activeDetail.commit.refs.length > 0 ? (
                       <span className="commit-row__refs">
-                        {detail.commit.refs.map((ref) => (
+                        {activeDetail.commit.refs.map((ref) => (
                           <span
                             key={`detail-${ref.kind}-${ref.name}`}
                             className={`ref-badge ref-badge--${ref.kind} ${
@@ -232,7 +311,7 @@ export function GitHistoryPanel({
                       type="button"
                       className="btn btn--secondary btn--small"
                       onClick={() =>
-                        onOpenGitHub(`${githubRepo.webUrl}/commit/${detail.commit.hash}`)
+                        onOpenGitHub(`${githubRepo.webUrl}/commit/${activeDetail.commit.hash}`)
                       }
                     >
                       <Icon name="external" size={13} />
@@ -240,14 +319,27 @@ export function GitHistoryPanel({
                     </button>
                   ) : null}
                 </div>
-                {detail.body && detail.body !== detail.commit.subject ? (
-                  <pre className="commit-detail__body">{detail.body}</pre>
+                {activeDetail.body && activeDetail.body !== activeDetail.commit.subject ? (
+                  <pre className="commit-detail__body">{activeDetail.body}</pre>
                 ) : null}
                 <div className="commit-detail__patch-wrap">
                   <pre className="commit-patch" data-testid="commit-patch">
-                    {detail.patch.trim() || 'No patch content available for this commit.'}
+                    {patchLines.length > 0 ? (
+                      patchLines.map((line, index) => (
+                        <span
+                          key={index}
+                          className={`commit-patch__line ${patchLineClass(line)}`}
+                        >
+                          {line === '' ? '\u00a0' : line}
+                        </span>
+                      ))
+                    ) : (
+                      <span className="commit-patch__line commit-patch__line--meta">
+                        No patch content available for this commit.
+                      </span>
+                    )}
                   </pre>
-                  {detail.truncated ? (
+                  {activeDetail.truncated ? (
                     <p className="git-panel__note">
                       Patch truncated to keep the interface responsive.
                     </p>
