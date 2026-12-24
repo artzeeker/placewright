@@ -1,4 +1,5 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react'
+import type { SeleneDiagnostic } from '@shared/contracts'
 import { monaco } from '../lib/monaco'
 
 export interface MonacoCodeEditorHandle {
@@ -6,11 +7,17 @@ export interface MonacoCodeEditorHandle {
   getValue: () => string
   /** Replace the document text and treat it as the new saved baseline (Discard/Reload). */
   setValue: (content: string) => void
+  /** Replace the whole document through an undoable edit (StyLua formatting). */
+  applyFormat: (content: string) => void
   /** Mark a version as saved (defaults to the current version) and return whether edits remain. */
   markSaved: (versionId?: number | null) => boolean
   /** Alternative version id of the current model, captured before an async save. */
   getVersionId: () => number | null
   isDirty: () => boolean
+  /** Move the cursor to a 1-based line/column and reveal it in the viewport. */
+  revealLine: (line: number, column?: number) => void
+  /** Replace the `selene` marker set for this file's Monaco model. */
+  setDiagnostics: (markers: SeleneDiagnostic[]) => void
   focus: () => void
 }
 
@@ -31,6 +38,48 @@ interface MonacoCodeEditorProps {
 }
 
 const CURSOR_THROTTLE_MS = 40
+
+function clampLine(line: number, lineCount: number): number {
+  const value = Number.isFinite(line) ? Math.trunc(line) : 1
+  return Math.min(Math.max(1, value), Math.max(1, lineCount))
+}
+
+function clampColumn(column: number, maxColumn: number): number {
+  const value = Number.isFinite(column) ? Math.trunc(column) : 1
+  return Math.min(Math.max(1, value), Math.max(1, maxColumn))
+}
+
+function diagnosticMarkers(
+  model: monaco.editor.ITextModel,
+  diagnostics: SeleneDiagnostic[]
+): monaco.editor.IMarkerData[] {
+  const lineCount = model.getLineCount()
+  return diagnostics.map((diagnostic) => {
+    const startLineNumber = clampLine(diagnostic.line, lineCount)
+    const startColumn = clampColumn(diagnostic.column, model.getLineMaxColumn(startLineNumber))
+    const endLineNumber = Math.max(
+      startLineNumber,
+      clampLine(diagnostic.endLine || startLineNumber, lineCount)
+    )
+    const endColumn = clampColumn(
+      diagnostic.endColumn || startColumn,
+      model.getLineMaxColumn(endLineNumber)
+    )
+    return {
+      severity:
+        diagnostic.severity === 'error'
+          ? monaco.MarkerSeverity.Error
+          : monaco.MarkerSeverity.Warning,
+      startLineNumber,
+      startColumn,
+      endLineNumber,
+      endColumn,
+      message: diagnostic.code ? `${diagnostic.message} (${diagnostic.code})` : diagnostic.message,
+      code: diagnostic.code || undefined,
+      source: 'selene'
+    }
+  })
+}
 
 export const MonacoCodeEditor = forwardRef<MonacoCodeEditorHandle, MonacoCodeEditorProps>(
   function MonacoCodeEditor(
@@ -101,6 +150,27 @@ export const MonacoCodeEditor = forwardRef<MonacoCodeEditorHandle, MonacoCodeEdi
             onCursorChangeRef.current?.(position.lineNumber, position.column)
           }
         },
+        applyFormat(content: string): void {
+          const editor = editorRef.current
+          const model = editor?.getModel()
+          if (!editor || !model) {
+            return
+          }
+          if (model.getValue() === content) {
+            return
+          }
+          // Keep formatting as its own undo stop so Ctrl+Z restores the
+          // pre-format buffer in one step without touching the saved baseline.
+          editor.pushUndoStop()
+          editor.executeEdits('stylua-format', [
+            {
+              range: model.getFullModelRange(),
+              text: content,
+              forceMoveMarkers: true
+            }
+          ])
+          editor.pushUndoStop()
+        },
         markSaved(versionId?: number | null): boolean {
           const editor = editorRef.current
           const model = editor?.getModel()
@@ -125,6 +195,27 @@ export const MonacoCodeEditor = forwardRef<MonacoCodeEditorHandle, MonacoCodeEdi
             return dirtyRef.current
           }
           return model.getAlternativeVersionId() !== savedVersionIdRef.current
+        },
+        revealLine(line: number, column?: number): void {
+          const editor = editorRef.current
+          const model = editor?.getModel()
+          if (!editor || !model) {
+            return
+          }
+          const safeLine = clampLine(line, model.getLineCount())
+          const safeColumn = clampColumn(column ?? 1, model.getLineMaxColumn(safeLine))
+          editor.setPosition({ lineNumber: safeLine, column: safeColumn })
+          editor.revealLineInCenter(safeLine)
+          editor.focus()
+          onCursorChangeRef.current?.(safeLine, safeColumn)
+        },
+        setDiagnostics(markers: SeleneDiagnostic[]): void {
+          const editor = editorRef.current
+          const model = editor?.getModel()
+          if (!editor || !model) {
+            return
+          }
+          monaco.editor.setModelMarkers(model, 'selene', diagnosticMarkers(model, markers))
         },
         focus(): void {
           editorRef.current?.focus()
@@ -225,8 +316,7 @@ export const MonacoCodeEditor = forwardRef<MonacoCodeEditorHandle, MonacoCodeEdi
         }
         // Monaco finalizes the alternative version id after firing content
         // events (notably for undo/redo), so re-check on a microtask.
-        const nextDirty =
-          currentModel.getAlternativeVersionId() !== savedVersionIdRef.current
+        const nextDirty = currentModel.getAlternativeVersionId() !== savedVersionIdRef.current
         if (nextDirty !== dirtyRef.current) {
           dirtyRef.current = nextDirty
           onDirtyChangeRef.current?.(nextDirty)
