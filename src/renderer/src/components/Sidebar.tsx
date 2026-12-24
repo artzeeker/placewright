@@ -41,7 +41,7 @@ export function Sidebar({
           title="Toggle sidebar (Ctrl+B)"
           onClick={onToggleCollapse}
         >
-          P
+          <Icon name="brandMark" size={15} />
         </button>
         <div className="brand__text">
           <div className="brand__name">Placewright</div>
@@ -171,7 +171,7 @@ export function Sidebar({
       </button>
 
       <div className="sidebar__footer">
-        <Icon name="spark" size={13} />
+        <Icon name="brandMark" size={12} />
         <span>Placewright {version ? `v${version}` : ''}</span>
       </div>
     </aside>

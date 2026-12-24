@@ -1,10 +1,10 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
-import 'highlight.js/styles/github-dark-dimmed.css'
-import App from './App'
-import { ErrorBoundary } from './components/ErrorBoundary'
+import './styles/obsidian-tokens.css'
 import './styles.css'
 import './styles/studio-shell-enhancements.css'
+import App from './App'
+import { ErrorBoundary } from './components/ErrorBoundary'
 
 const container = document.getElementById('root')
 if (!container) {

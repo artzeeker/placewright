@@ -80,11 +80,11 @@ const FILE_STATUS_LABELS: Record<GitFileEntry['status'], string> = {
   conflicted: 'Conflicted'
 }
 
-const TABS: Array<{ id: GitTab; label: string; icon: 'git' | 'plug' | 'spark' }> = [
+const TABS: Array<{ id: GitTab; label: string; icon: 'git' | 'plug' | 'globe' }> = [
   { id: 'history', label: 'History', icon: 'git' },
   { id: 'branches', label: 'Branches', icon: 'git' },
   { id: 'remotes', label: 'Remotes', icon: 'plug' },
-  { id: 'github', label: 'GitHub', icon: 'spark' }
+  { id: 'github', label: 'GitHub', icon: 'globe' }
 ]
 
 function errorMessage(error: unknown): string {

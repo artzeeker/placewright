@@ -131,7 +131,7 @@ const AgentMessage = memo(function AgentMessage({
   return (
     <div className="chat-msg chat-msg--agent">
       <div className="chat-msg__avatar" aria-hidden="true">
-        <Icon name="spark" size={14} />
+        <Icon name="cpu" size={13} />
       </div>
       <div className="chat-msg__body">
         <div className="chat-msg__label">{agentName}</div>
@@ -145,7 +145,7 @@ const ThinkingCard = memo(function ThinkingCard({ part }: { part: ThinkingPart }
   return (
     <details className="chat-thinking">
       <summary>
-        <Icon name="spark" size={14} />
+        <Icon name="cpu" size={13} />
         <span>Reasoning</span>
       </summary>
       <div className="chat-thinking__body">{part.text}</div>

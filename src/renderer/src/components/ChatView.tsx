@@ -1927,7 +1927,7 @@ export function ChatView({
       ) : sessions.length === 0 ? (
         <section className="chat-empty card">
           <div className="chat-empty__glyph" aria-hidden="true">
-            <Icon name="spark" size={26} />
+            <Icon name="message" size={22} />
           </div>
           <p className="eyebrow">New conversation</p>
           <h2>Start a chat in {activeProjectLabel}</h2>
@@ -2226,7 +2226,7 @@ export function ChatView({
                   {detail.parts.length === 0 ? (
                     <div className="chat-welcome">
                       <div className="chat-welcome__glyph" aria-hidden="true">
-                        <Icon name="spark" size={24} />
+                        <Icon name="terminal" size={20} />
                       </div>
                       <h3>What are we building?</h3>
                       <p>

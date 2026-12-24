@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import type { AgentDetection, Project } from '@shared/contracts'
+import type { Project } from '@shared/contracts'
 import { Icon } from './Icon'
 import { StatusPill } from './StatusPill'
-import { agentStatusLabel, agentStatusTone, formatRelativeTime } from '../lib/format'
+import { formatRelativeTime } from '../lib/format'
 import { getProjectThumbnail, getStudioCache, subscribeStudioCache } from '../lib/studioCache'
 import '../styles/views-quiet-studio.css'
 
@@ -294,7 +294,6 @@ function CloneRepoDialog({
 interface ProjectsViewProps {
   projects: Project[]
   activeProjectId: string
-  agent: AgentDetection | null
   busyAction: string | null
   onAdd: () => void
   onNewProject: () => void
@@ -304,13 +303,11 @@ interface ProjectsViewProps {
   onRelocateProject?: (project: Project) => void
   onClonedProject?: (project: Project) => void
   onOpenChat: () => void
-  onGoSettings: () => void
 }
 
 export function ProjectsView({
   projects,
   activeProjectId,
-  agent,
   busyAction,
   onAdd,
   onNewProject,
@@ -319,8 +316,7 @@ export function ProjectsView({
   onReveal,
   onRelocateProject,
   onClonedProject,
-  onOpenChat,
-  onGoSettings
+  onOpenChat
 }: ProjectsViewProps) {
   const activeProject = projects.find((project) => project.id === activeProjectId) ?? null
   const adding = busyAction === 'add'
@@ -375,17 +371,12 @@ export function ProjectsView({
       {projects.length === 0 ? (
         <section className="empty-state projects-empty">
           <div className="empty-state__art" aria-hidden="true">
-            <div className="empty-state__tile empty-state__tile--back" />
-            <div className="empty-state__tile empty-state__tile--mid" />
-            <div className="empty-state__tile empty-state__tile--front">
-              <Icon name="folderPlus" size={26} />
-            </div>
+            <Icon name="folderPlus" size={24} />
           </div>
           <p className="eyebrow">No projects yet</p>
           <h2>Start with a project folder</h2>
           <p className="empty-state__copy">
-            Point Placewright at a local Roblox project. It remembers the folder, detects Git, and
-            uses it as the working directory when you chat with an AI agent.
+            Open an existing local Roblox project or scaffold a new Rojo workspace.
           </p>
           <div className="empty-state__actions">
             <button
@@ -394,7 +385,7 @@ export function ProjectsView({
               onClick={() => onNewProject()}
               disabled={busyAction !== null}
             >
-              <Icon name="folderPlus" size={18} />
+              <Icon name="folderPlus" size={17} />
               New project
             </button>
             <button
@@ -403,13 +394,10 @@ export function ProjectsView({
               onClick={() => onAdd()}
               disabled={adding || busyAction !== null}
             >
-              <Icon name="folder" size={18} />
+              <Icon name="folder" size={17} />
               {adding ? 'Opening folder picker…' : 'Add existing folder'}
             </button>
           </div>
-          <p className="empty-state__hint">
-            Nothing is uploaded. Removing a project from Placewright never deletes files on disk.
-          </p>
         </section>
       ) : (
         <div className="projects-layout">
@@ -585,52 +573,14 @@ export function ProjectsView({
             ) : (
               <section className="card side-card side-card--muted">
                 <div className="side-card__glyph" aria-hidden="true">
-                  <Icon name="info" size={20} />
+                  <Icon name="folder" size={18} />
                 </div>
                 <h2>Choose an active project</h2>
                 <p>
-                  Open a project to make it your active workspace. Placewright restores it the next
-                  time you launch the app.
+                  Select a project to make it your active workspace for Chat, Code, Git, and Studio.
                 </p>
               </section>
             )}
-
-            <section className="card side-card">
-              <div className="side-card__agent-head">
-                <div className="side-card__agent-name">
-                  <span className="side-card__agent-icon" aria-hidden="true">
-                    <Icon name="spark" size={16} />
-                  </span>
-                  <span>AI agent</span>
-                </div>
-                <StatusPill tone={agentStatusTone(agent?.status)} dot>
-                  {agentStatusLabel(agent?.status)}
-                </StatusPill>
-              </div>
-              <h2>{agent?.name ?? 'Agent'}</h2>
-              <p className="side-card__copy">
-                {agent?.status === 'ready'
-                  ? 'Installed and ready. Placewright will connect through ACP when you start a chat.'
-                  : 'Placewright connects to an AI agent installed on your PC. Check detection and test ACP from settings.'}
-              </p>
-              <button type="button" className="btn btn--secondary btn--block" onClick={() => onGoSettings()}>
-                Open agent settings
-                <Icon name="arrowRight" size={15} />
-              </button>
-            </section>
-
-            <section className="tip-card">
-              <div className="tip-card__icon" aria-hidden="true">
-                <Icon name="database" size={16} />
-              </div>
-              <div>
-                <strong>Local-first by design</strong>
-                <p>
-                  Project files stay where they are. Placewright only stores paths, settings, and
-                  metadata in a local database.
-                </p>
-              </div>
-            </section>
           </aside>
         </div>
       )}

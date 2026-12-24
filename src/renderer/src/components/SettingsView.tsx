@@ -138,7 +138,7 @@ export function SettingsView({
         <section className="card settings-card settings-card--wide">
           <div className="settings-card__head">
             <div className="settings-card__icon" aria-hidden="true">
-              <Icon name="spark" size={20} />
+              <Icon name="cpu" size={18} />
             </div>
             <div className="settings-card__titles">
               <h2>AI agents</h2>
@@ -197,7 +197,7 @@ export function SettingsView({
         <section className="card settings-card" data-testid="active-agent-details">
           <div className="settings-card__head">
             <div className="settings-card__icon" aria-hidden="true">
-              <Icon name="spark" size={20} />
+              <Icon name="terminal" size={18} />
             </div>
             <div className="settings-card__titles">
               <h2>{activeAgentName}</h2>

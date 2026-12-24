@@ -381,7 +381,7 @@ export function GitHubPanel({
                   className="btn btn--primary btn--small"
                   disabled={busy || !canPublish}
                 >
-                  <Icon name="spark" size={14} />
+                  <Icon name="arrowUp" size={14} />
                   {publishing ? 'Publishing…' : 'Publish to GitHub'}
                 </button>
                 {!gh?.authenticated ? (

@@ -242,8 +242,18 @@ function createWindow(): void {
     minWidth: 1000,
     minHeight: 680,
     show: false,
-    backgroundColor: '#0a0f15',
+    backgroundColor: '#07080a',
     title: 'Placewright',
+    ...(process.platform === 'win32'
+      ? {
+          titleBarStyle: 'hidden' as const,
+          titleBarOverlay: {
+            color: '#07080a',
+            symbolColor: '#a4aab6',
+            height: 44
+          }
+        }
+      : {}),
     ...(existsSync(iconPath) ? { icon: iconPath } : {}),
     webPreferences: {
       preload: path.join(__dirname, '../preload/index.js'),

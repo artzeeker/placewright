@@ -1,0 +1,144 @@
+/* ==========================================================================
+   Placewright — Obsidian Rounded Design Tokens & Syntax Highlighting
+   Single source of truth for palette, concentric radii, elevation, type scale,
+   z-index layering, and highlight.js tokens matching Monaco.
+   ========================================================================== */
+
+:root {
+  color-scheme: dark;
+
+  /* Deeper neutral obsidian surface ladder (zero blue-slate mud) */
+  --bg-void: #07080a;
+  --bg-canvas: #0c0d10;
+  --bg: #0c0d10;
+  --bg-soft: #090a0d;
+  --panel: #121418;
+  --panel-2: #181b21;
+  --panel-hover: #20242c;
+
+  /* Crisp neutral hairlines & subtle physical specular rim */
+  --border-subtle: rgba(255, 255, 255, 0.055);
+  --border: rgba(255, 255, 255, 0.085);
+  --border-strong: rgba(255, 255, 255, 0.15);
+  --rim: inset 0 1px 0 rgba(255, 255, 255, 0.045);
+  --shadow-popover: 0 16px 40px rgba(0, 0, 0, 0.54);
+  --shadow-elevated: 0 24px 64px rgba(0, 0, 0, 0.66);
+
+  /* Ink ladder (strictly monotonic contrast: text > text-soft > muted > faint) */
+  --text: #f2f3f5;
+  --text-soft: #a4aab6;
+  --muted: #707784;
+  --faint: #555c68;
+
+  /* Primary monochrome interactive ink & restrained functional signal colors */
+  --primary-fill: #e5e7eb;
+  --primary-fill-hover: #f3f4f6;
+  --primary-ink: #090a0d;
+
+  --accent: #d89b52;
+  --accent-strong: #e4b273;
+  --accent-soft: rgba(216, 155, 82, 0.11);
+  --blue: #6b9fd4;
+  --success: #46b882;
+  --warning: #d89b52;
+  --danger: #d9656f;
+
+  /* Concentric 5-step rounded geometry scale */
+  --radius-xs: 8px;
+  --radius-sm: 12px;
+  --radius-md: 14px;
+  --radius-lg: 18px;
+  --radius-xl: 24px;
+  --radius-pill: 9999px;
+
+  /* Readable desktop type scale */
+  --text-xs: 11px;
+  --text-sm: 12px;
+  --text-md: 13px;
+  --text-base: 14px;
+  --text-lg: 18px;
+  --text-xl: 22px;
+
+  /* Typography */
+  --font-sans: 'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, sans-serif;
+  --font-display: 'Segoe UI Variable Display', 'Segoe UI', system-ui, -apple-system, sans-serif;
+  --font-mono: 'Cascadia Code', 'Cascadia Mono', Consolas, 'Courier New', monospace;
+
+  /* Elevation / stacking scale */
+  --z-drawer: 80;
+  --z-modal: 900;
+  --z-palette: 1100;
+  --z-confirm: 1200;
+
+  /* Window titlebar metrics */
+  --topbar-height: 44px;
+}
+
+/* ---------- Obsidian highlight.js theme (aligned with Monaco placewright-dark) ---------- */
+
+.hljs {
+  color: #dcdfe6;
+  background: transparent;
+}
+
+.hljs-comment,
+.hljs-quote {
+  color: #626976;
+  font-style: italic;
+}
+
+.hljs-keyword,
+.hljs-selector-tag,
+.hljs-literal,
+.hljs-section,
+.hljs-link {
+  color: #e2aa68;
+}
+
+.hljs-type,
+.hljs-built_in,
+.hljs-class .hljs-title,
+.hljs-title.class_ {
+  color: #7eb6e6;
+}
+
+.hljs-title,
+.hljs-title.function_,
+.hljs-attr,
+.hljs-property {
+  color: #d7dbe3;
+}
+
+.hljs-string,
+.hljs-doctag,
+.hljs-regexp,
+.hljs-template-tag,
+.hljs-addition {
+  color: #82cca2;
+}
+
+.hljs-number,
+.hljs-symbol,
+.hljs-bullet,
+.hljs-meta,
+.hljs-variable.constant_ {
+  color: #d6b66f;
+}
+
+.hljs-variable,
+.hljs-params,
+.hljs-template-variable {
+  color: #c7cdd8;
+}
+
+.hljs-deletion {
+  color: #e5939a;
+}
+
+.hljs-emphasis {
+  font-style: italic;
+}
+
+.hljs-strong {
+  font-weight: 600;
+}

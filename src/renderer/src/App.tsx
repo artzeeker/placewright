@@ -802,7 +802,6 @@ export default function App() {
             <ProjectsView
               projects={projects}
               activeProjectId={activeProjectId}
-              agent={activeAgent}
               busyAction={busyAction}
               onAdd={() => void handleAddProject()}
               onNewProject={() => setScaffoldOpen(true)}
@@ -812,7 +811,6 @@ export default function App() {
               onRelocateProject={(project) => void handleRelocateProject(project)}
               onClonedProject={(project) => void handleClonedProject(project)}
               onOpenChat={() => void handleNavigate('chat')}
-              onGoSettings={() => void handleNavigate('settings')}
             />
           </ErrorBoundary>
         ) : view === 'code' ? (
