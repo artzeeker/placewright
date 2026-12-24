@@ -97,6 +97,9 @@ export function toolStatusLabel(status: string): string {
       return 'Completed'
     case 'failed':
       return 'Failed'
+    case 'cancelled':
+    case 'canceled':
+      return 'Cancelled'
     default:
       return status || 'Pending'
   }
@@ -110,6 +113,9 @@ export function toolStatusTone(status: string): Tone {
       return 'success'
     case 'failed':
       return 'danger'
+    case 'cancelled':
+    case 'canceled':
+      return 'neutral'
     case 'pending':
     default:
       return 'neutral'
