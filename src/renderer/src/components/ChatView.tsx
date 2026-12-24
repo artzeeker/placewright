@@ -12,6 +12,7 @@ import { agentDisplayName, isAgentId } from '@shared/contracts'
 import { ChatComposer, getChatDraft } from './ChatComposer'
 import type { DraftOverride } from './ChatComposer'
 import { ChatTimeline } from './ChatTimeline'
+import { StudioDrawer } from './StudioDrawer'
 import { useConfirmDialog } from './ConfirmDialog'
 import { Icon } from './Icon'
 import { StatusPill } from './StatusPill'
@@ -164,6 +165,36 @@ const SUGGESTIONS = [
   'Review this folder for Roblox best practices'
 ]
 
+const STUDIO_DRAWER_STORAGE_KEY = 'placewright:chat-studio-drawer'
+
+const PROMPT_STARTERS = [
+  {
+    label: 'Double-jump physics',
+    prompt:
+      'Add responsive double-jump physics with coyote time and put tunable settings in a shared config module.'
+  },
+  {
+    label: 'Coin shop UI',
+    prompt:
+      'Create a clean Coin Shop ScreenGui with a speed boost upgrade and server-side purchase validation.'
+  },
+  {
+    label: 'Checkpoint save',
+    prompt:
+      'Implement an obby checkpoint system that tracks stage progress and saves player stages safely.'
+  },
+  {
+    label: 'Fix Studio errors',
+    prompt:
+      'Inspect the project scripts for runtime bugs or Luau type issues and explain any fixes before changing unrelated code.'
+  },
+  {
+    label: 'Review Luau structure',
+    prompt:
+      'Review the current Luau project layout and suggest the cleanest next gameplay module to add.'
+  }
+] as const
+
 // Preserved across ChatView mounts (Code/Git/Studio navigation) so returning to
 // Chat restores the previously selected conversation for each project.
 const selectedSessionByProject = new Map<string, string>()
@@ -198,6 +229,13 @@ export function ChatView({
   const [guidanceLoaded, setGuidanceLoaded] = useState(false)
   const [guidanceOpen, setGuidanceOpen] = useState(false)
   const [guidanceError, setGuidanceError] = useState<string | null>(null)
+  const [studioDrawerOpen, setStudioDrawerOpen] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem(STUDIO_DRAWER_STORAGE_KEY) === 'true'
+    } catch {
+      return false
+    }
+  })
   const { confirm, dialog: confirmDialog } = useConfirmDialog()
 
   const selectedRef = useRef<string | null>(null)
@@ -262,6 +300,14 @@ export function ChatView({
   useEffect(() => {
     restartingRef.current = restarting
   }, [restarting])
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(STUDIO_DRAWER_STORAGE_KEY, studioDrawerOpen ? 'true' : 'false')
+    } catch {
+      // Local storage can be unavailable in hardened environments.
+    }
+  }, [studioDrawerOpen])
 
   const clearBufferedDeltas = useCallback(() => {
     if (rafRef.current !== null) {
@@ -345,7 +391,7 @@ export function ChatView({
           const nextId =
             saved && result.value.some((session) => session.id === saved)
               ? saved
-              : result.value[0]?.id ?? null
+              : (result.value[0]?.id ?? null)
           if (nextId) {
             selectedRef.current = nextId
             selectedSessionByProject.set(projectId, nextId)
@@ -396,7 +442,8 @@ export function ChatView({
       const buffered = pendingEventsRef.current
       pendingEventsRef.current = []
       if (current && current.id === sessionId) {
-        const merged = buffered.length > 0 ? replayBufferedEvents(current, buffered, sessionId) : current
+        const merged =
+          buffered.length > 0 ? replayBufferedEvents(current, buffered, sessionId) : current
         detailRef.current = merged
         setDetail(merged)
       }
@@ -614,10 +661,10 @@ export function ChatView({
   const activeProjectLabel = useMemo(() => activeProject?.name ?? '', [activeProject?.name])
   const activeAgentName = agent?.name ?? agentDisplayName(activeAgentId)
   const sessionAgent = detail
-    ? agents.find((candidate) => candidate.id === detail.agentId) ?? null
+    ? (agents.find((candidate) => candidate.id === detail.agentId) ?? null)
     : null
   const sessionAgentName = detail
-    ? sessionAgent?.name ?? agentDisplayName(detail.agentId)
+    ? (sessionAgent?.name ?? agentDisplayName(detail.agentId))
     : activeAgentName
   const agentOptions = agents.length > 0 ? agents : agent ? [agent] : []
   const guidanceBadge = !guidanceLoaded ? '…' : guidance ? 'AGENTS.md' : 'No AGENTS.md'
@@ -625,8 +672,7 @@ export function ChatView({
   function handleTimelineScroll(): void {
     const element = timelineRef.current
     if (!element) return
-    stickToBottomRef.current =
-      element.scrollHeight - element.scrollTop - element.clientHeight < 96
+    stickToBottomRef.current = element.scrollHeight - element.scrollTop - element.clientHeight < 96
   }
 
   async function handleNewChat(): Promise<void> {
@@ -805,11 +851,7 @@ export function ChatView({
   )
 
   const handleChangeAction = useCallback(
-    async (
-      part: ChangesPart,
-      action: 'accept' | 'revert',
-      path: string | null
-    ): Promise<void> => {
+    async (part: ChangesPart, action: 'accept' | 'revert', path: string | null): Promise<void> => {
       const current = detailRef.current
       if (!current || changeActionRef.current) {
         return
@@ -1077,6 +1119,29 @@ export function ChatView({
 
   const handleDismissError = useCallback(() => setComposerError(null), [])
 
+  const handleToggleStudioDrawer = useCallback(() => {
+    setStudioDrawerOpen((open) => !open)
+  }, [])
+
+  const handleCloseStudioDrawer = useCallback(() => {
+    setStudioDrawerOpen(false)
+  }, [])
+
+  const handleInsertPrompt = useCallback((text: string) => {
+    const sessionId = selectedRef.current
+    const existing = sessionId ? getChatDraft(sessionId) : ''
+    const trimmed = existing.trimEnd()
+    const next = trimmed.length > 0 ? `${trimmed}\n\n${text}` : text
+    draftNonceRef.current += 1
+    setDraftOverride({ text: next, nonce: draftNonceRef.current })
+  }, [])
+
+  function handleOpenGuidance(): void {
+    if (guidance) {
+      setGuidanceOpen(true)
+    }
+  }
+
   function handleUseSuggestion(suggestion: string): void {
     draftNonceRef.current += 1
     setDraftOverride({ text: suggestion, nonce: draftNonceRef.current })
@@ -1088,8 +1153,7 @@ export function ChatView({
     }
     const sessionId = selectedRef.current
     const existing = sessionId ? getChatDraft(sessionId) : ''
-    const next =
-      existing.trim().length > 0 ? `${guidance.trimEnd()}\n\n${existing}` : guidance
+    const next = existing.trim().length > 0 ? `${guidance.trimEnd()}\n\n${existing}` : guidance
     draftNonceRef.current += 1
     setDraftOverride({ text: next, nonce: draftNonceRef.current })
   }
@@ -1135,7 +1199,7 @@ export function ChatView({
               </div>
             </div>
           ) : null}
-          {activeProject && activeProject.exists ? (
+          {activeProject && activeProject.exists && sessions.length > 0 ? (
             <button
               type="button"
               className={`btn btn--secondary btn--small chat-guidance-toggle ${
@@ -1152,11 +1216,25 @@ export function ChatView({
             >
               <Icon name="file" size={15} />
               <span>Guidance</span>
-              <span
-                className={`chat-guidance-toggle__badge ${guidance ? 'is-present' : ''}`}
-              >
+              <span className={`chat-guidance-toggle__badge ${guidance ? 'is-present' : ''}`}>
                 {guidanceBadge}
               </span>
+            </button>
+          ) : null}
+          {activeProject && activeProject.exists ? (
+            <button
+              type="button"
+              className={`btn btn--secondary btn--small chat-studio-toggle ${
+                studioDrawerOpen ? 'is-active' : ''
+              }`}
+              data-testid="toggle-studio-drawer"
+              aria-pressed={studioDrawerOpen}
+              aria-controls="chat-studio-drawer"
+              title={studioDrawerOpen ? 'Hide Studio drawer' : 'Open Studio drawer'}
+              onClick={handleToggleStudioDrawer}
+            >
+              <Icon name="panelRight" size={15} />
+              <span>Studio</span>
             </button>
           ) : null}
           <button
@@ -1247,8 +1325,8 @@ export function ChatView({
           <p className="eyebrow">No active project</p>
           <h2>Open a project to start chatting</h2>
           <p>
-            Chats are tied to a project folder so the agent works in the right place. Open or add
-            a project, then come back to start a conversation.
+            Chats are tied to a project folder so the agent works in the right place. Open or add a
+            project, then come back to start a conversation.
           </p>
           <button type="button" className="btn btn--primary" onClick={onGoProjects}>
             <Icon name="folder" size={16} />
@@ -1310,7 +1388,7 @@ export function ChatView({
           </div>
         </section>
       ) : (
-        <div className="chat-layout">
+        <div className={`chat-layout ${studioDrawerOpen ? 'has-studio-drawer' : ''}`}>
           <aside className="chat-sessions card" aria-label="Chat sessions">
             <div className="chat-sessions__head">
               <span>Chats</span>
@@ -1476,16 +1554,41 @@ export function ChatView({
                       onChangeAction={handleChangeAction}
                       onEditMessage={handleEditMessage}
                       onRetryMessage={handleRetryMessage}
+                      projectId={activeProject?.id ?? null}
                     />
                   )}
                 </div>
+
+                {detail.parts.length === 0 ? (
+                  <div
+                    className="chat-starters"
+                    data-testid="prompt-starters"
+                    aria-label="Prompt starters"
+                  >
+                    <span className="chat-starters__label">Try</span>
+                    {PROMPT_STARTERS.map((starter) => (
+                      <button
+                        key={starter.label}
+                        type="button"
+                        className="chat-starter"
+                        title={starter.prompt}
+                        disabled={!canUseProject || detail.state !== 'ready'}
+                        onClick={() => handleInsertPrompt(starter.prompt)}
+                      >
+                        {starter.label}
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
 
                 <ChatComposer
                   key={detail.id}
                   sessionId={detail.id}
                   state={detail.state}
                   agentName={sessionAgentName}
+                  projectId={activeProject?.id ?? null}
                   projectPath={activeProject?.exists ? activeProject.path : null}
+                  guidance={guidance}
                   sending={sending}
                   stopping={stopping}
                   error={composerError}
@@ -1511,6 +1614,16 @@ export function ChatView({
               </div>
             )}
           </section>
+
+          {studioDrawerOpen ? (
+            <StudioDrawer
+              project={activeProject}
+              guidance={guidance}
+              onClose={handleCloseStudioDrawer}
+              onInsertPrompt={handleInsertPrompt}
+              onOpenGuidance={handleOpenGuidance}
+            />
+          ) : null}
         </div>
       )}
       {confirmDialog}

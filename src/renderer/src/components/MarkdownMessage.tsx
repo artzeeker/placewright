@@ -34,7 +34,10 @@ function extractText(node: ReactNode): string {
 
 function extractLanguage(children: ReactNode): string {
   for (const child of Children.toArray(children)) {
-    if (isValidElement<{ className?: string }>(child) && typeof child.props.className === 'string') {
+    if (
+      isValidElement<{ className?: string }>(child) &&
+      typeof child.props.className === 'string'
+    ) {
       const match = /\blanguage-([\w+-]+)/.exec(child.props.className)
       if (match) {
         return match[1]
@@ -147,12 +150,14 @@ function CodeBlockPre({ children }: ComponentPropsWithoutRef<'pre'> & ExtraProps
         <button
           type="button"
           className={`code-block__copy ${copied ? 'is-copied' : ''}`}
+          aria-label={copied ? 'Code copied' : 'Copy code'}
+          title={copied ? 'Copied to clipboard' : 'Copy code to clipboard'}
           onClick={() => void handleCopy()}
         >
           {copied ? 'Copied' : 'Copy'}
         </button>
       </div>
-      <pre>{children}</pre>
+      <pre className={language ? `language-${language}` : undefined}>{children}</pre>
     </div>
   )
 }

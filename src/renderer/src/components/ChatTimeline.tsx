@@ -1,4 +1,4 @@
-import { memo, useState } from 'react'
+import { memo, useEffect, useRef, useState } from 'react'
 import type {
   AgentMessagePart,
   ChangeFileEntry,
@@ -6,6 +6,7 @@ import type {
   ChatSessionState,
   ErrorPart,
   PermissionPart,
+  StudioCockpitStatus,
   ThinkingPart,
   TimelinePart,
   ToolCallPart,
@@ -14,6 +15,12 @@ import type {
 import { Icon } from './Icon'
 import { MarkdownMessage } from './MarkdownMessage'
 import { StatusPill } from './StatusPill'
+import {
+  getStudioCache,
+  patchStudioCache,
+  subscribeStudioCache,
+  type StudioProjectCache
+} from '../lib/studioCache'
 import {
   changeDecisionLabel,
   changeDecisionTone,
@@ -30,19 +37,26 @@ interface ChatTimelineProps {
   parts: TimelinePart[]
   agentName: string
   projectPath: string | null
+  projectId: string | null
   sessionState: ChatSessionState
   pendingPermissionId: string | null
   onRespondPermission: (permissionId: string, optionId: string | null) => void
   changesLocked: boolean
   changeBusy: boolean
   changeErrors: Record<string, string>
-  onChangeAction: (
-    part: ChangesPart,
-    action: 'accept' | 'revert',
-    path: string | null
-  ) => void
+  onChangeAction: (part: ChangesPart, action: 'accept' | 'revert', path: string | null) => void
   onEditMessage: (text: string) => void
   onRetryMessage: (text: string) => void
+}
+
+function mergeStudioStatus(projectId: string, status: StudioCockpitStatus): void {
+  const current = getStudioCache(projectId)
+  const selectedStudioId =
+    current.selectedStudioId &&
+    status.studios.some((studio) => studio.id === current.selectedStudioId)
+      ? current.selectedStudioId
+      : (status.studios[0]?.id ?? null)
+  patchStudioCache(projectId, { status, selectedStudioId })
 }
 
 interface PermissionScopeBadge {
@@ -161,9 +175,7 @@ const ToolCallCard = memo(function ToolCallCard({ part }: { part: ToolCallPart }
             ) : null}
           </div>
         </div>
-        <StatusPill tone={toolStatusTone(part.status)}>
-          {toolStatusLabel(part.status)}
-        </StatusPill>
+        <StatusPill tone={toolStatusTone(part.status)}>{toolStatusLabel(part.status)}</StatusPill>
       </div>
 
       {hasDetails ? (
@@ -221,7 +233,10 @@ const PermissionCard = memo(function PermissionCard({
     <div className={`chat-permission ${pending ? 'is-pending' : ''}`}>
       <div className="chat-permission__head">
         <div className="chat-permission__icon" aria-hidden="true">
-          <Icon name={pending ? 'shield' : part.decision === 'allow' ? 'check' : 'alert'} size={17} />
+          <Icon
+            name={pending ? 'shield' : part.decision === 'allow' ? 'check' : 'alert'}
+            size={17}
+          />
         </div>
         <div className="chat-permission__titles">
           <div className="chat-permission__eyebrow">
@@ -412,17 +427,21 @@ const ChangesCard = memo(function ChangesCard({
   locked,
   busy,
   error,
-  onChangeAction
+  onChangeAction,
+  studioReady,
+  studioPlaying,
+  playtestBusy,
+  onRunPlaytest
 }: {
   part: ChangesPart
   locked: boolean
   busy: boolean
   error: string | undefined
-  onChangeAction: (
-    part: ChangesPart,
-    action: 'accept' | 'revert',
-    path: string | null
-  ) => void
+  onChangeAction: (part: ChangesPart, action: 'accept' | 'revert', path: string | null) => void
+  studioReady: boolean
+  studioPlaying: boolean
+  playtestBusy: boolean
+  onRunPlaytest: () => void
 }) {
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set())
   const pendingCount = part.files.filter((file) => file.decision === 'pending').length
@@ -448,7 +467,15 @@ const ChangesCard = memo(function ChangesCard({
           <Icon name="file" size={17} />
         </div>
         <div className="chat-changes__titles">
-          <div className="chat-changes__eyebrow">Changes in this turn</div>
+          <div className="chat-changes__eyebrow">
+            <span
+              className={`chat-changes__dot ${
+                pendingCount > 0 ? 'chat-changes__dot--pending' : 'chat-changes__dot--accepted'
+              }`}
+              aria-hidden="true"
+            />
+            Changes in this turn
+          </div>
           <div className="chat-changes__title">
             {part.files.length} file{part.files.length === 1 ? '' : 's'} changed
           </div>
@@ -458,26 +485,45 @@ const ChangesCard = memo(function ChangesCard({
             <span>{pendingCount > 0 ? `${pendingCount} pending review` : 'All reviewed'}</span>
           </div>
         </div>
-        {pendingCount > 0 ? (
-          <div className="chat-changes__bulk">
+        <div className="chat-changes__actions">
+          {studioReady ? (
             <button
               type="button"
-              className="btn btn--small btn--primary-soft"
-              disabled={locked || busy}
-              onClick={() => onChangeAction(part, 'accept', null)}
+              className="btn btn--ghost btn--small chat-changes__playtest"
+              data-testid="changes-run-playtest"
+              disabled={playtestBusy}
+              title={
+                studioPlaying
+                  ? 'Stop the playtest running in Roblox Studio'
+                  : 'Run a playtest in Roblox Studio to try these changes'
+              }
+              onClick={onRunPlaytest}
             >
-              Accept all
+              <Icon name={studioPlaying ? 'stop' : 'play'} size={13} />
+              {playtestBusy ? 'Working…' : studioPlaying ? 'Stop Playtest' : 'Run Playtest'}
             </button>
-            <button
-              type="button"
-              className="btn btn--small btn--danger-soft"
-              disabled={locked || busy}
-              onClick={() => onChangeAction(part, 'revert', null)}
-            >
-              Revert all
-            </button>
-          </div>
-        ) : null}
+          ) : null}
+          {pendingCount > 0 ? (
+            <div className="chat-changes__bulk">
+              <button
+                type="button"
+                className="btn btn--small btn--primary"
+                disabled={locked || busy}
+                onClick={() => onChangeAction(part, 'accept', null)}
+              >
+                Accept all
+              </button>
+              <button
+                type="button"
+                className="btn btn--small btn--secondary"
+                disabled={locked || busy}
+                onClick={() => onChangeAction(part, 'revert', null)}
+              >
+                Revert all
+              </button>
+            </div>
+          ) : null}
+        </div>
       </div>
 
       {error ? (
@@ -542,7 +588,7 @@ const ChangesCard = memo(function ChangesCard({
                       </button>
                       <button
                         type="button"
-                        className="btn btn--danger-soft btn--small"
+                        className="btn btn--ghost btn--small change-file__revert"
                         disabled={locked || busy}
                         onClick={() => onChangeAction(part, 'revert', file.path)}
                       >
@@ -571,6 +617,7 @@ export const ChatTimeline = memo(function ChatTimeline({
   parts,
   agentName,
   projectPath,
+  projectId,
   sessionState,
   pendingPermissionId,
   onRespondPermission,
@@ -581,6 +628,82 @@ export const ChatTimeline = memo(function ChatTimeline({
   onEditMessage,
   onRetryMessage
 }: ChatTimelineProps) {
+  const [cacheState, setCacheState] = useState<{
+    projectId: string
+    cache: StudioProjectCache | null
+  }>(() => ({
+    projectId: projectId ?? '',
+    cache: projectId ? getStudioCache(projectId) : null
+  }))
+  const [playtestBusy, setPlaytestBusy] = useState(false)
+  const playtestBusyRef = useRef(false)
+  const projectIdRef = useRef(projectId)
+  projectIdRef.current = projectId
+
+  useEffect(() => {
+    const id = projectId ?? ''
+    playtestBusyRef.current = false
+    setPlaytestBusy(false)
+    if (!id) {
+      setCacheState({ projectId: '', cache: null })
+      return
+    }
+    setCacheState({ projectId: id, cache: getStudioCache(id) })
+    return subscribeStudioCache((changedProjectId) => {
+      if (changedProjectId === id) {
+        setCacheState({ projectId: id, cache: getStudioCache(id) })
+      }
+    })
+  }, [projectId])
+
+  const studioCache =
+    cacheState.projectId === (projectId ?? '')
+      ? cacheState.cache
+      : projectId
+        ? getStudioCache(projectId)
+        : null
+  const studioStatus = studioCache?.status ?? null
+  const activeStudio = studioStatus
+    ? (studioStatus.studios.find((studio) => studio.id === studioCache?.selectedStudioId) ??
+      studioStatus.studios[0] ??
+      null)
+    : null
+  const studioReady = Boolean(
+    studioStatus &&
+    studioStatus.mcp.state === 'connected' &&
+    studioStatus.mcp.supported &&
+    activeStudio
+  )
+  const studioPlaying = Boolean(activeStudio?.isPlaying)
+
+  async function handleRunPlaytest(): Promise<void> {
+    const targetProjectId = projectId
+    if (!targetProjectId || !activeStudio || !studioReady || playtestBusyRef.current) {
+      return
+    }
+    const targetStudioId = activeStudio.id
+    const isStart = !activeStudio.isPlaying
+    playtestBusyRef.current = true
+    setPlaytestBusy(true)
+    try {
+      const result = await window.placewright.studio.setPlay(
+        targetProjectId,
+        targetStudioId,
+        isStart
+      )
+      if (result.ok && projectIdRef.current === targetProjectId) {
+        mergeStudioStatus(targetProjectId, result.value)
+      }
+    } catch {
+      // The Studio cockpit surfaces action failures.
+    } finally {
+      playtestBusyRef.current = false
+      if (projectIdRef.current === targetProjectId) {
+        setPlaytestBusy(false)
+      }
+    }
+  }
+
   const canRetryMessage = sessionState === 'ready' || sessionState === 'error'
   let lastUserText: string | null = null
 
@@ -634,6 +757,10 @@ export const ChatTimeline = memo(function ChatTimeline({
                 busy={changeBusy}
                 error={changeErrors[part.id]}
                 onChangeAction={onChangeAction}
+                studioReady={studioReady}
+                studioPlaying={studioPlaying}
+                playtestBusy={playtestBusy}
+                onRunPlaytest={() => void handleRunPlaytest()}
               />
             )
           default:
