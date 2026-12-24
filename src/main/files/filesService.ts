@@ -1,10 +1,13 @@
 import { randomUUID } from 'node:crypto'
 import {
+  chmod,
   lstat,
+  mkdir,
+  open,
   readdir,
-  readFile,
   realpath,
   rename,
+  rm,
   stat,
   unlink,
   writeFile
@@ -23,15 +26,150 @@ const MAX_EDITOR_BYTES = 2 * 1024 * 1024
 const MAX_TREE_NODES = 8000
 const MAX_TREE_DEPTH = 24
 const EXCLUDED_DIRECTORIES = new Set(['.git', 'node_modules'])
+const LIST_EXCLUDED_DIRECTORIES = new Set([
+  '.git',
+  'node_modules',
+  'packages',
+  'serverpackages',
+  'devpackages',
+  'build',
+  'dist',
+  'out',
+  '.rokit'
+])
+const WINDOWS_INVALID_SEGMENT_CHARS = /[<>:"|?*\u0000-\u001f]/
+
+// `fs.promises.realpath` already matches the native semantics on modern Node,
+// but some Node versions expose the explicit native variant. Prefer it when
+// available and fall back to the promise API otherwise.
+const realpathNative: typeof realpath =
+  (realpath as unknown as { native?: typeof realpath }).native ?? realpath
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}
+
+function isErrno(error: unknown, code: string): boolean {
+  return Boolean(
+    error &&
+      typeof error === 'object' &&
+      'code' in error &&
+      (error as NodeJS.ErrnoException).code === code
+  )
+}
+
+function normalizeForComparison(value: string): string {
+  const resolved = path.resolve(value)
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved
+}
 
 function isWithin(root: string, target: string): boolean {
-  const relative = path.relative(root, target)
+  const relative = path.relative(
+    normalizeForComparison(root),
+    normalizeForComparison(target)
+  )
   return (
     relative !== '' &&
     relative !== '..' &&
     !relative.startsWith(`..${path.sep}`) &&
     !path.isAbsolute(relative)
   )
+}
+
+function isWithinOrEqual(root: string, target: string): boolean {
+  return (
+    normalizeForComparison(root) === normalizeForComparison(target) ||
+    isWithin(root, target)
+  )
+}
+
+function assertNotExcludedRelative(root: string, target: string): void {
+  const relative = path.relative(root, target)
+  const segments = relative.split(/[\\/]+/).filter(Boolean)
+  if (segments.some((segment) => EXCLUDED_DIRECTORIES.has(segment.toLowerCase()))) {
+    throw new Error('Files inside .git or node_modules are not available in the editor.')
+  }
+}
+
+function validateRelativePath(relativePath: string): string[] {
+  if (typeof relativePath !== 'string' || relativePath.trim() === '') {
+    throw new Error('File path is required.')
+  }
+  if (relativePath.length > 1024 || relativePath.includes('\0')) {
+    throw new Error('File path is invalid.')
+  }
+
+  const normalized = relativePath.replace(/\\/g, '/')
+  const segments = normalized.split('/')
+  if (
+    segments.some(
+      (segment) => segment === '' || segment === '.' || segment === '..'
+    )
+  ) {
+    throw new Error('File path must be relative to the project folder.')
+  }
+  if (process.platform === 'win32') {
+    if (segments.some((segment) => WINDOWS_INVALID_SEGMENT_CHARS.test(segment))) {
+      throw new Error('File path contains characters that are not allowed on Windows.')
+    }
+    if (segments.some((segment) => /[ .]$/.test(segment))) {
+      throw new Error('File path segments cannot end with a period or space on Windows.')
+    }
+  }
+  if (segments.some((segment) => EXCLUDED_DIRECTORIES.has(segment.toLowerCase()))) {
+    throw new Error('Files inside .git or node_modules are not available in the editor.')
+  }
+  return segments
+}
+
+async function assertNoSymlinkAncestors(root: string, target: string): Promise<void> {
+  const parent = path.dirname(target)
+  const relative = path.relative(root, parent)
+  if (!relative) {
+    return
+  }
+  if (
+    relative === '..' ||
+    relative.startsWith(`..${path.sep}`) ||
+    path.isAbsolute(relative)
+  ) {
+    throw new Error('File path must stay inside the project folder.')
+  }
+
+  let current = root
+  for (const segment of relative.split(path.sep)) {
+    if (!segment) {
+      continue
+    }
+    current = path.join(current, segment)
+    let info
+    try {
+      info = await lstat(current)
+    } catch {
+      throw new Error(`Path not found: ${relative}`)
+    }
+    if (info.isSymbolicLink()) {
+      throw new Error('Symbolic links and junctions cannot be opened in the editor.')
+    }
+    if (!info.isDirectory()) {
+      throw new Error('Path is not a directory.')
+    }
+  }
+}
+
+interface ResolvedEntry {
+  root: string
+  target: string
+  relativePath: string
+  segments: string[]
+  isDirectory: boolean
+}
+
+interface ResolvedTarget {
+  root: string
+  target: string
+  relativePath: string
+  segments: string[]
 }
 
 export class FilesService {
@@ -41,7 +179,7 @@ export class FilesService {
     const project = this.requireProject(projectId)
     let root: string
     try {
-      root = await realpath(project.path)
+      root = await realpathNative(project.path)
     } catch {
       throw new Error(`Project folder not found: ${project.path}`)
     }
@@ -94,7 +232,7 @@ export class FilesService {
           ? `${relativeDirectory}/${entry.name}`
           : entry.name
         if (entry.isDirectory()) {
-          if (EXCLUDED_DIRECTORIES.has(entry.name)) {
+          if (LIST_EXCLUDED_DIRECTORIES.has(entry.name.toLowerCase())) {
             continue
           }
           nodeCount += 1
@@ -134,50 +272,73 @@ export class FilesService {
     const project = this.requireProject(projectId)
     const resolved = await this.resolveExistingFile(project, relativePath)
 
-    let fileStat
+    let handle
     try {
-      fileStat = await lstat(resolved.target)
-    } catch {
-      throw new Error(`File not found: ${resolved.relativePath}`)
-    }
-    if (fileStat.size > MAX_EDITOR_BYTES) {
-      throw new Error('File is too large for the editor (max 2 MB).')
-    }
-
-    let buffer: Buffer
-    try {
-      buffer = await readFile(resolved.target)
+      handle = await open(resolved.target, 'r')
     } catch (error) {
       throw new Error(
-        `Could not read ${resolved.relativePath}: ${error instanceof Error ? error.message : String(error)}`
+        `Could not read ${resolved.relativePath}: ${errorMessage(error)}`
       )
     }
-    if (buffer.byteLength > MAX_EDITOR_BYTES) {
-      throw new Error('File is too large for the editor (max 2 MB).')
-    }
-    if (buffer.includes(0)) {
-      throw new Error('File appears to be binary and cannot be opened in the text editor.')
-    }
 
-    let content: string
     try {
-      content = new TextDecoder('utf-8', { fatal: true }).decode(buffer)
-    } catch {
-      throw new Error('File is not valid UTF-8 text.')
-    }
+      const fileStat = await handle.stat()
+      if (!fileStat.isFile()) {
+        throw new Error('Path is not a regular file.')
+      }
+      if (fileStat.size > MAX_EDITOR_BYTES) {
+        throw new Error('File is too large for the editor (max 2 MB).')
+      }
 
-    return {
-      path: resolved.relativePath,
-      content,
-      size: buffer.byteLength,
-      modifiedAt: fileStat.mtime.toISOString()
+      const buffer = Buffer.alloc(MAX_EDITOR_BYTES + 1)
+      let total = 0
+      while (total < buffer.length) {
+        const { bytesRead } = await handle.read(
+          buffer,
+          total,
+          buffer.length - total,
+          total
+        )
+        if (bytesRead === 0) {
+          break
+        }
+        total += bytesRead
+      }
+      if (total > MAX_EDITOR_BYTES) {
+        throw new Error('File is too large for the editor (max 2 MB).')
+      }
+
+      const data = buffer.subarray(0, total)
+      if (data.includes(0)) {
+        throw new Error('File appears to be binary and cannot be opened in the text editor.')
+      }
+
+      let content: string
+      try {
+        content = new TextDecoder('utf-8', {
+          fatal: true,
+          ignoreBOM: true
+        }).decode(data)
+      } catch {
+        throw new Error('File is not valid UTF-8 text.')
+      }
+
+      return {
+        path: resolved.relativePath,
+        content,
+        size: total,
+        modifiedAt: fileStat.mtime.toISOString()
+      }
+    } finally {
+      await handle.close().catch(() => undefined)
     }
   }
 
   async write(
     projectId: string,
     relativePath: string,
-    content: string
+    content: string,
+    options: { expectedModifiedAt?: string } = {}
   ): Promise<SavedFile> {
     if (typeof content !== 'string') {
       throw new Error('File content must be a string.')
@@ -191,18 +352,52 @@ export class FilesService {
 
     const project = this.requireProject(projectId)
     const resolved = await this.resolveExistingFile(project, relativePath)
-    const tempPath = path.join(
-      path.dirname(resolved.target),
-      `.placewright-save-${randomUUID()}.tmp`
-    )
+
+    let currentStat
+    try {
+      currentStat = await lstat(resolved.target)
+    } catch {
+      throw new Error(`File not found: ${resolved.relativePath}`)
+    }
+    if (currentStat.isSymbolicLink()) {
+      throw new Error('Symbolic links cannot be opened in the editor.')
+    }
+    if (!currentStat.isFile()) {
+      throw new Error('Path is not a regular file.')
+    }
+    if (
+      typeof options.expectedModifiedAt === 'string' &&
+      currentStat.mtime.toISOString() !== options.expectedModifiedAt
+    ) {
+      throw new Error(
+        'File changed on disk since it was opened. Reload before saving.'
+      )
+    }
+
+    const parentDir = path.dirname(resolved.target)
+    await this.assertDirectoryWithinRoot(resolved.root, parentDir)
+
+    const tempPath = path.join(parentDir, `.placewright-save-${randomUUID()}.tmp`)
+    const mode =
+      process.platform === 'win32' ? undefined : currentStat.mode & 0o777
 
     try {
-      await writeFile(tempPath, content, { encoding: 'utf8', flag: 'wx' })
+      await writeFile(tempPath, content, {
+        encoding: 'utf8',
+        flag: 'wx',
+        ...(mode !== undefined ? { mode } : {})
+      })
+      if (mode !== undefined) {
+        await chmod(tempPath, mode).catch(() => undefined)
+      }
+      // Re-check right before the rename in case an ancestor was swapped for a
+      // junction/symlink while the temp file was being written.
+      await this.assertDirectoryWithinRoot(resolved.root, parentDir)
       await rename(tempPath, resolved.target)
     } catch (error) {
       await unlink(tempPath).catch(() => undefined)
       throw new Error(
-        `Could not save ${resolved.relativePath}: ${error instanceof Error ? error.message : String(error)}`
+        `Could not save ${resolved.relativePath}: ${errorMessage(error)}`
       )
     }
 
@@ -211,6 +406,150 @@ export class FilesService {
       path: resolved.relativePath,
       size: savedStat.size,
       modifiedAt: savedStat.mtime.toISOString()
+    }
+  }
+
+  async createFile(
+    projectId: string,
+    relativePath: string,
+    content = ''
+  ): Promise<SavedFile> {
+    if (typeof content !== 'string') {
+      throw new Error('File content must be a string.')
+    }
+    if (content.includes('\0')) {
+      throw new Error('File content contains invalid characters.')
+    }
+    if (Buffer.byteLength(content, 'utf8') > MAX_EDITOR_BYTES) {
+      throw new Error('File is too large for the editor (max 2 MB).')
+    }
+
+    const project = this.requireProject(projectId)
+    const resolved = await this.resolveProjectRelative(project, relativePath)
+    const parentSegments = resolved.segments.slice(0, -1)
+    if (parentSegments.length > 0) {
+      await this.ensureDirectoryChain(resolved.root, parentSegments, true)
+    }
+    await this.assertDirectoryWithinRoot(
+      resolved.root,
+      path.dirname(resolved.target)
+    )
+
+    let exists = true
+    try {
+      await lstat(resolved.target)
+    } catch (error) {
+      if (isErrno(error, 'ENOENT')) {
+        exists = false
+      } else {
+        throw new Error(
+          `Could not inspect ${resolved.relativePath}: ${errorMessage(error)}`
+        )
+      }
+    }
+    if (exists) {
+      throw new Error(`Path already exists: ${resolved.relativePath}`)
+    }
+
+    try {
+      await writeFile(resolved.target, content, { encoding: 'utf8', flag: 'wx' })
+    } catch (error) {
+      if (isErrno(error, 'EEXIST')) {
+        throw new Error(`Path already exists: ${resolved.relativePath}`)
+      }
+      throw new Error(
+        `Could not create ${resolved.relativePath}: ${errorMessage(error)}`
+      )
+    }
+
+    const savedStat = await lstat(resolved.target)
+    return {
+      path: resolved.relativePath,
+      size: savedStat.size,
+      modifiedAt: savedStat.mtime.toISOString()
+    }
+  }
+
+  async createDirectory(projectId: string, relativePath: string): Promise<FileNode> {
+    const project = this.requireProject(projectId)
+    const resolved = await this.resolveProjectRelative(project, relativePath)
+    await this.ensureDirectoryChain(resolved.root, resolved.segments, false)
+    return {
+      name: path.basename(resolved.target),
+      path: resolved.relativePath,
+      kind: 'directory',
+      children: []
+    }
+  }
+
+  async renamePath(
+    projectId: string,
+    oldRelativePath: string,
+    newRelativePath: string
+  ): Promise<{ oldPath: string; newPath: string }> {
+    const project = this.requireProject(projectId)
+    const source = await this.resolveExistingEntry(project, oldRelativePath, true)
+    const destination = await this.resolveProjectRelative(project, newRelativePath)
+
+    await assertNoSymlinkAncestors(destination.root, destination.target)
+    await this.assertDirectoryWithinRoot(
+      source.root,
+      path.dirname(source.target)
+    )
+    await this.assertDirectoryWithinRoot(
+      destination.root,
+      path.dirname(destination.target)
+    )
+
+    let destinationExists = true
+    try {
+      await lstat(destination.target)
+    } catch (error) {
+      if (isErrno(error, 'ENOENT')) {
+        destinationExists = false
+      } else {
+        throw new Error(
+          `Could not inspect ${destination.relativePath}: ${errorMessage(error)}`
+        )
+      }
+    }
+    if (destinationExists) {
+      throw new Error(`Destination already exists: ${destination.relativePath}`)
+    }
+
+    if (
+      source.isDirectory &&
+      (normalizeForComparison(source.target) ===
+        normalizeForComparison(destination.target) ||
+        isWithin(source.target, destination.target))
+    ) {
+      throw new Error('Cannot move a folder inside itself.')
+    }
+
+    try {
+      await rename(source.target, destination.target)
+    } catch (error) {
+      throw new Error(
+        `Could not rename ${source.relativePath}: ${errorMessage(error)}`
+      )
+    }
+
+    return {
+      oldPath: source.relativePath,
+      newPath: destination.relativePath
+    }
+  }
+
+  async deletePath(projectId: string, relativePath: string): Promise<void> {
+    const project = this.requireProject(projectId)
+    const entry = await this.resolveExistingEntry(project, relativePath, true)
+    await this.assertDirectoryWithinRoot(entry.root, path.dirname(entry.target))
+    try {
+      await rm(entry.target, { recursive: entry.isDirectory, force: false })
+    } catch (error) {
+      throw new Error(
+        `Could not delete ${entry.relativePath}: ${errorMessage(error)}`
+      )
     }
   }
 
@@ -225,41 +564,57 @@ export class FilesService {
     return project
   }
 
-  private async resolveExistingFile(
-    project: Project,
-    relativePath: string
-  ): Promise<{ target: string; relativePath: string }> {
-    if (typeof relativePath !== 'string' || relativePath.trim() === '') {
-      throw new Error('File path is required.')
-    }
-    if (relativePath.length > 1024 || relativePath.includes('\0')) {
-      throw new Error('File path is invalid.')
-    }
-
-    const normalized = relativePath.replace(/\\/g, '/')
-    const segments = normalized.split('/')
-    if (
-      segments.some(
-        (segment) => segment === '' || segment === '.' || segment === '..'
-      )
-    ) {
-      throw new Error('File path must be relative to the project folder.')
-    }
-    if (segments.some((segment) => EXCLUDED_DIRECTORIES.has(segment))) {
-      throw new Error('Files inside .git or node_modules are not available in the editor.')
-    }
-
-    let root: string
+  private async resolveProjectRoot(project: Project): Promise<string> {
     try {
-      root = await realpath(project.path)
+      return await realpathNative(project.path)
     } catch {
       throw new Error(`Project folder not found: ${project.path}`)
     }
+  }
 
+  private async assertDirectoryWithinRoot(
+    root: string,
+    directory: string
+  ): Promise<void> {
+    let real: string
+    try {
+      real = await realpathNative(directory)
+    } catch {
+      throw new Error('File path must stay inside the project folder.')
+    }
+    if (!isWithinOrEqual(root, real)) {
+      throw new Error('File resolves outside the project folder.')
+    }
+    assertNotExcludedRelative(root, real)
+  }
+
+  private async resolveProjectRelative(
+    project: Project,
+    relativePath: string
+  ): Promise<ResolvedTarget> {
+    const segments = validateRelativePath(relativePath)
+    const root = await this.resolveProjectRoot(project)
+    const target = path.resolve(root, ...segments)
+    if (!isWithin(root, target)) {
+      throw new Error('File path must stay inside the project folder.')
+    }
+    assertNotExcludedRelative(root, target)
+    return { root, target, relativePath: segments.join('/'), segments }
+  }
+
+  private async resolveExistingEntry(
+    project: Project,
+    relativePath: string,
+    allowDirectory: boolean
+  ): Promise<ResolvedEntry> {
+    const segments = validateRelativePath(relativePath)
+    const root = await this.resolveProjectRoot(project)
     const candidate = path.resolve(root, ...segments)
     if (!isWithin(root, candidate)) {
       throw new Error('File path must stay inside the project folder.')
     }
+    assertNotExcludedRelative(root, candidate)
+    await assertNoSymlinkAncestors(root, candidate)
 
     let targetStat
     try {
@@ -270,20 +625,106 @@ export class FilesService {
     if (targetStat.isSymbolicLink()) {
       throw new Error('Symbolic links cannot be opened in the editor.')
     }
-    if (!targetStat.isFile()) {
-      throw new Error('Path is not a regular file.')
+    const isDirectory = targetStat.isDirectory()
+    if (!targetStat.isFile() && !(allowDirectory && isDirectory)) {
+      throw new Error(
+        allowDirectory
+          ? 'Path is not a regular file or folder.'
+          : 'Path is not a regular file.'
+      )
     }
 
     let target: string
     try {
-      target = await realpath(candidate)
+      target = await realpathNative(candidate)
     } catch {
       throw new Error(`File not found: ${segments.join('/')}`)
     }
     if (!isWithin(root, target)) {
       throw new Error('File resolves outside the project folder.')
     }
+    assertNotExcludedRelative(root, target)
 
-    return { target, relativePath: segments.join('/') }
+    return {
+      root,
+      target,
+      relativePath: segments.join('/'),
+      segments,
+      isDirectory
+    }
+  }
+
+  private async resolveExistingFile(
+    project: Project,
+    relativePath: string
+  ): Promise<ResolvedTarget> {
+    const entry = await this.resolveExistingEntry(project, relativePath, false)
+    return {
+      root: entry.root,
+      target: entry.target,
+      relativePath: entry.relativePath,
+      segments: entry.segments
+    }
+  }
+
+  private async ensureDirectoryChain(
+    root: string,
+    segments: string[],
+    allowExistingFinal: boolean
+  ): Promise<string[]> {
+    const created: string[] = []
+    let current = root
+    for (let index = 0; index < segments.length; index += 1) {
+      current = path.join(current, segments[index])
+      let info
+      let exists = true
+      try {
+        info = await lstat(current)
+      } catch (error) {
+        if (!isErrno(error, 'ENOENT')) {
+          throw new Error(
+            `Could not inspect project folder: ${errorMessage(error)}`
+          )
+        }
+        exists = false
+      }
+
+      if (exists && info) {
+        if (info.isSymbolicLink()) {
+          throw new Error('Symbolic links and junctions cannot be opened in the editor.')
+        }
+        if (!info.isDirectory()) {
+          throw new Error(
+            `Path is not a directory: ${segments.slice(0, index + 1).join('/')}`
+          )
+        }
+        if (index === segments.length - 1 && !allowExistingFinal) {
+          throw new Error(`Folder already exists: ${segments.join('/')}`)
+        }
+        continue
+      }
+
+      try {
+        await mkdir(current)
+        created.push(current)
+      } catch (mkdirError) {
+        if (isErrno(mkdirError, 'EEXIST')) {
+          const raced = await lstat(current).catch(() => null)
+          if (!raced || raced.isSymbolicLink() || !raced.isDirectory()) {
+            throw new Error(
+              `Path is not a directory: ${segments.slice(0, index + 1).join('/')}`
+            )
+          }
+          if (index === segments.length - 1 && !allowExistingFinal) {
+            throw new Error(`Folder already exists: ${segments.join('/')}`)
+          }
+          continue
+        }
+        throw new Error(
+          `Could not create folder ${segments.slice(0, index + 1).join('/')}: ${errorMessage(mkdirError)}`
+        )
+      }
+    }
+    return created
   }
 }

@@ -26,7 +26,7 @@ export interface BuildScaffoldPlanOptions {
   appVersion: string
 }
 
-function toWallySlug(projectName: string): string {
+export function toWallySlug(projectName: string): string {
   const ascii = projectName
     .normalize('NFKD')
     .replace(/[\u0300-\u036f]/g, '')
@@ -34,6 +34,7 @@ function toWallySlug(projectName: string): string {
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '')
     .slice(0, 40)
+    .replace(/-+$/g, '')
   return ascii || 'game'
 }
 
@@ -112,6 +113,33 @@ function projectReadme(manifest: RbxSetupManifest): string {
   ].join('\n')
 }
 
+function agentsGuide(projectName: string): string {
+  return [
+    `# AGENTS.md`,
+    '',
+    `Guidance for AI coding agents working in **${projectName}**, a Placewright Roblox project.`,
+    '',
+    '## Project files are the source of truth',
+    '',
+    '- Edit the files in this project folder. Do not make lasting changes only inside the place open in Roblox Studio.',
+    '- Rojo syncs this project into Studio. Keep `default.project.json` and the `src/` layout intact unless the task requires changing them.',
+    '- `rokit.toml` pins the toolchain. Run `rokit install` if the pinned tools are missing, and `rojo build default.project.json -o build/game.rbxlx` to verify a build.',
+    '',
+    '## Working with Roblox Studio',
+    '',
+    '- Use Rojo (`rojo serve`) to sync project files into Studio while you work.',
+    '- Use Roblox Studio MCP tools for inspecting the open place, playtesting, running scripts, and asset work.',
+    '- Persist intentional script, module, and configuration changes back into the project files so they survive the next sync or reopen.',
+    '',
+    '## Safety and secrets',
+    '',
+    '- Never commit secrets, API keys, passwords, cookies, or `.ROBLOSECURITY` tokens to this repository.',
+    '- Keep credentials out of source files, `AGENTS.md`, and `.rbxsetup.json`. Use local environment variables or the operating system credential store instead.',
+    '- Do not edit `.git/` or `node_modules/` by hand.',
+    ''
+  ].join('\n')
+}
+
 export function buildScaffoldPlan(options: BuildScaffoldPlanOptions): ScaffoldPlan {
   const manifest = createManifest({
     projectName: options.projectName,
@@ -132,6 +160,7 @@ export function buildScaffoldPlan(options: BuildScaffoldPlanOptions): ScaffoldPl
     content: wallyManifest(options.projectName, manifest)
   })
   files.push({ relativePath: 'README.md', content: projectReadme(manifest) })
+  files.push({ relativePath: 'AGENTS.md', content: agentsGuide(options.projectName) })
   files.push({
     relativePath: 'src/shared/init.luau',
     content: `local Shared = {}

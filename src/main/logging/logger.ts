@@ -6,11 +6,33 @@ const MAX_LOG_BYTES = 5 * 1024 * 1024
 
 export function redactText(text: string): string {
   return text
-    .replace(/\b(Bearer)\s+[A-Za-z0-9._~+/-]+/gi, '$1 [redacted]')
-    .replace(/\bsk-[A-Za-z0-9_-]{8,}\b/g, '[redacted-key]')
+    .replace(/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]+/gi, '$1 [redacted]')
+    .replace(/\bsk-[A-Za-z0-9_-]{8,}/g, '[redacted-key]')
+    .replace(/_\|WARNING:-DO-NOT-SHARE-THIS[^\s"'`]+/g, '[redacted-cookie]')
+    .replace(
+      /\b(?:ghp|gho|ghu|ghs|ghr|github_pat)_[A-Za-z0-9_]{12,}\b/g,
+      '[redacted-token]'
+    )
+    .replace(/\bAKIA[0-9A-Z]{16}\b/g, '[redacted-aws-key]')
+    .replace(/\bAIza[0-9A-Za-z_-]{20,}\b/g, '[redacted-google-key]')
+    .replace(/([a-z][a-z0-9+.-]*:\/\/)([^/\s]+)@/gi, '$1[redacted]@')
+    .replace(
+      /\b(api[_-]?key|access[_-]?token|auth[_-]?token|client[_-]?secret|password|passwd|roblosecurity)\b(['"]?)(\s*[:=]\s*)(['"]?)[^\s'",;}{]+/gi,
+      (
+        _match,
+        key: string,
+        keyQuote: string,
+        separator: string,
+        valueQuote: string
+      ) => `${key}${keyQuote}${separator}${valueQuote}[redacted]`
+    )
 }
 
-function redactValue(value: unknown, key?: string): unknown {
+function redactValue(
+  value: unknown,
+  seen: WeakSet<object>,
+  key?: string
+): unknown {
   if (key && SENSITIVE_KEY_PATTERN.test(key)) {
     return '[redacted]'
   }
@@ -20,23 +42,47 @@ function redactValue(value: unknown, key?: string): unknown {
   }
 
   if (value instanceof Error) {
-    return {
-      name: value.name,
-      message: redactText(value.message),
-      stack: value.stack ? redactText(value.stack) : undefined
+    if (seen.has(value)) {
+      return '[Circular]'
+    }
+    seen.add(value)
+    try {
+      return {
+        name: value.name,
+        message: redactText(value.message),
+        stack: value.stack ? redactText(value.stack) : undefined
+      }
+    } finally {
+      seen.delete(value)
     }
   }
 
   if (Array.isArray(value)) {
-    return value.map((item) => redactValue(item))
+    if (seen.has(value)) {
+      return '[Circular]'
+    }
+    seen.add(value)
+    try {
+      return value.map((item) => redactValue(item, seen))
+    } finally {
+      seen.delete(value)
+    }
   }
 
   if (value && typeof value === 'object') {
-    const result: Record<string, unknown> = {}
-    for (const [entryKey, entryValue] of Object.entries(value)) {
-      result[entryKey] = redactValue(entryValue, entryKey)
+    if (seen.has(value)) {
+      return '[Circular]'
     }
-    return result
+    seen.add(value)
+    try {
+      const result: Record<string, unknown> = {}
+      for (const [entryKey, entryValue] of Object.entries(value)) {
+        result[entryKey] = redactValue(entryValue, seen, entryKey)
+      }
+      return result
+    } finally {
+      seen.delete(value)
+    }
   }
 
   return value
@@ -69,18 +115,20 @@ export class Logger {
   }
 
   private write(level: string, message: string, context?: Record<string, unknown>): void {
-    const entry = {
-      time: new Date().toISOString(),
-      level,
-      message: redactText(message),
-      ...(context ? (redactValue(context) as Record<string, unknown>) : {})
-    }
-
-    if (!this.filePath) {
-      return
-    }
-
     try {
+      const entry = {
+        time: new Date().toISOString(),
+        level,
+        message: redactText(message),
+        ...(context
+          ? (redactValue(context, new WeakSet<object>()) as Record<string, unknown>)
+          : {})
+      }
+
+      if (!this.filePath) {
+        return
+      }
+
       this.rotateIfNeeded()
       appendFileSync(this.filePath, `${JSON.stringify(entry)}\n`, 'utf8')
     } catch {

@@ -62,7 +62,7 @@ function getEnv(env: NodeJS.ProcessEnv, name: string): string | undefined {
 
 function executableNames(base: string, platform: NodeJS.Platform): string[] {
   return platform === 'win32'
-    ? [`${base}.exe`, `${base}.cmd`, `${base}.bat`, base]
+    ? [`${base}.exe`, `${base}.cmd`, `${base}.bat`, `${base}.com`]
     : [base]
 }
 
@@ -95,9 +95,10 @@ function findOnPath(
   }
   const delimiter = platform === 'win32' ? ';' : ':'
   const names = executableNames(base, platform)
+  const isAbsolute = platform === 'win32' ? path.win32.isAbsolute : path.posix.isAbsolute
   for (const rawEntry of pathValue.split(delimiter)) {
     const entry = rawEntry.trim().replace(/^"(.*)"$/, '$1')
-    if (!entry) continue
+    if (!entry || !isAbsolute(entry)) continue
     const found = findInDirectory(entry, names)
     if (found) {
       return found
@@ -141,14 +142,18 @@ function extractVersion(output: string, pattern: RegExp): string | null {
   return match?.[1] ?? line
 }
 
-function withPathPrefix(env: NodeJS.ProcessEnv, directory: string): NodeJS.ProcessEnv {
-  const next: NodeJS.ProcessEnv = { ...env }
-  const pathKey =
-    Object.keys(next).find((key) => key.toLowerCase() === 'path') ?? 'PATH'
-  const delimiter = process.platform === 'win32' ? ';' : ':'
-  const existing = next[pathKey] ?? ''
-  next[pathKey] = existing ? `${directory}${delimiter}${existing}` : directory
-  return next
+function homeDirectory(env: NodeJS.ProcessEnv): string {
+  return getEnv(env, 'USERPROFILE') ?? getEnv(env, 'HOME') ?? os.homedir()
+}
+
+function rokitHomeBinDirectories(env: NodeJS.ProcessEnv): string[] {
+  const directories: string[] = []
+  const rokitHome = getEnv(env, 'ROKIT_HOME')
+  if (rokitHome) {
+    directories.push(path.join(rokitHome, 'bin'))
+  }
+  directories.push(path.join(homeDirectory(env), '.rokit', 'bin'))
+  return uniqueStrings(directories)
 }
 
 function uniqueStrings(values: string[]): string[] {
@@ -220,28 +225,40 @@ export class ToolchainService implements ScaffoldToolchain {
       }
     }
 
-    const binDir = path.dirname(rokitPath)
-    const env = withPathPrefix(this.env, binDir)
     const tools: string[] = ['rojo', 'wally']
     if (manifest.toolchain.tools.selene) tools.push('selene')
     if (manifest.toolchain.tools.stylua) tools.push('stylua')
     if (manifest.toolchain.tools.lune) tools.push('lune')
 
     const shims = new Map<string, string>()
+    const shimDirectories: string[] = []
+    const searchedDirectories = uniqueStrings([
+      ...rokitHomeBinDirectories(this.env),
+      path.dirname(rokitPath)
+    ])
     for (const tool of tools) {
-      const shim = this.findShim(tool, binDir)
+      const shim = this.findShim(tool, rokitPath)
       if (!shim) {
         return {
           attempted: true,
           toolsInstalled: false,
           buildVerified: false,
-          error: `Rokit finished, but the "${tool}" launcher was not found in ${binDir}.`,
+          error: `Rokit finished, but the "${tool}" launcher was not found in ${searchedDirectories.join(', ')}.`,
           guidance: [
             `Re-run "rokit install --force" in "${projectDir}" and restart Placewright.`
           ]
         }
       }
+      const shimDirectory = path.dirname(shim)
+      if (!shimDirectories.includes(shimDirectory)) {
+        shimDirectories.push(shimDirectory)
+      }
+      shims.set(tool, shim)
+    }
 
+    const env = this.withPathPrefix(this.env, shimDirectories)
+    for (const tool of tools) {
+      const shim = shims.get(tool) as string
       const check = await this.run(shim, ['--version'], {
         cwd: projectDir,
         env,
@@ -259,7 +276,6 @@ export class ToolchainService implements ScaffoldToolchain {
           ]
         }
       }
-      shims.set(tool, shim)
     }
 
     const rojoShim = shims.get('rojo')
@@ -386,16 +402,14 @@ export class ToolchainService implements ScaffoldToolchain {
   }
 
   private findRokit(): string | null {
-    const fromPath = findOnPath(this.env, 'rokit', this.platform)
-    if (fromPath) {
-      return fromPath
+    const names = executableNames('rokit', this.platform)
+    for (const directory of rokitHomeBinDirectories(this.env)) {
+      const found = findInDirectory(directory, names)
+      if (found) {
+        return found
+      }
     }
-    const home =
-      getEnv(this.env, 'USERPROFILE') ?? getEnv(this.env, 'HOME') ?? os.homedir()
-    return findInDirectory(
-      path.join(home, '.rokit', 'bin'),
-      executableNames('rokit', this.platform)
-    )
+    return findOnPath(this.env, 'rokit', this.platform)
   }
 
   private findGit(): string | null {
@@ -424,8 +438,36 @@ export class ToolchainService implements ScaffoldToolchain {
     return null
   }
 
-  private findShim(tool: string, binDir: string): string | null {
-    return findInDirectory(binDir, executableNames(tool, this.platform))
+  private findShim(tool: string, rokitPath: string): string | null {
+    const names = executableNames(tool, this.platform)
+    const directories = uniqueStrings([
+      ...rokitHomeBinDirectories(this.env),
+      path.dirname(rokitPath)
+    ])
+    for (const directory of directories) {
+      const found = findInDirectory(directory, names)
+      if (found) {
+        return found
+      }
+    }
+    return findOnPath(this.env, tool, this.platform)
+  }
+
+  private withPathPrefix(
+    env: NodeJS.ProcessEnv,
+    directories: string[]
+  ): NodeJS.ProcessEnv {
+    const next: NodeJS.ProcessEnv = { ...env }
+    const pathKey =
+      Object.keys(next).find((key) => key.toLowerCase() === 'path') ?? 'PATH'
+    const delimiter = this.platform === 'win32' ? ';' : ':'
+    const prefix = uniqueStrings(directories).join(delimiter)
+    if (!prefix) {
+      return next
+    }
+    const existing = next[pathKey] ?? ''
+    next[pathKey] = existing ? `${prefix}${delimiter}${existing}` : prefix
+    return next
   }
 
   private async run(

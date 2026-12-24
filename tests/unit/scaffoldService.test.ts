@@ -21,6 +21,7 @@ import {
 import { Logger } from '../../src/main/logging/logger'
 import { readManifest, parseManifest } from '../../src/main/scaffold/manifest'
 import { ScaffoldService, validateProjectName } from '../../src/main/scaffold/scaffoldService'
+import { toWallySlug } from '../../src/main/scaffold/template'
 import type { ScaffoldToolchain } from '../../src/main/scaffold/toolchainService'
 import { TOOLCHAIN_PINS } from '../../src/main/scaffold/toolchainPins'
 
@@ -188,6 +189,7 @@ describe('ScaffoldService', () => {
     for (const relativePath of [
       '.gitignore',
       '.rbxsetup.json',
+      'AGENTS.md',
       'README.md',
       'default.project.json',
       'rokit.toml',
@@ -222,6 +224,13 @@ describe('ScaffoldService', () => {
     expect(wallyManifest).toContain('[package]')
     expect(wallyManifest).toContain('name = "placewright/game"')
     expect(wallyManifest).toContain('realm = "shared"')
+
+    const agentsGuide = readFileSync(path.join(target, 'AGENTS.md'), 'utf8')
+    expect(agentsGuide).toMatch(/Placewright/)
+    expect(agentsGuide).toMatch(/source of truth/i)
+    expect(agentsGuide).toMatch(/Rojo/)
+    expect(agentsGuide).toMatch(/Studio MCP/)
+    expect(agentsGuide).toMatch(/never commit secrets/i)
 
     const readBack = await readManifest(target)
     expect(readBack).toEqual(result.manifest)
@@ -476,6 +485,123 @@ describe('ScaffoldService', () => {
       /Unsupported \.rbxsetup\.json schema version: 2/i
     )
     expect(() => parseManifest({ schemaVersion: 1 })).toThrow(/Invalid \.rbxsetup\.json/i)
+  })
+
+  it('validates template version, generator name, and timestamps strictly', () => {
+    const base = {
+      schemaVersion: 1,
+      template: {
+        id: SCAFFOLD_TEMPLATE_IDS.luauRojoBasic,
+        name: 'Luau + Rojo starter',
+        version: 1
+      },
+      project: { name: 'Strict Manifest' },
+      createdAt: '2026-01-02T03:04:05.000Z',
+      generator: { name: 'Placewright', version: '0.1.0' },
+      toolchain: {
+        manager: 'rokit',
+        manifest: 'rokit.toml',
+        tools: {
+          rojo: TOOLCHAIN_PINS.rojo,
+          wally: TOOLCHAIN_PINS.wally,
+          selene: null,
+          stylua: null,
+          lune: null
+        }
+      },
+      options: { gitInit: false }
+    }
+
+    expect(parseManifest(base)).toMatchObject({
+      template: { version: 1 },
+      generator: { name: 'Placewright' },
+      createdAt: '2026-01-02T03:04:05.000Z'
+    })
+
+    for (const version of [0, -1, 1.5, '1', null, undefined, Number.NaN]) {
+      expect(() =>
+        parseManifest({ ...base, template: { ...base.template, version } })
+      ).toThrow(/template\.version/)
+    }
+
+    expect(() =>
+      parseManifest({ ...base, generator: { ...base.generator, name: 'Other' } })
+    ).toThrow(/generator\.name/i)
+
+    for (const createdAt of [
+      'not-a-date',
+      '2026-01-02',
+      '2026-13-99T00:00:00.000Z',
+      '2026-02-30T00:00:00.000Z',
+      ''
+    ]) {
+      expect(() => parseManifest({ ...base, createdAt })).toThrow(/createdAt|ISO/i)
+    }
+  })
+
+  it('keeps Wally slugs free of trailing hyphens after truncation', () => {
+    const slug = toWallySlug(`${'A'.repeat(39)} B`)
+    expect(slug.length).toBeLessThanOrEqual(40)
+    expect(slug.endsWith('-')).toBe(false)
+    expect(slug).toBe('a'.repeat(39))
+    expect(toWallySlug('!!!')).toBe('game')
+  })
+
+  it('does not delete a pre-existing folder created during preflight', async () => {
+    const target = path.join(parentDir, 'Race Game')
+    fakeToolchain = createFakeToolchain({
+      preflight: async () => {
+        mkdirSync(target)
+        writeFileSync(path.join(target, 'keep.txt'), 'keep me')
+        return { rokit: availableTool, git: availableTool }
+      }
+    })
+    service = new ScaffoldService({
+      toolchain: fakeToolchain,
+      logger: new Logger(),
+      now: () => new Date('2026-01-02T03:04:05.000Z'),
+      appVersion: '0.1.0'
+    })
+
+    await expect(
+      service.create(request({ projectName: 'Race Game', parentDir }))
+    ).rejects.toThrow(/created|already exists/i)
+    expect(readFileSync(path.join(target, 'keep.txt'), 'utf8')).toBe('keep me')
+  })
+
+  it('tracks and cleans created subdirectories when scaffolding into an existing empty folder fails', async () => {
+    const existingEmpty = path.join(parentDir, 'Existing Failure')
+    mkdirSync(existingEmpty)
+    fakeToolchain = createFakeToolchain({
+      preflight: async () => {
+        mkdirSync(path.join(existingEmpty, 'src'), { recursive: true })
+        writeFileSync(path.join(existingEmpty, 'src', 'server'), 'blocker')
+        return { rokit: availableTool, git: availableTool }
+      }
+    })
+    service = new ScaffoldService({
+      toolchain: fakeToolchain,
+      logger: new Logger(),
+      now: () => new Date('2026-01-02T03:04:05.000Z'),
+      appVersion: '0.1.0'
+    })
+
+    await expect(
+      service.create(
+        request({
+          projectName: 'Existing Failure',
+          parentDir,
+          gitInit: true,
+          installToolchain: true
+        })
+      )
+    ).rejects.toThrow(/not a folder/i)
+
+    expect(existsSync(path.join(existingEmpty, 'src', 'shared'))).toBe(false)
+    expect(existsSync(path.join(existingEmpty, '.gitignore'))).toBe(false)
+    expect(existsSync(path.join(existingEmpty, 'AGENTS.md'))).toBe(false)
+    expect(readdirSync(existingEmpty)).toEqual(['src'])
+    expect(readdirSync(path.join(existingEmpty, 'src'))).toEqual(['server'])
   })
 })
 

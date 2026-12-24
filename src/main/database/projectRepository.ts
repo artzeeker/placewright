@@ -102,6 +102,18 @@ export class ProjectRepository {
     return this.findById(id)
   }
 
+  updatePath(id: string, newPath: string): StoredProject | null {
+    const result = this.db
+      .prepare('UPDATE projects SET path = ? WHERE id = ?')
+      .run(newPath, id)
+
+    if (Number(result.changes) === 0) {
+      return null
+    }
+
+    return this.findById(id)
+  }
+
   delete(id: string): boolean {
     const result = this.db.prepare('DELETE FROM projects WHERE id = ?').run(id)
     return Number(result.changes) > 0

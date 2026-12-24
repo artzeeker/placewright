@@ -147,4 +147,62 @@ describe('OmpDetector', () => {
     expect(broken.status).toBe('error')
     expect(broken.version).toBeNull()
   })
+
+  it('rejects UNC override paths', async () => {
+    const detector = new OmpDetector({
+      env: { LOCALAPPDATA: path.join(tempRoot, 'local'), PATH: '' },
+      platform: 'win32',
+      versionProbe: async () => 'omp/19.8.12'
+    })
+
+    for (const unc of ['\\\\server\\share\\omp.exe', '//server/share/omp.exe']) {
+      const result = await detector.detect(unc)
+      expect(result.status).toBe('invalid')
+      expect(result.source).toBe('override')
+      expect(result.version).toBeNull()
+    }
+  })
+
+  it('ignores extensionless POSIX launchers and relative PATH entries on Windows', async () => {
+    const binDir = path.join(tempRoot, 'bare-omp-bin')
+    mkdirSync(binDir, { recursive: true })
+    touch(path.join(binDir, 'omp'))
+
+    const detector = new OmpDetector({
+      env: {
+        LOCALAPPDATA: path.join(tempRoot, 'local'),
+        PATH: `.${path.delimiter}${binDir}`
+      },
+      platform: 'win32',
+      versionProbe: async () => 'omp/19.8.12'
+    })
+
+    const result = await detector.detect('')
+    expect(result.status).toBe('not-found')
+  })
+
+  it.skipIf(process.platform !== 'win32')(
+    'strips ELECTRON_RUN_AS_NODE from the default version probe environment',
+    async () => {
+      const launcher = path.join(tempRoot, 'probe', 'omp.cmd')
+      mkdirSync(path.dirname(launcher), { recursive: true })
+      writeFileSync(
+        launcher,
+        '@echo off\r\nif defined ELECTRON_RUN_AS_NODE (echo omp/leaked) else (echo omp/19.8.12)\r\n'
+      )
+
+      const detector = new OmpDetector({
+        env: {
+          ...process.env,
+          LOCALAPPDATA: path.join(tempRoot, 'local'),
+          ELECTRON_RUN_AS_NODE: '1'
+        },
+        platform: 'win32'
+      })
+
+      const result = await detector.detect(launcher)
+      expect(result.status).toBe('ready')
+      expect(result.version).toBe('19.8.12')
+    }
+  )
 })

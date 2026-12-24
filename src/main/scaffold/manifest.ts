@@ -72,6 +72,73 @@ function optionalString(value: unknown, label: string): string | null {
   return value
 }
 
+function requirePositiveInteger(value: unknown, label: string): number {
+  if (
+    typeof value !== 'number' ||
+    !Number.isInteger(value) ||
+    value <= 0
+  ) {
+    throw new Error(
+      `Invalid .rbxsetup.json: ${label} must be a positive integer.`
+    )
+  }
+  return value
+}
+
+function requireIsoTimestamp(value: unknown, label: string): string {
+  const text = requireString(value, label)
+  const match =
+    /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,9})?(?:Z|([+-])(\d{2}):(\d{2}))$/.exec(
+      text
+    )
+  let valid = Boolean(match) && !Number.isNaN(Date.parse(text))
+  if (match) {
+    const year = Number(match[1])
+    const month = Number(match[2])
+    const day = Number(match[3])
+    const hour = Number(match[4])
+    const minute = Number(match[5])
+    const second = Number(match[6])
+    const offsetHour = match[8] !== undefined ? Number(match[8]) : 0
+    const offsetMinute = match[9] !== undefined ? Number(match[9]) : 0
+    const leapYear =
+      year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0)
+    const daysInMonth = [
+      31,
+      leapYear ? 29 : 28,
+      31,
+      30,
+      31,
+      30,
+      31,
+      31,
+      30,
+      31,
+      30,
+      31
+    ]
+    if (
+      month < 1 ||
+      month > 12 ||
+      day < 1 ||
+      day > daysInMonth[month - 1] ||
+      hour > 23 ||
+      minute > 59 ||
+      second > 59 ||
+      offsetHour > 23 ||
+      offsetMinute > 59
+    ) {
+      valid = false
+    }
+  }
+  if (!valid) {
+    throw new Error(
+      `Invalid .rbxsetup.json: ${label} must be a valid ISO timestamp.`
+    )
+  }
+  return text
+}
+
 function validateToolchain(value: unknown): RbxSetupToolchain {
   if (!isRecord(value)) {
     throw new Error('Invalid .rbxsetup.json: toolchain must be an object.')
@@ -133,20 +200,27 @@ export function parseManifest(value: unknown): RbxSetupManifest {
   }
 
   const template = SCAFFOLD_TEMPLATES[templateId]
+  const templateVersion = requirePositiveInteger(
+    value.template.version,
+    'template.version'
+  )
+  const generatorName = requireString(value.generator.name, 'generator.name')
+  if (generatorName !== 'Placewright') {
+    throw new Error(
+      'Invalid .rbxsetup.json: generator.name must be "Placewright".'
+    )
+  }
   return {
     schemaVersion: 1,
     template: {
       id: templateId,
       name: requireString(value.template.name, 'template.name') || template.name,
-      version:
-        typeof value.template.version === 'number' && Number.isFinite(value.template.version)
-          ? value.template.version
-          : template.version
+      version: templateVersion
     },
     project: {
       name: requireString(value.project.name, 'project.name')
     },
-    createdAt: requireString(value.createdAt, 'createdAt'),
+    createdAt: requireIsoTimestamp(value.createdAt, 'createdAt'),
     generator: {
       name: 'Placewright',
       version: requireString(value.generator.version, 'generator.version')

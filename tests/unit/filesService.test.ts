@@ -1,10 +1,14 @@
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   readdirSync,
   rmSync,
+  statSync,
   symlinkSync,
+  utimesSync,
   writeFileSync
 } from 'node:fs'
 import os from 'node:os'
@@ -184,5 +188,198 @@ describe('FilesService', () => {
 
     rmSync(projectDir, { recursive: true, force: true })
     await expect(service.list(projectId)).rejects.toThrow(/project folder not found/i)
+  })
+
+  it('excludes Roblox vendor and build directories case-insensitively from the tree', async () => {
+    for (const directory of [
+      'Packages',
+      'serverpackages',
+      'DEVpackages',
+      'Build',
+      'DIST',
+      'out',
+      '.Rokit',
+      '.GIT'
+    ]) {
+      mkdirSync(path.join(projectDir, directory), { recursive: true })
+      writeFileSync(path.join(projectDir, directory, 'artifact.txt'), 'x')
+    }
+
+    const tree = await service.list(projectId)
+    const names = tree.nodes.map((node) => node.name)
+    for (const hidden of [
+      'Packages',
+      'serverpackages',
+      'DEVpackages',
+      'Build',
+      'DIST',
+      'out',
+      '.Rokit',
+      '.GIT'
+    ]) {
+      expect(names).not.toContain(hidden)
+    }
+  })
+
+  it.skipIf(process.platform !== 'win32')(
+    'rejects .GIT casing and NTFS alternate-data-stream paths on Windows',
+    async () => {
+      for (const invalid of [
+        '.GIT/config',
+        'src/.GiT/config',
+        '.git::$INDEX_ALLOCATION/config',
+        'src/init.luau::$INDEX_ALLOCATION',
+        'src/init.luau:stream'
+      ]) {
+        await expect(service.read(projectId, invalid)).rejects.toThrow(
+          /not available|not allowed|invalid/i
+        )
+        await expect(service.write(projectId, invalid, 'x')).rejects.toThrow(
+          /not available|not allowed|invalid/i
+        )
+      }
+    }
+  )
+
+  it('rejects intermediate symlink or junction directories', async () => {
+    const outsideDir = path.join(tempRoot, 'outside-dir')
+    mkdirSync(outsideDir, { recursive: true })
+    writeFileSync(path.join(outsideDir, 'secret.txt'), 'secret')
+    const link = path.join(projectDir, 'src', 'linked')
+    try {
+      symlinkSync(outsideDir, link, process.platform === 'win32' ? 'junction' : 'dir')
+    } catch {
+      return
+    }
+
+    await expect(service.read(projectId, 'src/linked/secret.txt')).rejects.toThrow(
+      /symbolic|junction/i
+    )
+    await expect(
+      service.write(projectId, 'src/linked/secret.txt', 'changed')
+    ).rejects.toThrow(/symbolic|junction/i)
+    await expect(
+      service.createFile(projectId, 'src/linked/new.txt', 'x')
+    ).rejects.toThrow(/symbolic|junction/i)
+    await expect(
+      service.createDirectory(projectId, 'src/linked/newdir')
+    ).rejects.toThrow(/symbolic|junction/i)
+    await expect(
+      service.deletePath(projectId, 'src/linked/secret.txt')
+    ).rejects.toThrow(/symbolic|junction/i)
+
+    expect(readFileSync(path.join(outsideDir, 'secret.txt'), 'utf8')).toBe('secret')
+    expect(existsSync(path.join(outsideDir, 'new.txt'))).toBe(false)
+  })
+
+  it('preserves a UTF-8 BOM across read and write round-trips', async () => {
+    const bomPath = path.join(projectDir, 'src', 'bom.luau')
+    const bom = Buffer.from([0xef, 0xbb, 0xbf])
+    const text = 'print("bom")\n'
+    writeFileSync(bomPath, Buffer.concat([bom, Buffer.from(text, 'utf8')]))
+
+    const file = await service.read(projectId, 'src/bom.luau')
+    expect(file.content).toBe(`\uFEFF${text}`)
+    expect(file.size).toBe(bom.length + Buffer.byteLength(text, 'utf8'))
+
+    const saved = await service.write(projectId, 'src/bom.luau', file.content)
+    expect(saved.size).toBe(file.size)
+    expect(readFileSync(bomPath)).toEqual(
+      Buffer.concat([bom, Buffer.from(text, 'utf8')])
+    )
+  })
+
+  it('rejects stale saves when the file changed on disk after it was opened', async () => {
+    const original = await service.read(projectId, 'src/init.luau')
+    const saved = await service.write(projectId, 'src/init.luau', 'local version = 2\n', {
+      expectedModifiedAt: original.modifiedAt
+    })
+    expect(saved.modifiedAt).toBeTypeOf('string')
+
+    const filePath = path.join(projectDir, 'src', 'init.luau')
+    writeFileSync(filePath, '-- external edit\n')
+    const bumped = new Date(Date.now() + 5000)
+    utimesSync(filePath, bumped, bumped)
+
+    await expect(
+      service.write(projectId, 'src/init.luau', 'local version = 3\n', {
+        expectedModifiedAt: saved.modifiedAt
+      })
+    ).rejects.toThrow(/file changed on disk/i)
+    expect(readFileSync(filePath, 'utf8')).toBe('-- external edit\n')
+  })
+
+  it.skipIf(process.platform === 'win32')(
+    'preserves the original file mode when saving',
+    async () => {
+      const target = path.join(projectDir, 'src', 'mode.luau')
+      writeFileSync(target, 'old\n')
+      chmodSync(target, 0o600)
+
+      await service.write(projectId, 'src/mode.luau', 'new\n')
+
+      expect(statSync(target).mode & 0o777).toBe(0o600)
+    }
+  )
+
+  it('creates, renames, and deletes files and folders inside the project safely', async () => {
+    const created = await service.createFile(projectId, 'src/created.luau', 'print("new")\n')
+    expect(created.path).toBe('src/created.luau')
+    expect((await service.read(projectId, 'src/created.luau')).content).toBe('print("new")\n')
+
+    await expect(service.createFile(projectId, 'src/created.luau', 'again')).rejects.toThrow(
+      /already exists/i
+    )
+    await expect(service.createFile(projectId, '.git/new.txt', 'x')).rejects.toThrow(
+      /not available/i
+    )
+    await expect(service.createFile(projectId, '../escape.txt', 'x')).rejects.toThrow()
+
+    const nested = await service.createFile(projectId, 'src/nested/deep/file.luau', 'nested\n')
+    expect(nested.path).toBe('src/nested/deep/file.luau')
+    expect((await service.read(projectId, 'src/nested/deep/file.luau')).content).toBe('nested\n')
+
+    const directory = await service.createDirectory(projectId, 'src/features')
+    expect(directory).toMatchObject({
+      name: 'features',
+      path: 'src/features',
+      kind: 'directory'
+    })
+    await expect(service.createDirectory(projectId, 'src/features')).rejects.toThrow(
+      /already exists/i
+    )
+    await expect(service.createDirectory(projectId, 'node_modules/newdir')).rejects.toThrow(
+      /not available/i
+    )
+
+    const renamed = await service.renamePath(
+      projectId,
+      'src/created.luau',
+      'src/features/renamed.luau'
+    )
+    expect(renamed).toEqual({
+      oldPath: 'src/created.luau',
+      newPath: 'src/features/renamed.luau'
+    })
+    expect(existsSync(path.join(projectDir, 'src', 'created.luau'))).toBe(false)
+    expect((await service.read(projectId, 'src/features/renamed.luau')).content).toBe(
+      'print("new")\n'
+    )
+    await expect(
+      service.renamePath(projectId, 'src/features/renamed.luau', '.git/evil.luau')
+    ).rejects.toThrow(/not available/i)
+    await expect(
+      service.renamePath(projectId, 'src/features/renamed.luau', 'src/init.luau')
+    ).rejects.toThrow(/already exists/i)
+    await expect(
+      service.renamePath(projectId, 'src/missing.luau', 'src/x.luau')
+    ).rejects.toThrow(/not found/i)
+
+    await service.deletePath(projectId, 'src/features/renamed.luau')
+    expect(existsSync(path.join(projectDir, 'src', 'features', 'renamed.luau'))).toBe(false)
+    await service.deletePath(projectId, 'src/nested')
+    expect(existsSync(path.join(projectDir, 'src', 'nested'))).toBe(false)
+    await expect(service.deletePath(projectId, 'src/missing.luau')).rejects.toThrow(/not found/i)
+    await expect(service.deletePath(projectId, '.git/config')).rejects.toThrow(/not available/i)
   })
 })

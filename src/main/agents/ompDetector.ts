@@ -15,7 +15,9 @@ export interface OmpDetectorOptions {
   versionProbe?: (launcherPath: string) => Promise<string | null>
 }
 
-const WINDOWS_LAUNCHER_NAMES = ['omp.exe', 'omp.cmd', 'omp.bat', 'omp']
+const WINDOWS_LAUNCHER_NAMES = ['omp.exe', 'omp.cmd', 'omp.bat', 'omp.com']
+const POSIX_LAUNCHER_NAMES = ['omp']
+const UNC_PATH_PATTERN = /^(\\\\|\/\/)/
 
 function getEnv(env: NodeJS.ProcessEnv, name: string): string | undefined {
   if (env[name] !== undefined) {
@@ -53,7 +55,20 @@ function firstExisting(candidates: string[]): string | null {
   return null
 }
 
-function resolveOverride(candidatePath: string): string | null {
+function isAbsoluteForPlatform(platform: NodeJS.Platform, value: string): boolean {
+  return platform === 'win32'
+    ? path.win32.isAbsolute(value)
+    : path.posix.isAbsolute(value)
+}
+
+function resolveOverride(
+  candidatePath: string,
+  platform: NodeJS.Platform
+): string | null {
+  if (UNC_PATH_PATTERN.test(candidatePath)) {
+    return null
+  }
+
   let isDirectory = false
   try {
     isDirectory = statSync(candidatePath).isDirectory()
@@ -65,15 +80,14 @@ function resolveOverride(candidatePath: string): string | null {
     return isFile(candidatePath) ? path.resolve(candidatePath) : null
   }
 
-  return firstExisting([
-    path.join(candidatePath, 'omp.exe'),
-    path.join(candidatePath, 'omp.cmd'),
-    path.join(candidatePath, 'omp.bat'),
-    path.join(candidatePath, 'omp'),
-    path.join(candidatePath, 'bin', 'omp.exe'),
-    path.join(candidatePath, 'bin', 'omp.cmd'),
-    path.join(candidatePath, 'bin', 'omp')
-  ])
+  const names = platform === 'win32' ? WINDOWS_LAUNCHER_NAMES : POSIX_LAUNCHER_NAMES
+  const candidates = names.map((name) => path.join(candidatePath, name))
+  for (const directory of [['bin']]) {
+    for (const name of names) {
+      candidates.push(path.join(candidatePath, ...directory, name))
+    }
+  }
+  return firstExisting(candidates)
 }
 
 function findOnPath(env: NodeJS.ProcessEnv, platform: NodeJS.Platform): string | null {
@@ -83,11 +97,11 @@ function findOnPath(env: NodeJS.ProcessEnv, platform: NodeJS.Platform): string |
   }
 
   const delimiter = platform === 'win32' ? ';' : ':'
-  const names = platform === 'win32' ? WINDOWS_LAUNCHER_NAMES : ['omp']
+  const names = platform === 'win32' ? WINDOWS_LAUNCHER_NAMES : POSIX_LAUNCHER_NAMES
 
   for (const rawEntry of pathValue.split(delimiter)) {
     const entry = rawEntry.trim().replace(/^"(.*)"$/, '$1')
-    if (!entry) continue
+    if (!entry || !isAbsoluteForPlatform(platform, entry)) continue
     for (const name of names) {
       const candidate = path.join(entry, name)
       if (isFile(candidate)) {
@@ -115,16 +129,30 @@ function findDefaultInstall(env: NodeJS.ProcessEnv, platform: NodeJS.Platform): 
   }
 
   const installDir = path.join(localAppData, 'omp')
-  return firstExisting([
-    path.join(installDir, 'omp.exe'),
-    path.join(installDir, 'omp.cmd'),
-    path.join(installDir, 'omp.bat'),
-    path.join(installDir, 'omp')
-  ])
+  return firstExisting(
+    WINDOWS_LAUNCHER_NAMES.map((name) => path.join(installDir, name))
+  )
 }
 
-async function defaultVersionProbe(launcherPath: string): Promise<string | null> {
-  const result = await captureCommand(launcherPath, ['--version'], { timeoutMs: 6000 })
+function sanitizedProbeEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const sanitized: NodeJS.ProcessEnv = {}
+  for (const [key, value] of Object.entries(env)) {
+    if (key.toLowerCase() === 'electron_run_as_node' || value === undefined) {
+      continue
+    }
+    sanitized[key] = value
+  }
+  return sanitized
+}
+
+async function defaultVersionProbe(
+  launcherPath: string,
+  env: NodeJS.ProcessEnv = process.env
+): Promise<string | null> {
+  const result = await captureCommand(launcherPath, ['--version'], {
+    timeoutMs: 6000,
+    env: sanitizedProbeEnv(env)
+  })
   if (result.error || result.code !== 0) {
     return null
   }
@@ -147,7 +175,9 @@ export class OmpDetector {
   constructor(options: OmpDetectorOptions = {}) {
     this.env = options.env ?? process.env
     this.platform = options.platform ?? process.platform
-    this.versionProbe = options.versionProbe ?? defaultVersionProbe
+    this.versionProbe =
+      options.versionProbe ??
+      ((launcherPath) => defaultVersionProbe(launcherPath, this.env))
   }
 
   async detect(overridePath: string): Promise<AgentDetection> {
@@ -161,8 +191,10 @@ export class OmpDetector {
     const override = overridePath.trim()
     if (override) {
       const expanded = expandEnv(override, this.env)
-      const resolved = path.resolve(expanded)
-      const launcher = resolveOverride(resolved)
+      const trimmedExpanded = expanded.trim()
+      const isUnc = UNC_PATH_PATTERN.test(trimmedExpanded)
+      const resolved = isUnc ? trimmedExpanded : path.resolve(expanded)
+      const launcher = isUnc ? null : resolveOverride(resolved, this.platform)
 
       if (!launcher) {
         return {

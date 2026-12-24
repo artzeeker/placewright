@@ -153,4 +153,62 @@ describe('DeepSeekHarnessDetector', () => {
     expect(result.version).toBeNull()
     expect(result.message).toMatch(/could not read its version/i)
   })
+
+  it('rejects UNC override paths', async () => {
+    const detector = new DeepSeekHarnessDetector({
+      env: { LOCALAPPDATA: path.join(tempRoot, 'local'), PATH: '' },
+      platform: 'win32',
+      versionProbe: async () => '1.0.0'
+    })
+
+    for (const unc of ['\\\\server\\share\\dsh.cmd', '//server/share/dsh.cmd']) {
+      const result = await detector.detect(unc)
+      expect(result.status).toBe('invalid')
+      expect(result.source).toBe('override')
+      expect(result.version).toBeNull()
+    }
+  })
+
+  it('ignores extensionless POSIX launchers and relative PATH entries on Windows', async () => {
+    const binDir = path.join(tempRoot, 'bare-bin')
+    mkdirSync(binDir, { recursive: true })
+    touch(path.join(binDir, 'dsh'))
+
+    const detector = new DeepSeekHarnessDetector({
+      env: {
+        LOCALAPPDATA: path.join(tempRoot, 'local'),
+        PATH: `.${path.delimiter}${binDir}`
+      },
+      platform: 'win32',
+      versionProbe: async () => '1.0.0'
+    })
+
+    const result = await detector.detect('')
+    expect(result.status).toBe('not-found')
+  })
+
+  it.skipIf(process.platform !== 'win32')(
+    'strips ELECTRON_RUN_AS_NODE from the default version probe environment',
+    async () => {
+      const launcher = path.join(tempRoot, 'probe', 'dsh.cmd')
+      mkdirSync(path.dirname(launcher), { recursive: true })
+      writeFileSync(
+        launcher,
+        '@echo off\r\nif defined ELECTRON_RUN_AS_NODE (echo leaked) else (echo 0.9.0)\r\n'
+      )
+
+      const detector = new DeepSeekHarnessDetector({
+        env: {
+          ...process.env,
+          LOCALAPPDATA: path.join(tempRoot, 'local'),
+          ELECTRON_RUN_AS_NODE: '1'
+        },
+        platform: 'win32'
+      })
+
+      const result = await detector.detect(launcher)
+      expect(result.status).toBe('ready')
+      expect(result.version).toBe('0.9.0')
+    }
+  )
 })

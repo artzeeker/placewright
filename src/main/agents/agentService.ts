@@ -83,11 +83,30 @@ export class AgentService {
   }
 
   async detectAll(overrides: Partial<Record<AgentId, string>>): Promise<AgentDetection[]> {
-    return Promise.all(
-      this.listProviders().map((provider) =>
+    const providers = this.listProviders()
+    const results = await Promise.allSettled(
+      providers.map((provider) =>
         this.detect(provider.id, overrides[provider.id] ?? '')
       )
     )
+    return results.map((result, index) => {
+      const provider = providers[index]
+      if (result.status === 'fulfilled') {
+        return result.value
+      }
+      const error = result.reason
+      return {
+        id: provider.id,
+        name: provider.name,
+        status: 'error',
+        source: 'none',
+        commandPath: null,
+        version: null,
+        message:
+          error instanceof Error ? error.message : String(error),
+        checkedAt: new Date().toISOString()
+      }
+    })
   }
 }
 
