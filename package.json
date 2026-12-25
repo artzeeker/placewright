@@ -1,8 +1,32 @@
 {
   "name": "placewright",
+  "productName": "Placewright",
   "version": "0.1.0",
   "private": true,
   "description": "AI-native desktop studio for building Roblox games with AI agents installed on your machine.",
+  "author": {
+    "name": "Artzeeker",
+    "url": "https://github.com/artzeeker"
+  },
+  "homepage": "https://github.com/artzeeker/placewright",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/artzeeker/placewright.git"
+  },
+  "bugs": {
+    "url": "https://github.com/artzeeker/placewright/issues"
+  },
+  "keywords": [
+    "roblox",
+    "roblox-studio",
+    "rojo",
+    "rokit",
+    "luau",
+    "ai",
+    "acp",
+    "electron",
+    "game-development"
+  ],
   "main": "./out/main/index.js",
   "engines": {
     "node": ">=22.13.0"

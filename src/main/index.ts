@@ -118,6 +118,20 @@ function buildContentSecurityPolicy(): string {
   ].join('; ')
 }
 
+function resolveAppIconPath(
+  preferredExt: 'ico' | 'png' = process.platform === 'win32' ? 'ico' : 'png'
+): string | null {
+  const candidates =
+    preferredExt === 'ico' ? ['icon.ico', 'icon.png'] : ['icon.png', 'icon.ico']
+  for (const name of candidates) {
+    const candidate = path.join(app.getAppPath(), 'build', name)
+    if (existsSync(candidate)) {
+      return candidate
+    }
+  }
+  return null
+}
+
 function initializeRuntime(): Runtime {
   const userDataPath = app.getPath('userData')
   mkdirSync(userDataPath, { recursive: true })
@@ -153,7 +167,12 @@ function initializeRuntime(): Runtime {
     onNotify: ({ title, body }) => {
       if (!mainWindow?.isFocused() && Notification.isSupported()) {
         try {
-          new Notification({ title, body }).show()
+          const notificationIcon = resolveAppIconPath()
+          new Notification({
+            title,
+            body,
+            ...(notificationIcon ? { icon: notificationIcon } : {})
+          }).show()
         } catch (error) {
           logger.warn('Failed to show desktop notification', {
             error: error instanceof Error ? error.message : String(error)
@@ -335,7 +354,7 @@ function initializeRuntime(): Runtime {
 }
 
 function createWindow(): void {
-  const iconPath = path.join(app.getAppPath(), 'build', 'icon.ico')
+  const iconPath = resolveAppIconPath()
   const window = new BrowserWindow({
     width: 1240,
     height: 820,
@@ -354,7 +373,7 @@ function createWindow(): void {
           }
         }
       : {}),
-    ...(existsSync(iconPath) ? { icon: iconPath } : {}),
+    ...(iconPath ? { icon: iconPath } : {}),
     webPreferences: {
       preload: path.join(__dirname, '../preload/index.js'),
       contextIsolation: true,
@@ -446,6 +465,14 @@ if (!hasSingleInstanceLock) {
     if (process.platform === 'win32') {
       app.setAppUserModelId('com.placewright.app')
     }
+    const aboutIcon = resolveAppIconPath('png')
+    app.setAboutPanelOptions({
+      applicationName: 'Placewright',
+      applicationVersion: app.getVersion(),
+      copyright: 'Copyright © 2026 Placewright',
+      website: 'https://github.com/artzeeker/placewright',
+      ...(aboutIcon ? { iconPath: aboutIcon } : {})
+    })
 
     Menu.setApplicationMenu(null)
     session.defaultSession.setPermissionRequestHandler((_webContents, _permission, callback) => {

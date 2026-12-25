@@ -1,6 +1,67 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" role="img" aria-label="Quiet Studio">
-  <rect x="0.5" y="0.5" width="255" height="255" rx="56" fill="#0b0d11" stroke="rgba(255,255,255,0.14)" stroke-width="1"/>
-  <rect x="76" y="64" width="28" height="128" rx="8" fill="#eceff4"/>
-  <path d="M96 64 H136 C165.27 64 184 85.49 184 108 C184 130.51 165.27 152 136 152 H96 V132 H136 C150.33 132 162 121.25 162 108 C162 94.75 150.33 84 136 84 H104 Z" fill="#eceff4"/>
-  <circle cx="202" cy="202" r="9" fill="#e0a458"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" role="img" aria-label="Placewright">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#1b1f27" />
+      <stop offset="100%" stop-color="#0b0d11" />
+    </linearGradient>
+    <linearGradient id="rim" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="rgba(255,255,255,0.28)" />
+      <stop offset="100%" stop-color="rgba(255,255,255,0.06)" />
+    </linearGradient>
+    <linearGradient id="metalLight" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#f2f4f8" />
+      <stop offset="100%" stop-color="#c9d0dc" />
+    </linearGradient>
+    <linearGradient id="metalMid" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#d2d8e2" />
+      <stop offset="100%" stop-color="#9ca4b3" />
+    </linearGradient>
+    <linearGradient id="metalDark" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#a6aebd" />
+      <stop offset="100%" stop-color="#767e8c" />
+    </linearGradient>
+    <linearGradient id="goldTop" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ffe1a6" />
+      <stop offset="100%" stop-color="#f0b661" />
+    </linearGradient>
+    <linearGradient id="goldLeft" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#e7a854" />
+      <stop offset="100%" stop-color="#c78332" />
+    </linearGradient>
+    <linearGradient id="goldRight" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#f3c57a" />
+      <stop offset="100%" stop-color="#d8923e" />
+    </linearGradient>
+  </defs>
+
+  <rect x="2" y="2" width="252" height="252" rx="56" fill="url(#bg)" stroke="url(#rim)" stroke-width="2.5" />
+
+  <!-- Isometric platinum P monogram -->
+  <g stroke-linejoin="round">
+    <!-- Stem left face -->
+    <polygon points="82,92 104,105 104,196 82,183" fill="url(#metalMid)" />
+    <!-- Stem inner right face -->
+    <polygon points="104,148 124,136 124,185 104,196" fill="url(#metalDark)" />
+    <!-- Top outer bevel -->
+    <polygon points="82,92 128,64 156,81 110,108" fill="url(#metalLight)" />
+    <!-- Bowl lower bar top face -->
+    <polygon points="104,134 152,106 174,119 126,147" fill="url(#metalLight)" />
+    <!-- Bowl lower bar front-left face -->
+    <polygon points="104,134 126,147 126,164 104,151" fill="url(#metalMid)" />
+    <!-- Bowl lower bar front-right face -->
+    <polygon points="126,147 174,119 174,136 126,164" fill="url(#metalDark)" />
+    <!-- Upper-right vertical return behind gold cube -->
+    <polygon points="152,106 174,119 174,98 152,85" fill="url(#metalMid)" />
+    <!-- Inner cutout top face -->
+    <polygon points="104,105 128,91 128,108 104,122" fill="#232833" />
+    <!-- Inner cutout bottom-left edge -->
+    <polygon points="104,122 128,108 152,106 104,134" fill="rgba(16,19,26,0.45)" />
+  </g>
+
+  <!-- Warm amber-gold isometric cube facet -->
+  <g stroke-linejoin="round">
+    <polygon points="146,88 164,77 182,88 164,99" fill="url(#goldTop)" />
+    <polygon points="146,88 164,99 164,120 146,109" fill="url(#goldLeft)" />
+    <polygon points="164,99 182,88 182,109 164,120" fill="url(#goldRight)" />
+  </g>
 </svg>
