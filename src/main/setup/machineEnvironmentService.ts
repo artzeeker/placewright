@@ -640,7 +640,7 @@ export class MachineEnvironmentService {
         ...base,
         status: 'ready',
         source: plugin.source === 'creator-store' ? 'plugin-cloud' : 'plugin-local',
-        version: null,
+        version: plugin.version,
         path: plugin.path,
         message: plugin.message,
         guidance: plugin.hasDuplicateCloudPlugin

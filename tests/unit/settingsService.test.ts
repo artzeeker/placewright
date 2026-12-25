@@ -171,13 +171,4 @@ describe('SettingsService', () => {
     expect(() => service.setOnboardingCompletedVersion(-1)).toThrow()
     expect(() => service.setDefaultProjectsDir('relative/path')).toThrow()
   })
-
-  it('defaults autoSyncSceneOnSave to true and persists toggling it', () => {
-    expect(service.getAutoSyncSceneOnSave()).toBe(true)
-    expect(service.setAutoSyncSceneOnSave(false)).toBe(false)
-    const reloaded = new SettingsService(new SettingsRepository(database.connection))
-    expect(reloaded.getAutoSyncSceneOnSave()).toBe(false)
-    expect(service.setAutoSyncSceneOnSave(true)).toBe(true)
-    expect(() => service.setAutoSyncSceneOnSave('yes' as never)).toThrow(/boolean/i)
-  })
 })

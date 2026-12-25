@@ -64,8 +64,8 @@ function filesForId(
   if (id === 'starter-scripts') {
     return planFiles.filter((file) => file.relativePath.startsWith('src/'))
   }
-  if (id === 'scene-starter') {
-    return planFiles.filter((file) => file.relativePath.startsWith('scene/'))
+  if (id === 'place-file') {
+    return planFiles.filter((file) => file.relativePath.startsWith('place/'))
   }
   return planFiles.filter((file) => file.relativePath === id)
 }
@@ -119,6 +119,26 @@ export class ProjectInitService {
     const hasSrcDir = isDirectory(path.join(project.path, 'src'))
     const hasRokitToml = hasFile('rokit.toml')
     const hasAgentsMd = hasFile('AGENTS.md')
+    let placeDirEntries: string[] = []
+    const placeDir = path.join(project.path, 'place')
+    if (isDirectory(placeDir)) {
+      try {
+        placeDirEntries = await readdir(placeDir)
+      } catch {
+        placeDirEntries = []
+      }
+    }
+    const isPlaceFileName = (name: string): boolean => {
+      const lower = name.toLowerCase()
+      return lower.endsWith('.rbxlx') || lower.endsWith('.rbxl')
+    }
+    const hasPlaceFile =
+      placeDirEntries.some(
+        (entry) => isPlaceFileName(entry) && isFile(path.join(placeDir, entry))
+      ) ||
+      entries.some(
+        (entry) => isPlaceFileName(entry) && isFile(path.join(project.path, entry))
+      )
 
     const files: ProjectInitFileItem[] = [
       {
@@ -194,12 +214,13 @@ export class ProjectInitService {
         recommended: !hasSrcDir && !hasAnyRojoProjectFile
       },
       {
-        id: 'scene-starter',
-        relativePath: 'scene/',
-        label: 'Starter scene mapping',
-        description: 'Adds scene/ folders (Workspace, Lighting, StarterGui, SoundService) for Git-versioned Rojo syncback.',
-        exists: isDirectory(path.join(project.path, 'scene')),
-        recommended: !isDirectory(path.join(project.path, 'scene')) && !hasAnyRojoProjectFile
+        id: 'place-file',
+        relativePath: 'place/',
+        label: 'Roblox Studio Baseplate (.rbxlx)',
+        description:
+          "Adds Roblox Studio's official Baseplate place file in place/ tracked in Git alongside src/.",
+        exists: hasPlaceFile,
+        recommended: !hasPlaceFile
       }
     ]
 

@@ -289,7 +289,7 @@ export default function App() {
     refreshGitSummary(activeProject?.id)
   }, [activeProject?.id, refreshGitSummary])
 
-  // Watch the active project's canonical build/*.rbxlx file for Studio saves.
+  // Watch the active project's tracked place/*.rbxlx file for Studio saves.
   useEffect(() => {
     const id = activeProject?.id
     if (!id) {

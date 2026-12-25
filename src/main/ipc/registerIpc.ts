@@ -48,7 +48,6 @@ import {
   type AiCommitDraft,
   type AiCommitExecuteRequest,
   type SceneOpenStudioResult,
-  type SceneSyncActionResult,
   type SceneSyncStatus,
   type SavedFile,
   type SeleneLintResult,
@@ -961,7 +960,7 @@ export function registerIpcHandlers(services: IpcServices): void {
     async (projectId, name) => {
       const id = requireString(projectId, 'Project id')
       const result = await services.gitService.switchBranch(id, name)
-      void services.sceneSyncService?.rebuildAfterGitChange(id).catch(() => undefined)
+      void services.sceneSyncService?.notifyGitPlaceChanged(id).catch(() => undefined)
       return result
     },
     { mutating: true }
@@ -1026,7 +1025,7 @@ export function registerIpcHandlers(services: IpcServices): void {
     async (projectId) => {
       const id = requireString(projectId, 'Project id')
       const result = await services.gitService.pull(id)
-      void services.sceneSyncService?.rebuildAfterGitChange(id).catch(() => undefined)
+      void services.sceneSyncService?.notifyGitPlaceChanged(id).catch(() => undefined)
       return result
     },
     { mutating: true }
@@ -1116,7 +1115,7 @@ export function registerIpcHandlers(services: IpcServices): void {
         throw new Error('Paths must be a list of file paths.')
       }
       const result = await services.gitService.discardPaths(id, paths)
-      void services.sceneSyncService?.rebuildAfterGitChange(id).catch(() => undefined)
+      void services.sceneSyncService?.notifyGitPlaceChanged(id).catch(() => undefined)
       return result
     },
     { mutating: true }
@@ -1141,7 +1140,7 @@ export function registerIpcHandlers(services: IpcServices): void {
     async (projectId) => {
       const id = requireString(projectId, 'Project id')
       const result = await services.gitService.continueOperation(id)
-      void services.sceneSyncService?.rebuildAfterGitChange(id).catch(() => undefined)
+      void services.sceneSyncService?.notifyGitPlaceChanged(id).catch(() => undefined)
       return result
     },
     { mutating: true }
@@ -1153,7 +1152,7 @@ export function registerIpcHandlers(services: IpcServices): void {
     async (projectId) => {
       const id = requireString(projectId, 'Project id')
       const result = await services.gitService.abortOperation(id)
-      void services.sceneSyncService?.rebuildAfterGitChange(id).catch(() => undefined)
+      void services.sceneSyncService?.notifyGitPlaceChanged(id).catch(() => undefined)
       return result
     },
     { mutating: true }
@@ -1217,7 +1216,7 @@ export function registerIpcHandlers(services: IpcServices): void {
       } else {
         result = await services.gitService.stashPop(id, ref)
       }
-      void services.sceneSyncService?.rebuildAfterGitChange(id).catch(() => undefined)
+      void services.sceneSyncService?.notifyGitPlaceChanged(id).catch(() => undefined)
       return result
     },
     { mutating: true }
@@ -1854,11 +1853,15 @@ export function registerIpcHandlers(services: IpcServices): void {
   handle<SetupInstallResult>(
     services,
     IPC_CHANNELS.setupInstallRojoPlugin,
-    () => {
+    (rawProjectId) => {
       if (!services.setupServices) {
         throw new Error('Setup services are not available.')
       }
-      return services.setupServices.toolInstallerService.installRojoPlugin()
+      const projectDir =
+        typeof rawProjectId === 'string' && rawProjectId.trim()
+          ? services.projectService.findById(rawProjectId.trim())?.path
+          : undefined
+      return services.setupServices.toolInstallerService.installRojoPlugin(projectDir)
     },
     { mutating: true }
   )
@@ -2179,13 +2182,13 @@ export function registerIpcHandlers(services: IpcServices): void {
 
   handle<SceneSyncStatus>(
     services,
-    IPC_CHANNELS.sceneBuildPlace,
+    IPC_CHANNELS.sceneCreatePlace,
     async (projectId) => {
       const id = requireString(projectId, 'Project id')
       if (!services.sceneSyncService) {
         throw new Error('Scene sync service is not available.')
       }
-      return services.sceneSyncService.buildPlace(id)
+      return services.sceneSyncService.createPlaceFile(id)
     },
     { mutating: true }
   )
@@ -2207,39 +2210,15 @@ export function registerIpcHandlers(services: IpcServices): void {
     { mutating: true }
   )
 
-  handle<SceneSyncActionResult>(
+  handle<SceneSyncStatus>(
     services,
-    IPC_CHANNELS.sceneSyncFromStudio,
-    async (projectId, rawOptions) => {
+    IPC_CHANNELS.sceneDismissReload,
+    async (projectId) => {
       const id = requireString(projectId, 'Project id')
       if (!services.sceneSyncService) {
         throw new Error('Scene sync service is not available.')
       }
-      const gate = await environmentGate(services, id, 'studio.rojo')
-      if (gate && !gate.enabled) {
-        throw new Error(gate.message ?? 'Rojo and the Rojo Studio plugin are required.')
-      }
-      const dryRun = Boolean(
-        rawOptions &&
-          typeof rawOptions === 'object' &&
-          (rawOptions as { dryRun?: unknown }).dryRun === true
-      )
-      return services.sceneSyncService.syncFromStudio(id, { dryRun })
-    },
-    { mutating: true }
-  )
-
-  handle<boolean>(
-    services,
-    IPC_CHANNELS.sceneSetAutoSync,
-    (enabled) => {
-      if (typeof enabled !== 'boolean') {
-        throw new Error('enabled must be a boolean.')
-      }
-      if (!services.sceneSyncService) {
-        throw new Error('Scene sync service is not available.')
-      }
-      return services.sceneSyncService.setAutoSync(enabled)
+      return services.sceneSyncService.dismissReloadNotice(id)
     },
     { mutating: true }
   )

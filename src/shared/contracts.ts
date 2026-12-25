@@ -902,6 +902,7 @@ export interface SetupToolCheck {
 export interface RojoPluginStatus {
   installed: boolean
   source: 'local' | 'creator-store' | 'none'
+  version: string | null
   path: string | null
   pluginsDir: string | null
   message: string | null
@@ -961,6 +962,7 @@ export interface SetupInstallToolRequest {
   toolId: SetupInstallableToolId
   method?: SetupGitInstallMethod | SetupGhInstallMethod
   rokitHome?: string
+  projectDir?: string
 }
 
 export interface SetupInstallRokitToolsRequest {
@@ -996,7 +998,7 @@ export const PROJECT_INIT_FILE_IDS = [
   '.gitignore',
   '.rbxsetup.json',
   'starter-scripts',
-  'scene-starter'
+  'place-file'
 ] as const
 
 export type ProjectInitFileId = (typeof PROJECT_INIT_FILE_IDS)[number]
@@ -1097,21 +1099,13 @@ export interface SceneSyncStatus {
   projectId: string
   projectFile: string | null
   placeFilePath: string | null
+  placeFileRelativePath: string | null
   placeFileExists: boolean
-  hasSceneMapping: boolean
-  unsyncedStudioChanges: boolean
-  autoSyncOnSave: boolean
-  lastBuiltAt: string | null
-  lastSyncedAt: string | null
-  lastSyncSummary: string | null
+  placeFileSizeBytes: number | null
+  largeFileWarning: boolean
+  lastSavedAt: string | null
+  needsStudioReload: boolean
   lastError: string | null
-}
-
-export interface SceneSyncActionResult {
-  status: SceneSyncStatus
-  changedFiles: string[]
-  dryRun: boolean
-  output: string
 }
 
 export interface SceneOpenStudioResult {
@@ -1124,7 +1118,7 @@ export interface SceneOpenStudioResult {
 export interface SceneUpdatedEvent {
   projectId: string
   status: SceneSyncStatus
-  reason: 'built' | 'studio-saved' | 'synced' | 'git-rebuilt' | 'config'
+  reason: 'created' | 'opened' | 'studio-saved' | 'git-changed' | 'dismissed'
 }
 
 export interface PlacewrightApi {
@@ -1370,7 +1364,7 @@ export interface PlacewrightApi {
     installRokitTools: (
       request: SetupInstallRokitToolsRequest
     ) => Promise<IpcResult<SetupInstallResult>>
-    installRojoPlugin: () => Promise<IpcResult<SetupInstallResult>>
+    installRojoPlugin: (projectId?: string) => Promise<IpcResult<SetupInstallResult>>
     launchStudioInstaller: (
       mode: SetupStudioLaunchMode
     ) => Promise<IpcResult<SetupStudioLaunchResult>>
@@ -1388,13 +1382,9 @@ export interface PlacewrightApi {
   }
   scene: {
     status: (projectId: string) => Promise<IpcResult<SceneSyncStatus>>
-    buildPlace: (projectId: string) => Promise<IpcResult<SceneSyncStatus>>
+    createPlace: (projectId: string) => Promise<IpcResult<SceneSyncStatus>>
     openInStudio: (projectId: string) => Promise<IpcResult<SceneOpenStudioResult>>
-    syncFromStudio: (
-      projectId: string,
-      options?: { dryRun?: boolean }
-    ) => Promise<IpcResult<SceneSyncActionResult>>
-    setAutoSync: (enabled: boolean) => Promise<IpcResult<boolean>>
+    dismissReload: (projectId: string) => Promise<IpcResult<SceneSyncStatus>>
     watch: (projectId: string) => Promise<IpcResult<void>>
     unwatch: () => Promise<IpcResult<void>>
     onUpdated: (listener: (event: SceneUpdatedEvent) => void) => () => void
@@ -1514,10 +1504,9 @@ export const IPC_CHANNELS = {
   setupCheckProjectToolUpdates: 'setup:check-project-tool-updates',
   setupUpdateProjectTools: 'setup:update-project-tools',
   sceneStatus: 'scene:status',
-  sceneBuildPlace: 'scene:build-place',
+  sceneCreatePlace: 'scene:create-place',
   sceneOpenInStudio: 'scene:open-in-studio',
-  sceneSyncFromStudio: 'scene:sync-from-studio',
-  sceneSetAutoSync: 'scene:set-auto-sync',
+  sceneDismissReload: 'scene:dismiss-reload',
   sceneWatch: 'scene:watch',
   sceneUnwatch: 'scene:unwatch',
   sceneUpdated: 'scene:updated'

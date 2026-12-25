@@ -97,7 +97,8 @@ describe('ProjectInitService', () => {
         'AGENTS.md',
         '.gitignore',
         '.rbxsetup.json',
-        'starter-scripts'
+        'starter-scripts',
+        'place-file'
       ])
     )
   })
@@ -135,5 +136,16 @@ describe('ProjectInitService', () => {
     expect(toolchainService.trustProjectRepos).toHaveBeenCalledWith(projectDir, ['rojo-rbx/rojo'])
     expect(toolchainService.installFromRokit).toHaveBeenCalledWith(projectDir)
     expect(environmentService.invalidate).toHaveBeenCalledWith(project.id)
+  })
+
+  it('excludes place-file from missingRecommended when a .rbxlx place file already exists', async () => {
+    mkdirSync(path.join(projectDir, 'place'), { recursive: true })
+    writeFileSync(path.join(projectDir, 'place', 'Custom.rbxlx'), '<roblox version="4"/>')
+
+    const { service } = makeService()
+    const inspection = await service.inspect(project.id)
+    expect(inspection.missingRecommended).not.toContain('place-file')
+    const placeItem = inspection.files.find((item) => item.id === 'place-file')
+    expect(placeItem?.exists).toBe(true)
   })
 })

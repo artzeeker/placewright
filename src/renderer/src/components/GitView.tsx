@@ -436,6 +436,9 @@ export function GitView({
     const unsubscribe = window.placewright.scene.onUpdated((event) => {
       if (event.projectId === projectId && mountedRef.current) {
         setSceneStatus(event.status)
+        if (event.reason === 'studio-saved') {
+          triggerRefresh()
+        }
       }
     })
     return () => {
@@ -832,49 +835,37 @@ export function GitView({
     void handleUnstage(files.map((file) => file.path))
   }
 
-  async function handleSyncSceneFromGit(): Promise<boolean> {
-    if (!projectId || sceneBusy) return false
+  async function handleReopenInStudio(): Promise<void> {
+    if (!projectId || sceneBusy) return
     setSceneBusy(true)
     setActionError(null)
     try {
-      const res = await window.placewright.scene.syncFromStudio(projectId)
+      const res = await window.placewright.scene.openInStudio(projectId)
       if (!res.ok) {
         setActionError(res.error)
-        return false
+        return
       }
       if (mountedRef.current) {
         setSceneStatus(res.value.status)
-        setNotice(
-          res.value.changedFiles.length > 0
-            ? `Synced ${res.value.changedFiles.length} scene file(s) from Studio.`
-            : 'Scene is already up to date.'
-        )
+        setNotice(res.value.message)
       }
-      triggerRefresh()
-      return true
     } catch (caught) {
       setActionError(errorMessage(caught))
-      return false
     } finally {
       if (mountedRef.current) setSceneBusy(false)
     }
   }
 
-  async function ensureSceneSyncedBeforeCommit(): Promise<boolean> {
-    if (!sceneStatus?.unsyncedStudioChanges) return true
-    const shouldSync = await confirm({
-      title: 'Unsynced Studio scene changes',
-      message:
-        'Roblox Studio saved changes to build/*.rbxlx that have not been synced into scene/ yet.',
-      detail: 'Sync scene changes now before committing so code and scene stay aligned?',
-      confirmLabel: 'Sync scene first',
-      cancelLabel: 'Commit without syncing'
-    })
-    if (shouldSync) {
-      await handleSyncSceneFromGit()
-      return false
+  async function handleDismissReload(): Promise<void> {
+    if (!projectId || sceneBusy) return
+    try {
+      const res = await window.placewright.scene.dismissReload(projectId)
+      if (res.ok && mountedRef.current) {
+        setSceneStatus(res.value)
+      }
+    } catch {
+      // Ignore dismiss failure.
     }
-    return true
   }
 
   async function handleAiDraft(): Promise<void> {
@@ -896,7 +887,6 @@ export function GitView({
       setActionError('Resolve merge conflicts before running AI Commit.')
       return
     }
-    if (!(await ensureSceneSyncedBeforeCommit())) return
     const draftRes = await perform('ai-draft', () =>
       window.placewright.git.aiDraftCommit(pid, { stageAllIfUnstaged: true })
     )
@@ -945,7 +935,6 @@ export function GitView({
     const amend =
       amendLastCommit && currentStatus.hasCommits && currentStatus.conflictedCount === 0
     if (!canCommitStatus(currentStatus, amend) || !commitMessage.trim()) return
-    if (!(await ensureSceneSyncedBeforeCommit())) return
     const message = commitMessage
     const result = await perform('commit', () =>
       window.placewright.git.commit(pid, message, amend ? { amend: true } : undefined)
@@ -1830,28 +1819,37 @@ export function GitView({
                     )}
                   </div>
 
-                  {sceneStatus?.unsyncedStudioChanges ? (
+                  {sceneStatus?.needsStudioReload ? (
                     <div
                       className="notice notice--warning"
                       role="status"
-                      data-testid="git-scene-unsynced"
+                      data-testid="git-scene-reload"
                       style={{ marginBottom: '10px', flexDirection: 'column', alignItems: 'flex-start', gap: '8px' }}
                     >
                       <span>
-                        <strong>Unsynced Studio scene changes detected.</strong> Sync{' '}
-                        <code>build/*.rbxlx</code> into <code>scene/</code> before committing so
-                        code and scene stay together.
+                        Git updated <code>{sceneStatus.placeFileRelativePath ?? 'place/*.rbxlx'}</code>.
+                        Reopen it in Roblox Studio to view the updated scene.
                       </span>
-                      <button
-                        type="button"
-                        className="btn btn--secondary btn--small"
-                        onClick={() => void handleSyncSceneFromGit()}
-                        disabled={sceneBusy || busy}
-                        data-testid="git-sync-scene-now"
-                      >
-                        <Icon name="refresh" size={13} />
-                        {sceneBusy ? 'Syncing scene…' : 'Sync scene now'}
-                      </button>
+                      <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                        <button
+                          type="button"
+                          className="btn btn--secondary btn--small"
+                          onClick={() => void handleReopenInStudio()}
+                          disabled={sceneBusy || busy}
+                          data-testid="git-reopen-studio"
+                        >
+                          <Icon name="studio" size={13} />
+                          {sceneBusy ? 'Opening…' : 'Reopen in Studio'}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn--ghost btn--small"
+                          onClick={() => void handleDismissReload()}
+                          disabled={sceneBusy || busy}
+                        >
+                          Dismiss
+                        </button>
+                      </div>
                     </div>
                   ) : null}
 

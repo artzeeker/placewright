@@ -351,7 +351,7 @@ export class ToolInstallerService {
             bytesTotal: null,
             logLine: 'Running rojo plugin install…'
           })
-          const outcome = await this.toolchainService.installRojoPlugin(undefined, {
+          const outcome = await this.toolchainService.installRojoPlugin(request.projectDir, {
             onOutput: (line) =>
               op.progress({
                 phase: 'installing',
@@ -648,8 +648,8 @@ export class ToolInstallerService {
     })
   }
 
-  async installRojoPlugin(): Promise<SetupInstallResult> {
-    return this.installTool({ toolId: 'rojo-plugin' })
+  async installRojoPlugin(projectDir?: string): Promise<SetupInstallResult> {
+    return this.installTool({ toolId: 'rojo-plugin', projectDir })
   }
 
   async launchStudioInstaller(

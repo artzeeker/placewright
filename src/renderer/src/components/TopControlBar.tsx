@@ -309,7 +309,7 @@ export function TopControlBar({
       }
       if (projectIdRef.current === targetProjectId && mountedRef.current) {
         setSceneStatus(result.value.status)
-        showFeedback(result.value.studioLaunched ? 'Opened Studio' : 'Built place')
+        showFeedback(result.value.studioLaunched ? 'Opened Studio' : 'Place ready')
       }
       const studioRes = await window.placewright.studio.status(targetProjectId, true)
       if (studioRes.ok) {
@@ -317,39 +317,6 @@ export function TopControlBar({
       }
     } catch {
       showFeedback('Could not open Studio.')
-    } finally {
-      if (actionTokenRef.current === token) {
-        busyRef.current = null
-        if (mountedRef.current) {
-          setBusy(null)
-        }
-      }
-    }
-  }
-
-  async function handleQuickSyncScene(): Promise<void> {
-    if (!project || !rojoEnabled || busyRef.current !== null) return
-    const targetProjectId = project.id
-    const token = actionTokenRef.current + 1
-    actionTokenRef.current = token
-    busyRef.current = 'sync-scene'
-    setBusy('sync-scene')
-    try {
-      const result = await window.placewright.scene.syncFromStudio(targetProjectId)
-      if (!result.ok) {
-        showFeedback(result.error)
-        return
-      }
-      if (projectIdRef.current === targetProjectId && mountedRef.current) {
-        setSceneStatus(result.value.status)
-        showFeedback(
-          result.value.changedFiles.length > 0
-            ? `Synced ${result.value.changedFiles.length} file(s)`
-            : 'Scene up to date'
-        )
-      }
-    } catch {
-      showFeedback('Scene sync failed.')
     } finally {
       if (actionTokenRef.current === token) {
         busyRef.current = null
@@ -501,7 +468,7 @@ export function TopControlBar({
               title={
                 !rojoEnabled
                   ? (rojoBlockedMessage ?? 'Install Rojo and the Rojo Studio plugin first.')
-                  : 'Build fresh .rbxlx from Git, start Rojo serve, and open Roblox Studio'
+                  : 'Start Rojo serve (for src/ code) and open the Git-tracked .rbxlx place in Roblox Studio'
               }
               disabled={busy !== null || !rojoEnabled}
               onClick={() => void handleOpenStudio()}
@@ -511,17 +478,17 @@ export function TopControlBar({
               <span>{busy === 'open-studio' ? 'Opening…' : 'Open Studio'}</span>
             </button>
           </div>
-          {sceneStatus?.unsyncedStudioChanges ? (
+          {sceneStatus?.needsStudioReload ? (
             <button
               type="button"
               className="environment-chip is-warning"
-              onClick={() => void handleQuickSyncScene()}
+              onClick={() => void handleOpenStudio()}
               disabled={busy !== null || !rojoEnabled}
-              title="Roblox Studio saved changes to build/*.rbxlx that have not been synced back into scene/ yet"
-              data-testid="topbar-sync-scene"
+              title="Git updated place/*.rbxlx. Click to reopen it in Roblox Studio."
+              data-testid="topbar-reload-studio"
             >
               <span className="status-dot status-dot--warning" aria-hidden="true" />
-              <span>{busy === 'sync-scene' ? 'Syncing…' : 'Sync Scene'}</span>
+              <span>{busy === 'open-studio' ? 'Opening…' : 'Reload Studio'}</span>
             </button>
           ) : null}
           {feedback ? (

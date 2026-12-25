@@ -564,7 +564,6 @@ export class ProjectEnvironmentService {
         )
       ])
     evaluations.set('rokit', rokitEval)
-    evaluations.set('rojo-plugin', this.evaluateRojoPlugin())
     evaluations.set('git', gitEval)
     evaluations.set('gh', ghEval)
     evaluations.set('agent', agentEval)
@@ -572,6 +571,12 @@ export class ProjectEnvironmentService {
     cliTools.forEach((tool, index) => {
       evaluations.set(tool, restEvals[index])
     })
+    const rojoEval = evaluations.get('rojo')
+    const semverMatch = (value: string | null | undefined): string | null =>
+      value ? (/(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)/.exec(value)?.[1] ?? null) : null
+    const targetRojoVersion =
+      semverMatch(rojoEval?.version) ?? semverMatch(pinFor('rojo'))
+    evaluations.set('rojo-plugin', this.evaluateRojoPlugin(targetRojoVersion))
 
     const tools: ProjectEnvironmentTool[] = PROJECT_ENVIRONMENT_TOOL_IDS.map(
       (id) => {
@@ -584,13 +589,15 @@ export class ProjectEnvironmentService {
           version: evaluation.version,
           path: evaluation.path,
           pinned:
-            id === 'rojo' ||
-            id === 'wally' ||
-            id === 'selene' ||
-            id === 'stylua' ||
-            id === 'lune'
-              ? pinFor(id)
-              : null,
+            id === 'rojo-plugin'
+              ? targetRojoVersion
+              : id === 'rojo' ||
+                  id === 'wally' ||
+                  id === 'selene' ||
+                  id === 'stylua' ||
+                  id === 'lune'
+                ? pinFor(id)
+                : null,
           message: evaluation.message,
           guidance: evaluation.guidance
         }
@@ -921,12 +928,54 @@ export class ProjectEnvironmentService {
     }
   }
 
-  private evaluateRojoPlugin(): ToolEvaluation {
+  private evaluateRojoPlugin(targetRojoVersion: string | null): ToolEvaluation {
     const plugin = detectRojoPlugin(this.env, this.platform)
     if (plugin.installed) {
+      if (
+        plugin.version &&
+        targetRojoVersion &&
+        plugin.version !== targetRojoVersion
+      ) {
+        const pluginMajor = Number.parseInt(plugin.version.split('.')[0] ?? '', 10)
+        const targetMajor = Number.parseInt(targetRojoVersion.split('.')[0] ?? '', 10)
+        const incompatibleMajor =
+          Number.isFinite(pluginMajor) &&
+          Number.isFinite(targetMajor) &&
+          pluginMajor !== targetMajor
+        if (incompatibleMajor) {
+          return {
+            status: 'broken',
+            version: plugin.version,
+            path: plugin.path,
+            message: `Rojo Studio plugin ${plugin.version} is incompatible with project Rojo ${targetRojoVersion}. Click Install to run "rojo plugin install" for this project, then restart Roblox Studio.`,
+            guidance: [
+              `Click Install to install Rojo plugin ${targetRojoVersion}, then restart Roblox Studio.`
+            ]
+          }
+        }
+        const guidance = [
+          `Click Update plugin or Open Studio to install Rojo plugin ${targetRojoVersion}, then restart Roblox Studio if it is open.`
+        ]
+        if (plugin.hasDuplicateCloudPlugin) {
+          guidance.push(
+            'Open Roblox Studio → Plugins → Manage Plugins and disable the duplicate Creator Store Rojo copy.'
+          )
+        }
+        return {
+          status: 'ready',
+          version: plugin.version,
+          path: plugin.path,
+          message: `Rojo Studio plugin ${plugin.version} does not match project Rojo ${targetRojoVersion}. Placewright will sync it automatically when you open Studio or click Update plugin (restart Studio if already open).${
+            plugin.hasDuplicateCloudPlugin
+              ? ' A duplicate Creator Store copy was also detected.'
+              : ''
+          }`,
+          guidance
+        }
+      }
       return {
         status: 'ready',
-        version: null,
+        version: plugin.version,
         path: plugin.path,
         message: plugin.message,
         guidance: plugin.hasDuplicateCloudPlugin

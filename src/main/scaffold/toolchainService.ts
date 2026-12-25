@@ -802,6 +802,65 @@ export class ToolchainService implements ScaffoldToolchain {
     }
   }
 
+  async ensureRojoPluginMatchesProject(projectDir: string): Promise<{
+    synced: boolean
+    previousVersion: string | null
+    targetVersion: string | null
+    plugin: RojoPluginStatus
+    error: string | null
+  }> {
+    const plugin = detectRojoPlugin(this.env, this.platform)
+    const rojoPath = this.findRojoExecutable(projectDir)
+    if (!rojoPath) {
+      return {
+        synced: false,
+        previousVersion: plugin.version,
+        targetVersion: null,
+        plugin,
+        error: null
+      }
+    }
+
+    const versionResult = await this.run(rojoPath, ['--version'], {
+      cwd: projectDir,
+      env: this.withPathPrefix(this.env, [
+        path.dirname(rojoPath),
+        ...rokitHomeBinDirectories(this.env)
+      ]),
+      timeoutMs: 15_000
+    })
+    const targetVersion = versionResult.ok
+      ? extractVersion(
+          `${versionResult.stdout}\n${versionResult.stderr}`,
+          /(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)/
+        )
+      : null
+
+    const needsSync =
+      plugin.source !== 'local' ||
+      (plugin.version !== null &&
+        targetVersion !== null &&
+        plugin.version !== targetVersion)
+    if (!needsSync) {
+      return {
+        synced: false,
+        previousVersion: plugin.version,
+        targetVersion,
+        plugin,
+        error: null
+      }
+    }
+
+    const outcome = await this.installRojoPlugin(projectDir)
+    return {
+      synced: outcome.ok,
+      previousVersion: plugin.version,
+      targetVersion,
+      plugin: outcome.plugin,
+      error: outcome.error
+    }
+  }
+
   private async installTools(
     projectDir: string,
     tools: ToolchainToolName[],
@@ -896,6 +955,9 @@ export class ToolchainService implements ScaffoldToolchain {
     }
 
     if (!rojoShim || !buildProjectFile) {
+      if (rojoShim) {
+        await this.ensureRojoPluginMatchesProject(projectDir).catch(() => undefined)
+      }
       return {
         attempted: true,
         toolsInstalled: true,
@@ -946,6 +1008,7 @@ export class ToolchainService implements ScaffoldToolchain {
       }
     }
 
+    await this.ensureRojoPluginMatchesProject(projectDir).catch(() => undefined)
     return {
       attempted: true,
       toolsInstalled: true,

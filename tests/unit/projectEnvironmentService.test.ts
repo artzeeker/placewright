@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -10,6 +10,7 @@ import type {
   ToolchainOutcome
 } from '@shared/contracts'
 import { ProjectEnvironmentService } from '../../src/main/environment/projectEnvironmentService'
+import { readRojoPluginVersion } from '../../src/main/setup/managedPaths'
 import type { ProjectService } from '../../src/main/projects/projectService'
 import type {
   ToolCommandOptions,
@@ -592,6 +593,78 @@ describe('ProjectEnvironmentService', () => {
       installUrl: null
     })
     expect(featureGate(status, 'studio.rojo')).toMatchObject({
+      enabled: false,
+      missingTools: ['rojo-plugin']
+    })
+  })
+
+  it('reads Rojo plugin versions from binary .rbxm and XML .rbxmx files', () => {
+    const binaryPath = path.join(tempRoot, 'RojoManagedPlugin.rbxm')
+    const versionBytes = Buffer.from('7.7.1', 'ascii')
+    const lenBuf = Buffer.alloc(4)
+    lenBuf.writeUInt32LE(versionBytes.length, 0)
+    writeFileSync(
+      binaryPath,
+      Buffer.concat([
+        Buffer.from('<roblox!\x89\xff\r\n\x1a\n', 'latin1'),
+        Buffer.from('VersionPROP\x19\x00\x00\x00\x17\x00\x00\x00\x00\x00\x00\x00\xf0\x08\x03\x00\x00\x00', 'latin1'),
+        Buffer.from('\x05\x00\x00\x00Value\x01', 'latin1'),
+        lenBuf,
+        versionBytes,
+        Buffer.from('PRNT', 'ascii')
+      ])
+    )
+    expect(readRojoPluginVersion(binaryPath)).toBe('7.7.1')
+
+    const xmlPath = path.join(tempRoot, 'Rojo.rbxmx')
+    writeFileSync(
+      xmlPath,
+      '<roblox version="4"><Item class="StringValue"><Properties><string name="Name">Version</string><string name="Value">7.8.1</string></Properties></Item></roblox>'
+    )
+    expect(readRojoPluginVersion(xmlPath)).toBe('7.8.1')
+
+    const plainPath = path.join(tempRoot, 'Fake.rbxm')
+    writeFileSync(plainPath, 'plugin')
+    expect(readRojoPluginVersion(plainPath)).toBeNull()
+  })
+
+  it('reports same-major plugin mismatches as ready with warning and cross-major as broken', async () => {
+    const makeBinary = (ver: string): Buffer => {
+      const vb = Buffer.from(ver, 'ascii')
+      const lb = Buffer.alloc(4)
+      lb.writeUInt32LE(vb.length, 0)
+      return Buffer.concat([
+        Buffer.from('VersionPROP\x00\x00\x00', 'latin1'),
+        Buffer.from('\x05\x00\x00\x00Value\x01', 'latin1'),
+        lb,
+        vb
+      ])
+    }
+    const rokitPath = path.join(projectDir, 'rokit.toml')
+    writeFileSync(rokitPath, readFileSync(rokitPath, 'utf8').replace('7.7.1', '7.8.1'))
+    const pluginPath = path.join(env.PLACEWRIGHT_ROBLOX_DIR!, 'Plugins', 'Rojo.rbxm')
+    writeFileSync(pluginPath, makeBinary('7.7.1'))
+    const { service } = createService({
+      runner: createRunner({ versions: { rojo: 'Rojo 7.8.1' } }).runner
+    })
+    const minorMismatch = await service.status(project.id)
+    expect(toolStatus(minorMismatch, 'rojo-plugin')).toMatchObject({
+      status: 'ready',
+      version: '7.7.1',
+      pinned: '7.8.1',
+      message: expect.stringMatching(/does not match project Rojo 7\.8\.1/)
+    })
+    expect(featureGate(minorMismatch, 'studio.rojo')?.enabled).toBe(true)
+
+    writeFileSync(pluginPath, makeBinary('6.2.0'))
+    const majorMismatch = await service.status(project.id, true)
+    expect(toolStatus(majorMismatch, 'rojo-plugin')).toMatchObject({
+      status: 'broken',
+      version: '6.2.0',
+      pinned: '7.8.1',
+      message: expect.stringMatching(/incompatible with project Rojo 7\.8\.1/)
+    })
+    expect(featureGate(majorMismatch, 'studio.rojo')).toMatchObject({
       enabled: false,
       missingTools: ['rojo-plugin']
     })

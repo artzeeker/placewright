@@ -14,8 +14,7 @@ export const SETTING_KEYS = {
   activeProjectId: 'ui.activeProjectId',
   desktopNotifications: 'ui.desktopNotifications',
   onboardingCompletedVersion: 'onboarding.completedVersion',
-  defaultProjectsDir: 'onboarding.defaultProjectsDir',
-  autoSyncSceneOnSave: 'studio.autoSyncSceneOnSave'
+  defaultProjectsDir: 'onboarding.defaultProjectsDir'
 } as const
 
 function overrideKey(agentId: AgentId): string {
@@ -152,17 +151,5 @@ export class SettingsService {
     }
     validateLauncherPath(cleaned)
     this.repository.set(SETTING_KEYS.defaultProjectsDir, cleaned)
-  }
-
-  getAutoSyncSceneOnSave(): boolean {
-    return this.repository.get(SETTING_KEYS.autoSyncSceneOnSave) !== 'false'
-  }
-
-  setAutoSyncSceneOnSave(enabled: boolean): boolean {
-    if (typeof enabled !== 'boolean') {
-      throw new Error('autoSyncSceneOnSave must be a boolean.')
-    }
-    this.repository.set(SETTING_KEYS.autoSyncSceneOnSave, enabled ? 'true' : 'false')
-    return enabled
   }
 }

@@ -1,46 +1,41 @@
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, readdirSync, readFileSync, statSync, watch, type FSWatcher } from 'node:fs'
+import { existsSync, readdirSync, statSync, watch, type FSWatcher } from 'node:fs'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import type {
   Project,
   SceneOpenStudioResult,
-  SceneSyncActionResult,
   SceneSyncStatus,
   SceneUpdatedEvent
 } from '@shared/contracts'
 import type { Logger } from '../logging/logger'
-import { captureCommand } from '../process/command'
 import type { ProjectService } from '../projects/projectService'
-import { stripAnsi, type ToolchainService } from '../scaffold/toolchainService'
-import type { SettingsService } from '../settings/settingsService'
+import { getStarterBaseplateRbxlx } from '../scaffold/baseplateTemplate'
+import { sanitizePlaceFileName } from '../scaffold/template'
+import type { ToolchainService } from '../scaffold/toolchainService'
 import type { StudioService } from './studioService'
 
-const STATE_FILE_NAME = '.placewright-scene-state.json'
-const BUILD_TIMEOUT_MS = 120_000
-const SYNCBACK_TIMEOUT_MS = 120_000
-const WATCH_DEBOUNCE_MS = 800
+export { sanitizePlaceFileName }
 
-interface PersistedSceneState {
-  lastBuiltAt: string | null
-  lastBuiltHash: string | null
-  lastSyncedAt: string | null
-  lastSyncSummary: string | null
-}
+export const LARGE_PLACE_WARNING_BYTES = 25 * 1024 * 1024
+const WATCH_DEBOUNCE_MS = 800
 
 export interface SceneSyncServiceOptions {
   projectService: ProjectService
   studioService: StudioService
-  toolchainService: ToolchainService
-  settingsService: SettingsService
+  toolchainService?: ToolchainService
   logger: Logger
-  env?: NodeJS.ProcessEnv
-  platform?: NodeJS.Platform
   openPath?: (targetPath: string) => Promise<string>
   spawnDetached?: (executable: string, args: string[]) => void
   emitUpdated?: (event: SceneUpdatedEvent) => void
   now?: () => Date
+}
+
+export interface ResolvedPlaceFile {
+  fullPath: string
+  relativePath: string
+  exists: boolean
 }
 
 function isFile(candidate: string): boolean {
@@ -51,13 +46,21 @@ function isFile(candidate: string): boolean {
   }
 }
 
-export function sanitizePlaceFileName(projectName: string): string {
-  const cleaned = projectName
-    .replace(/[\u0000-\u001f<>:"/\\|?*]/g, '-')
-    .replace(/\s+/g, '-')
-    .replace(/-+/g, '-')
-    .replace(/^[.\- ]+|[.\- ]+$/g, '')
-  return cleaned.slice(0, 64) || 'game'
+function isDirectory(candidate: string): boolean {
+  try {
+    return existsSync(candidate) && statSync(candidate).isDirectory()
+  } catch {
+    return false
+  }
+}
+
+function isErrno(error: unknown, code: string): boolean {
+  return Boolean(
+    error &&
+      typeof error === 'object' &&
+      'code' in error &&
+      (error as NodeJS.ErrnoException).code === code
+  )
 }
 
 async function hashFileSha256(filePath: string): Promise<string | null> {
@@ -92,64 +95,48 @@ function findProjectFile(projectDir: string): string | null {
   return files.length === 1 ? files[0] : null
 }
 
-function inspectSceneMapping(projectDir: string, projectFile: string | null): boolean {
-  if (!projectFile) return false
-  const fullPath = path.join(projectDir, projectFile)
-  if (!isFile(fullPath)) return false
-  try {
-    const parsed = JSON.parse(readFileSync(fullPath, 'utf8')) as {
-      tree?: Record<string, unknown>
-      syncbackRules?: unknown
-    }
-    if (parsed.syncbackRules) {
-      return true
-    }
-    const tree = parsed.tree
-    if (!tree || typeof tree !== 'object') return false
-    for (const service of ['Workspace', 'Lighting', 'StarterGui', 'SoundService']) {
-      const node = tree[service]
-      if (node && typeof node === 'object' && '$path' in node) {
-        return true
-      }
-    }
-    return false
-  } catch {
-    return false
+function pickPlaceFileInDir(dirPath: string): string | null {
+  if (!isDirectory(dirPath)) {
+    return null
   }
-}
-
-function parseSyncbackList(output: string): string[] {
-  return stripAnsi(output)
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter(Boolean)
+  let entries: string[] = []
+  try {
+    entries = readdirSync(dirPath)
+  } catch {
+    return null
+  }
+  const files = entries
+    .filter((name) => isFile(path.join(dirPath, name)))
+    .sort((a, b) => a.localeCompare(b))
+  const rbxlx = files.find((name) => name.toLowerCase().endsWith('.rbxlx'))
+  if (rbxlx) return rbxlx
+  const rbxl = files.find((name) => name.toLowerCase().endsWith('.rbxl'))
+  return rbxl ?? null
 }
 
 export class SceneSyncService {
   private readonly projectService: ProjectService
   private readonly studioService: StudioService
-  private readonly toolchainService: ToolchainService
-  private readonly settingsService: SettingsService
+  private readonly toolchainService?: ToolchainService
   private readonly logger: Logger
-  private readonly env: NodeJS.ProcessEnv
   private readonly openPath?: (targetPath: string) => Promise<string>
   private readonly spawnDetached: (executable: string, args: string[]) => void
   private readonly emitUpdated?: (event: SceneUpdatedEvent) => void
-  private readonly now: () => Date
 
   private watcher: FSWatcher | null = null
   private watchedProjectId: string | null = null
+  private watchedDirPath: string | null = null
   private watchTimer: NodeJS.Timeout | null = null
   private internalWriteProjects = new Set<string>()
+  private lastKnownHashes = new Map<string, string | null>()
+  private needsReloadProjects = new Set<string>()
   private lastErrors = new Map<string, string | null>()
 
   constructor(options: SceneSyncServiceOptions) {
     this.projectService = options.projectService
     this.studioService = options.studioService
     this.toolchainService = options.toolchainService
-    this.settingsService = options.settingsService
     this.logger = options.logger
-    this.env = options.env ?? process.env
     this.openPath = options.openPath
     this.spawnDetached =
       options.spawnDetached ??
@@ -162,7 +149,6 @@ export class SceneSyncService {
         child.unref()
       })
     this.emitUpdated = options.emitUpdated
-    this.now = options.now ?? (() => new Date())
   }
 
   private requireProject(projectId: string): Project {
@@ -176,130 +162,96 @@ export class SceneSyncService {
     return project
   }
 
-  getPlaceFilePath(project: Project): string {
-    return path.join(
-      project.path,
-      'build',
-      `${sanitizePlaceFileName(project.name)}.rbxlx`
-    )
-  }
-
-  private stateFilePath(project: Project): string {
-    return path.join(project.path, 'build', STATE_FILE_NAME)
-  }
-
-  private async readState(project: Project): Promise<PersistedSceneState> {
-    const filePath = this.stateFilePath(project)
-    if (!isFile(filePath)) {
+  resolvePlaceFile(project: Project): ResolvedPlaceFile {
+    const placeDir = path.join(project.path, 'place')
+    const inPlaceDir = pickPlaceFileInDir(placeDir)
+    if (inPlaceDir) {
       return {
-        lastBuiltAt: null,
-        lastBuiltHash: null,
-        lastSyncedAt: null,
-        lastSyncSummary: null
+        fullPath: path.join(placeDir, inPlaceDir),
+        relativePath: `place/${inPlaceDir}`,
+        exists: true
       }
     }
-    try {
-      const parsed = JSON.parse(await readFile(filePath, 'utf8')) as Partial<PersistedSceneState>
+
+    const inRootDir = pickPlaceFileInDir(project.path)
+    if (inRootDir) {
       return {
-        lastBuiltAt: typeof parsed.lastBuiltAt === 'string' ? parsed.lastBuiltAt : null,
-        lastBuiltHash: typeof parsed.lastBuiltHash === 'string' ? parsed.lastBuiltHash : null,
-        lastSyncedAt: typeof parsed.lastSyncedAt === 'string' ? parsed.lastSyncedAt : null,
-        lastSyncSummary: typeof parsed.lastSyncSummary === 'string' ? parsed.lastSyncSummary : null
-      }
-    } catch {
-      return {
-        lastBuiltAt: null,
-        lastBuiltHash: null,
-        lastSyncedAt: null,
-        lastSyncSummary: null
+        fullPath: path.join(project.path, inRootDir),
+        relativePath: inRootDir,
+        exists: true
       }
     }
-  }
 
-  private async writeState(project: Project, state: PersistedSceneState): Promise<void> {
-    const buildDir = path.join(project.path, 'build')
-    await mkdir(buildDir, { recursive: true })
-    await writeFile(
-      this.stateFilePath(project),
-      `${JSON.stringify(state, null, 2)}\n`,
-      'utf8'
-    )
+    const fileName = `${sanitizePlaceFileName(project.name)}.rbxlx`
+    return {
+      fullPath: path.join(placeDir, fileName),
+      relativePath: `place/${fileName}`,
+      exists: false
+    }
   }
 
   async getStatus(projectId: string): Promise<SceneSyncStatus> {
     const project = this.requireProject(projectId)
     const projectFile = findProjectFile(project.path)
-    const hasSceneMapping = inspectSceneMapping(project.path, projectFile)
-    const placeFilePath = this.getPlaceFilePath(project)
-    const placeFileExists = isFile(placeFilePath)
-    const state = await this.readState(project)
-    const currentHash = placeFileExists ? await hashFileSha256(placeFilePath) : null
-    const unsyncedStudioChanges = Boolean(
-      placeFileExists &&
-        currentHash &&
-        state.lastBuiltHash &&
-        currentHash !== state.lastBuiltHash
-    )
+    const resolved = this.resolvePlaceFile(project)
+    let placeFileSizeBytes: number | null = null
+    let lastSavedAt: string | null = null
+
+    if (resolved.exists) {
+      try {
+        const info = statSync(resolved.fullPath)
+        placeFileSizeBytes = info.size
+        lastSavedAt = info.mtime.toISOString()
+      } catch {
+        placeFileSizeBytes = null
+        lastSavedAt = null
+      }
+      if (!this.lastKnownHashes.has(project.id)) {
+        const hash = await hashFileSha256(resolved.fullPath)
+        this.lastKnownHashes.set(project.id, hash)
+      }
+    }
 
     return {
       projectId: project.id,
       projectFile,
-      placeFilePath,
-      placeFileExists,
-      hasSceneMapping,
-      unsyncedStudioChanges,
-      autoSyncOnSave: this.settingsService.getAutoSyncSceneOnSave(),
-      lastBuiltAt: state.lastBuiltAt,
-      lastSyncedAt: state.lastSyncedAt,
-      lastSyncSummary: state.lastSyncSummary,
+      placeFilePath: resolved.fullPath,
+      placeFileRelativePath: resolved.relativePath,
+      placeFileExists: resolved.exists,
+      placeFileSizeBytes,
+      largeFileWarning:
+        placeFileSizeBytes !== null && placeFileSizeBytes >= LARGE_PLACE_WARNING_BYTES,
+      lastSavedAt,
+      needsStudioReload: this.needsReloadProjects.has(project.id),
       lastError: this.lastErrors.get(project.id) ?? null
     }
   }
 
-  async buildPlace(
-    projectId: string,
-    reason: 'built' | 'git-rebuilt' = 'built'
-  ): Promise<SceneSyncStatus> {
+  async createPlaceFile(projectId: string): Promise<SceneSyncStatus> {
     const project = this.requireProject(projectId)
-    const projectFile = findProjectFile(project.path)
-    if (!projectFile) {
-      throw new Error('No Rojo project file (*.project.json) was found in this project.')
+    const resolved = this.resolvePlaceFile(project)
+    if (resolved.exists) {
+      return this.getStatus(project.id)
     }
-    const rojoPath = this.toolchainService.findRojoExecutable(project.path)
-    if (!rojoPath) {
-      throw new Error('Rojo was not found. Install Rojo via Environment setup first.')
-    }
-
-    const placeFilePath = this.getPlaceFilePath(project)
-    await mkdir(path.dirname(placeFilePath), { recursive: true })
 
     this.internalWriteProjects.add(project.id)
     try {
-      const env = { ...this.env }
-      delete env.ELECTRON_RUN_AS_NODE
-      const result = await captureCommand(
-        rojoPath,
-        ['build', projectFile, '-o', placeFilePath],
-        {
-          cwd: project.path,
-          env,
-          timeoutMs: BUILD_TIMEOUT_MS
+      await mkdir(path.dirname(resolved.fullPath), { recursive: true })
+      try {
+        await writeFile(resolved.fullPath, getStarterBaseplateRbxlx(), {
+          encoding: 'utf8',
+          flag: 'wx'
+        })
+      } catch (error) {
+        if (!isErrno(error, 'EEXIST')) {
+          const msg = error instanceof Error ? error.message : String(error)
+          this.lastErrors.set(project.id, msg)
+          throw error
         }
-      )
-      if (result.error || result.code !== 0) {
-        const msg =
-          stripAnsi(result.stderr || result.stdout || result.error?.message || '').trim() ||
-          `rojo build exited with code ${result.code}`
-        this.lastErrors.set(project.id, msg)
-        throw new Error(`Could not build Roblox place: ${msg}`)
       }
-      const newHash = await hashFileSha256(placeFilePath)
-      const previous = await this.readState(project)
-      await this.writeState(project, {
-        ...previous,
-        lastBuiltAt: this.now().toISOString(),
-        lastBuiltHash: newHash
-      })
+      const hash = await hashFileSha256(resolved.fullPath)
+      this.lastKnownHashes.set(project.id, hash)
+      this.needsReloadProjects.delete(project.id)
       this.lastErrors.set(project.id, null)
     } finally {
       this.internalWriteProjects.delete(project.id)
@@ -307,61 +259,92 @@ export class SceneSyncService {
 
     const status = await this.getStatus(project.id)
     this.watchProject(project.id)
-    this.emitUpdated?.({ projectId: project.id, status, reason })
-    this.logger.info('Built canonical place file', {
+    this.emitUpdated?.({ projectId: project.id, status, reason: 'created' })
+    this.logger.info('Created official Baseplate place file', {
       projectId: project.id,
-      placeFilePath,
-      reason
+      placeFilePath: resolved.fullPath
     })
     return status
   }
 
   async openInStudio(projectId: string): Promise<SceneOpenStudioResult> {
     const project = this.requireProject(projectId)
-    const status = await this.buildPlace(projectId, 'built')
+    let resolved = this.resolvePlaceFile(project)
+    if (!resolved.exists) {
+      await this.createPlaceFile(project.id)
+      resolved = this.resolvePlaceFile(project)
+    }
 
     let rojoStarted = false
-    try {
-      await this.studioService.startRojo(projectId)
-      rojoStarted = true
-    } catch (error) {
-      const msg = error instanceof Error ? error.message : String(error)
-      if (!/already/i.test(msg)) {
-        this.logger.warn('Could not start Rojo while opening Studio', {
+    if (!this.studioService.isRojoRunningForProject(project.id)) {
+      try {
+        await this.studioService.startRojo(project.id)
+        rojoStarted = true
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : String(error)
+        if (!/already/i.test(msg)) {
+          this.logger.warn('Could not start Rojo while opening Studio', {
+            projectId,
+            error: msg
+          })
+        }
+      }
+    }
+
+    let pluginSyncedVersion: string | null = null
+    if (this.toolchainService) {
+      try {
+        const sync = await this.toolchainService.ensureRojoPluginMatchesProject(project.path)
+        if (sync.synced && sync.targetVersion) {
+          pluginSyncedVersion = sync.targetVersion
+        }
+      } catch (error) {
+        this.logger.warn('Could not sync Rojo Studio plugin before opening Studio', {
           projectId,
-          error: msg
+          error: error instanceof Error ? error.message : String(error)
         })
       }
     }
 
     let studioLaunched = false
-    let message = `Built ${path.basename(status.placeFilePath!)}.`
+    let message = `Ready to open ${path.basename(resolved.fullPath)}.`
     const snapshot = await this.studioService.getInstallationSnapshot(false)
-    if (snapshot.info.studioExecutable && status.placeFilePath) {
+    if (snapshot.info.studioExecutable) {
       try {
-        this.spawnDetached(snapshot.info.studioExecutable, [status.placeFilePath])
+        this.spawnDetached(snapshot.info.studioExecutable, [resolved.fullPath])
         studioLaunched = true
-        message = `Opened ${path.basename(status.placeFilePath)} in Roblox Studio${
+        const openDetail = `opened ${resolved.relativePath} in Roblox Studio${
           rojoStarted ? ' with Rojo serve running.' : '.'
         }`
+        message = pluginSyncedVersion
+          ? `Updated Rojo plugin to ${pluginSyncedVersion} and ${openDetail}`
+          : `${openDetail[0].toUpperCase()}${openDetail.slice(1)}`
       } catch (error) {
-        message = `Built ${path.basename(status.placeFilePath)}, but could not launch Roblox Studio: ${
+        message = `Could not launch Roblox Studio for ${resolved.relativePath}: ${
           error instanceof Error ? error.message : String(error)
         }`
       }
-    } else if (this.openPath && status.placeFilePath) {
-      const openErr = await this.openPath(status.placeFilePath)
+    } else if (this.openPath) {
+      const openErr = await this.openPath(resolved.fullPath)
       if (!openErr) {
         studioLaunched = true
-        message = `Opened ${path.basename(status.placeFilePath)}.`
+        message = pluginSyncedVersion
+          ? `Updated Rojo plugin to ${pluginSyncedVersion} and opened ${resolved.relativePath}.`
+          : `Opened ${resolved.relativePath}.`
       } else {
-        message = `Built ${path.basename(status.placeFilePath)}. Open it manually in Roblox Studio (${openErr}).`
+        message = `Open ${resolved.relativePath} manually in Roblox Studio (${openErr}).`
       }
     } else {
-      message = `Built ${path.basename(status.placeFilePath!)}. Roblox Studio was not found on this machine.`
+      message = `Roblox Studio was not found on this machine. Open ${resolved.relativePath} manually.`
     }
 
+    this.needsReloadProjects.delete(project.id)
+    const hash = await hashFileSha256(resolved.fullPath)
+    this.lastKnownHashes.set(project.id, hash)
+    this.lastErrors.set(project.id, null)
+    const status = await this.getStatus(project.id)
     this.watchProject(project.id)
+    this.emitUpdated?.({ projectId: project.id, status, reason: 'opened' })
     return {
       status,
       rojoStarted,
@@ -370,108 +353,41 @@ export class SceneSyncService {
     }
   }
 
-  async syncFromStudio(
-    projectId: string,
-    options: { dryRun?: boolean } = {}
-  ): Promise<SceneSyncActionResult> {
-    const project = this.requireProject(projectId)
-    const projectFile = findProjectFile(project.path)
-    if (!projectFile) {
-      throw new Error('No Rojo project file (*.project.json) was found in this project.')
-    }
-    const placeFilePath = this.getPlaceFilePath(project)
-    if (!isFile(placeFilePath)) {
-      throw new Error(
-        'No built place file found yet. Click Open in Studio or Rebuild Place first.'
-      )
-    }
-    const rojoPath = this.toolchainService.findRojoExecutable(project.path)
-    if (!rojoPath) {
-      throw new Error('Rojo was not found. Install Rojo via Environment setup first.')
-    }
-    const dryRun = options.dryRun === true
-    const args = [
-      'syncback',
-      '--non-interactive',
-      '--list',
-      '--color',
-      'never',
-      ...(dryRun ? ['--dry-run'] : []),
-      '--input',
-      placeFilePath,
-      projectFile
-    ]
+  async notifyGitPlaceChanged(projectId: string): Promise<void> {
+    const project = this.projectService.findById(projectId)
+    if (!project || !project.exists) return
+    const resolved = this.resolvePlaceFile(project)
+    const currentHash = resolved.exists ? await hashFileSha256(resolved.fullPath) : null
+    const hadPrevious = this.lastKnownHashes.has(project.id)
+    const previousHash = this.lastKnownHashes.get(project.id) ?? null
 
-    this.internalWriteProjects.add(project.id)
-    let output = ''
-    let changedFiles: string[] = []
-    try {
-      const env = { ...this.env }
-      delete env.ELECTRON_RUN_AS_NODE
-      const result = await captureCommand(rojoPath, args, {
-        cwd: project.path,
-        env,
-        timeoutMs: SYNCBACK_TIMEOUT_MS,
-        maxOutputChars: 2_000_000
-      })
-      if (result.error || result.code !== 0) {
-        const msg =
-          stripAnsi(result.stderr || result.stdout || result.error?.message || '').trim() ||
-          `rojo syncback exited with code ${result.code}`
-        this.lastErrors.set(project.id, msg)
-        throw new Error(`Could not sync scene from Studio: ${msg}`)
+    if (hadPrevious && previousHash !== currentHash) {
+      if (currentHash !== null) {
+        this.needsReloadProjects.add(project.id)
+      } else {
+        this.needsReloadProjects.delete(project.id)
       }
-      changedFiles = parseSyncbackList(result.stdout)
-      output = stripAnsi([result.stderr, result.stdout].filter(Boolean).join('\n')).trim()
-      if (!dryRun) {
-        const currentHash = await hashFileSha256(placeFilePath)
-        const previous = await this.readState(project)
-        await this.writeState(project, {
-          ...previous,
-          lastBuiltHash: currentHash,
-          lastSyncedAt: this.now().toISOString(),
-          lastSyncSummary:
-            changedFiles.length > 0
-              ? `Synced ${changedFiles.length} scene file(s)`
-              : 'Scene already up to date'
-        })
-        this.lastErrors.set(project.id, null)
-      }
-    } finally {
-      this.internalWriteProjects.delete(project.id)
-    }
-
-    const status = await this.getStatus(project.id)
-    if (!dryRun) {
-      this.emitUpdated?.({ projectId: project.id, status, reason: 'synced' })
-      this.logger.info('Synced scene from Studio via rojo syncback', {
+      this.lastKnownHashes.set(project.id, currentHash)
+      const status = await this.getStatus(project.id)
+      this.watchProject(project.id)
+      this.emitUpdated?.({ projectId: project.id, status, reason: 'git-changed' })
+      this.logger.info('Place file updated by Git operation', {
         projectId: project.id,
-        changedCount: changedFiles.length
+        placeFilePath: resolved.fullPath,
+        needsStudioReload: status.needsStudioReload
       })
+      return
     }
-    return {
-      status,
-      changedFiles,
-      dryRun,
-      output
-    }
+
+    this.lastKnownHashes.set(project.id, currentHash)
   }
 
-  async setAutoSync(enabled: boolean): Promise<boolean> {
-    const saved = this.settingsService.setAutoSyncSceneOnSave(enabled)
-    if (this.watchedProjectId) {
-      try {
-        const status = await this.getStatus(this.watchedProjectId)
-        this.emitUpdated?.({
-          projectId: this.watchedProjectId,
-          status,
-          reason: 'config'
-        })
-      } catch {
-        // Ignore if project was removed.
-      }
-    }
-    return saved
+  async dismissReloadNotice(projectId: string): Promise<SceneSyncStatus> {
+    const project = this.requireProject(projectId)
+    this.needsReloadProjects.delete(project.id)
+    const status = await this.getStatus(project.id)
+    this.emitUpdated?.({ projectId: project.id, status, reason: 'dismissed' })
+    return status
   }
 
   watchProject(projectId: string): void {
@@ -480,19 +396,26 @@ export class SceneSyncService {
       this.unwatch()
       return
     }
-    if (this.watchedProjectId === projectId && this.watcher) {
+    const resolved = this.resolvePlaceFile(project)
+    const targetDir = path.dirname(resolved.fullPath)
+    if (
+      this.watchedProjectId === projectId &&
+      this.watchedDirPath === targetDir &&
+      this.watcher
+    ) {
       return
     }
     this.unwatch()
-    const buildDir = path.join(project.path, 'build')
-    if (!existsSync(buildDir)) {
+    if (!isDirectory(targetDir)) {
       this.watchedProjectId = projectId
+      this.watchedDirPath = targetDir
       return
     }
-    const targetFile = path.basename(this.getPlaceFilePath(project)).toLowerCase()
+    const targetFile = path.basename(resolved.fullPath).toLowerCase()
     try {
       this.watchedProjectId = projectId
-      this.watcher = watch(buildDir, (_eventType, filename) => {
+      this.watchedDirPath = targetDir
+      this.watcher = watch(targetDir, (_eventType, filename) => {
         if (!filename) return
         if (String(filename).toLowerCase() !== targetFile) return
         if (this.internalWriteProjects.has(projectId)) return
@@ -511,35 +434,21 @@ export class SceneSyncService {
 
   private async handlePlaceFileChanged(projectId: string): Promise<void> {
     if (this.internalWriteProjects.has(projectId)) return
-    try {
-      const status = await this.getStatus(projectId)
-      if (!status.unsyncedStudioChanges) {
-        return
-      }
-      if (status.autoSyncOnSave && status.hasSceneMapping) {
-        await this.syncFromStudio(projectId, { dryRun: false })
-        return
-      }
-      this.emitUpdated?.({ projectId, status, reason: 'studio-saved' })
-    } catch (error) {
-      this.logger.warn('Auto scene sync check failed', {
-        projectId,
-        error: error instanceof Error ? error.message : String(error)
-      })
-    }
-  }
-
-  async rebuildAfterGitChange(projectId: string): Promise<void> {
     const project = this.projectService.findById(projectId)
     if (!project || !project.exists) return
-    const placeFilePath = this.getPlaceFilePath(project)
-    if (!isFile(placeFilePath)) return
-    const rojoPath = this.toolchainService.findRojoExecutable(project.path)
-    if (!rojoPath) return
     try {
-      await this.buildPlace(projectId, 'git-rebuilt')
+      const resolved = this.resolvePlaceFile(project)
+      const currentHash = resolved.exists ? await hashFileSha256(resolved.fullPath) : null
+      const previousHash = this.lastKnownHashes.get(projectId) ?? null
+      if (this.lastKnownHashes.has(projectId) && previousHash === currentHash) {
+        return
+      }
+      this.lastKnownHashes.set(projectId, currentHash)
+      this.needsReloadProjects.delete(projectId)
+      const status = await this.getStatus(projectId)
+      this.emitUpdated?.({ projectId, status, reason: 'studio-saved' })
     } catch (error) {
-      this.logger.warn('Post-Git place rebuild failed', {
+      this.logger.warn('Place file change check failed', {
         projectId,
         error: error instanceof Error ? error.message : String(error)
       })
@@ -560,10 +469,13 @@ export class SceneSyncService {
       this.watcher = null
     }
     this.watchedProjectId = null
+    this.watchedDirPath = null
   }
 
   shutdown(): void {
     this.unwatch()
+    this.lastKnownHashes.clear()
+    this.needsReloadProjects.clear()
     this.lastErrors.clear()
   }
 }

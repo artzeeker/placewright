@@ -57,9 +57,13 @@ function ToolRow({
   onOpenInstall: (toolId: ProjectEnvironmentToolId) => void
   onInstallInApp?: (toolId: 'git' | 'gh' | 'rokit' | 'rojo-plugin') => void
 }): React.JSX.Element {
+  const needsPluginUpdate =
+    tool.id === 'rojo-plugin' &&
+    tool.status === 'ready' &&
+    Boolean(tool.pinned && tool.version && tool.version !== tool.pinned)
   const canInstallInApp =
     onInstallInApp &&
-    tool.status !== 'ready' &&
+    (tool.status !== 'ready' || needsPluginUpdate) &&
     (tool.id === 'git' ||
       tool.id === 'gh' ||
       tool.id === 'rokit' ||
@@ -123,7 +127,7 @@ function ToolRow({
             data-testid={`environment-install-${tool.id}`}
           >
             <Icon name="arrowDown" size={13} />
-            Install
+            {needsPluginUpdate ? 'Update plugin' : 'Install'}
           </button>
         ) : null}
         {tool.status !== 'ready' && tool.installUrl ? (
@@ -262,7 +266,7 @@ export function EnvironmentDialog({
     try {
       const result =
         toolId === 'rojo-plugin'
-          ? await window.placewright.setup.installRojoPlugin()
+          ? await window.placewright.setup.installRojoPlugin(project.id)
           : await window.placewright.setup.installTool({
               toolId,
               method: toolId === 'git' ? 'managed-mingit' : toolId === 'gh' ? 'managed-zip' : undefined

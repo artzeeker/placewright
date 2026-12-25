@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, statSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import type { RojoPluginStatus } from '@shared/contracts'
@@ -185,6 +185,59 @@ function findCreatorStoreRojoPlugin(robloxRoot: string): string | null {
   return null
 }
 
+const ROJO_PLUGIN_MAX_BYTES = 10 * 1024 * 1024
+const ROJO_PLUGIN_VERSION_MARKER = Buffer.from('\x05\x00\x00\x00Value\x01', 'latin1')
+const ROJO_PLUGIN_VERSION_NAME = Buffer.from('Version', 'ascii')
+const SEMVER_EXACT_PATTERN = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/
+
+export function readRojoPluginVersion(filePath: string): string | null {
+  try {
+    const info = statSync(filePath)
+    if (!info.isFile() || info.size === 0 || info.size > ROJO_PLUGIN_MAX_BYTES) {
+      return null
+    }
+    const buf = readFileSync(filePath)
+    const head = buf.subarray(0, Math.min(64, buf.length)).toString('utf8').trimStart()
+    const isBinaryRbxm = head.startsWith('<roblox!')
+    if (!isBinaryRbxm && head.startsWith('<roblox')) {
+      const xml = buf.toString('utf8')
+      const match =
+        /<string\s+name="Name">Version<\/string>[\s\S]{0,400}?<string\s+name="Value">(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)<\/string>/.exec(
+          xml
+        )
+      return match?.[1] ?? null
+    }
+
+    let searchFrom = 0
+    while (searchFrom < buf.length) {
+      const nameIdx = buf.indexOf(ROJO_PLUGIN_VERSION_NAME, searchFrom)
+      if (nameIdx < 0) break
+      const windowEnd = Math.min(buf.length, nameIdx + ROJO_PLUGIN_VERSION_NAME.length + 64)
+      const markerIdx = buf.indexOf(
+        ROJO_PLUGIN_VERSION_MARKER,
+        nameIdx + ROJO_PLUGIN_VERSION_NAME.length
+      )
+      if (markerIdx >= 0 && markerIdx < windowEnd) {
+        const lenOffset = markerIdx + ROJO_PLUGIN_VERSION_MARKER.length
+        if (lenOffset + 4 <= buf.length) {
+          const len = buf.readUInt32LE(lenOffset)
+          const valStart = lenOffset + 4
+          if (len >= 3 && len <= 32 && valStart + len <= buf.length) {
+            const candidate = buf.toString('utf8', valStart, valStart + len)
+            if (SEMVER_EXACT_PATTERN.test(candidate)) {
+              return candidate
+            }
+          }
+        }
+      }
+      searchFrom = nameIdx + ROJO_PLUGIN_VERSION_NAME.length
+    }
+    return null
+  } catch {
+    return null
+  }
+}
+
 export function detectRojoPlugin(
   env: NodeJS.ProcessEnv = process.env,
   platform: NodeJS.Platform = process.platform
@@ -194,6 +247,7 @@ export function detectRojoPlugin(
     return {
       installed: false,
       source: 'none',
+      version: null,
       path: null,
       pluginsDir: null,
       message: 'Could not determine Roblox local data folder.',
@@ -223,6 +277,7 @@ export function detectRojoPlugin(
         return {
           installed: true,
           source: 'local',
+          version: readRojoPluginVersion(fullPath),
           path: fullPath,
           pluginsDir,
           message: cloudPluginPath
@@ -238,6 +293,7 @@ export function detectRojoPlugin(
     return {
       installed: true,
       source: 'creator-store',
+      version: null,
       path: cloudPluginPath,
       pluginsDir,
       message:
@@ -249,6 +305,7 @@ export function detectRojoPlugin(
   return {
     installed: false,
     source: 'none',
+    version: null,
     path: null,
     pluginsDir,
     message:

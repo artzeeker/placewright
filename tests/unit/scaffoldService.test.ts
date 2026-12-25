@@ -21,7 +21,7 @@ import {
 import { Logger } from '../../src/main/logging/logger'
 import { readManifest, parseManifest } from '../../src/main/scaffold/manifest'
 import { ScaffoldService, validateProjectName } from '../../src/main/scaffold/scaffoldService'
-import { toWallySlug } from '../../src/main/scaffold/template'
+import { starterPlaceRelativePath, toWallySlug } from '../../src/main/scaffold/template'
 import type { ScaffoldToolchain } from '../../src/main/scaffold/toolchainService'
 import { TOOLCHAIN_PINS } from '../../src/main/scaffold/toolchainPins'
 
@@ -200,57 +200,71 @@ describe('ScaffoldService', () => {
       'src/client/init.client.luau',
       'src/server/init.server.luau',
       'src/shared/init.luau',
-      'scene/Workspace/init.meta.json',
-      'scene/Workspace/Baseplate.model.json',
-      'scene/Workspace/SpawnLocation.model.json',
-      'scene/Lighting/init.meta.json',
-      'scene/Lighting/Atmosphere.model.json',
-      'scene/StarterGui/init.meta.json',
-      'scene/SoundService/init.meta.json'
+      starterPlaceRelativePath(projectName)
     ]) {
       expect(existsSync(path.join(target, ...relativePath.split('/')))).toBe(true)
     }
+
+    const gitignore = readFileSync(path.join(target, '.gitignore'), 'utf8')
+    expect(gitignore).toContain('/build/')
+    expect(gitignore).toContain('*.rbxlx.lock')
+    expect(gitignore).not.toMatch(/^\*\.rbxlx$/m)
+    expect(gitignore).not.toMatch(/^\*\.rbxl$/m)
 
     const rojoProject = JSON.parse(
       readFileSync(path.join(target, 'default.project.json'), 'utf8')
     ) as {
       name: string
       tree: {
-        Workspace: { $path: string }
-        ReplicatedStorage: { Shared: { $path: string } }
+        Workspace?: unknown
+        ReplicatedStorage: {
+          $ignoreUnknownInstances?: boolean
+          Shared: { $path: string }
+        }
+        ServerScriptService: {
+          $ignoreUnknownInstances?: boolean
+          Server: { $path: string }
+        }
+        StarterPlayer: {
+          $ignoreUnknownInstances?: boolean
+          StarterPlayerScripts: {
+            $ignoreUnknownInstances?: boolean
+            Client: { $path: string }
+          }
+        }
       }
-      syncbackRules: { ignoreTrees: string[]; syncCurrentCamera: boolean }
+      syncbackRules?: unknown
     }
     expect(rojoProject.name).toBe(projectName)
-    expect(rojoProject.tree.Workspace.$path).toBe('scene/Workspace')
+    expect(rojoProject.tree.Workspace).toBeUndefined()
+    expect(rojoProject.syncbackRules).toBeUndefined()
+    expect(rojoProject.tree.ReplicatedStorage.$ignoreUnknownInstances).toBe(true)
     expect(rojoProject.tree.ReplicatedStorage.Shared.$path).toBe('src/shared')
-    expect(rojoProject.syncbackRules.ignoreTrees).toEqual(
-      expect.arrayContaining(['Workspace/Terrain', 'Workspace/Camera'])
+    expect(rojoProject.tree.ServerScriptService.$ignoreUnknownInstances).toBe(true)
+    expect(rojoProject.tree.ServerScriptService.Server.$path).toBe('src/server')
+    expect(rojoProject.tree.StarterPlayer.$ignoreUnknownInstances).toBe(true)
+    expect(rojoProject.tree.StarterPlayer.StarterPlayerScripts.$ignoreUnknownInstances).toBe(true)
+    expect(rojoProject.tree.StarterPlayer.StarterPlayerScripts.Client.$path).toBe('src/client')
+
+    const placeXml = readFileSync(
+      path.join(target, ...starterPlaceRelativePath(projectName).split('/')),
+      'utf8'
     )
-    expect(rojoProject.syncbackRules.syncCurrentCamera).toBe(false)
-
-    const lightingMeta = JSON.parse(
-      readFileSync(path.join(target, 'scene', 'Lighting', 'init.meta.json'), 'utf8')
-    ) as { className: string; properties: Record<string, unknown> }
-    expect(lightingMeta.properties).toMatchObject({
-      Technology: 'Future',
-      LightingStyle: 'Realistic',
-      PrioritizeLightingQuality: true,
-      GlobalShadows: true
-    })
-
-    const baseplateModel = JSON.parse(
-      readFileSync(
-        path.join(target, 'scene', 'Workspace', 'Baseplate.model.json'),
-        'utf8'
-      )
-    ) as { className: string; properties: Record<string, unknown> }
-    expect(baseplateModel.properties).toMatchObject({
-      Material: 'SmoothPlastic',
-      TopSurface: 'Smooth',
-      BottomSurface: 'Smooth',
-      Locked: true
-    })
+    for (const marker of [
+      'rbxassetid://6372755229',
+      'rbxasset://textures/SpawnLocation.png',
+      'rbxassetid://6444884337',
+      'Use2022MaterialsXml',
+      'SunRaysEffect',
+      'BloomEffect',
+      'DepthOfFieldEffect',
+      '<token name="LightingStyle">1</token>',
+      '<token name="Technology">3</token>',
+      'class="Terrain"',
+      'class="Camera"'
+    ]) {
+      expect(placeXml).toContain(marker)
+    }
 
     const rokitManifest = readFileSync(path.join(target, 'rokit.toml'), 'utf8')
     expect(rokitManifest).toContain(`rojo = "${TOOLCHAIN_PINS.rojo}"`)
@@ -266,7 +280,8 @@ describe('ScaffoldService', () => {
 
     const agentsGuide = readFileSync(path.join(target, 'AGENTS.md'), 'utf8')
     expect(agentsGuide).toMatch(/Placewright/)
-    expect(agentsGuide).toMatch(/source of truth/i)
+    expect(agentsGuide).toMatch(/tracked directly in Git/i)
+    expect(agentsGuide).toMatch(/code-only/i)
     expect(agentsGuide).toMatch(/Rojo/)
     expect(agentsGuide).toMatch(/Studio MCP/)
     expect(agentsGuide).toMatch(/never commit secrets/i)
@@ -704,6 +719,10 @@ describe('Scaffold Rojo build (real cached toolchain, when available)', () => {
         expect(existsSync(outputPath)).toBe(true)
         const built = readFileSync(outputPath, 'utf8')
         expect(built).toContain('<roblox')
+        for (const marker of ['Shared', 'Server', 'Client']) {
+          expect(built).toContain(`<string name="Name">${marker}</string>`)
+        }
+        expect(built).not.toContain('Baseplate')
         expect(readdirSync(result.targetPath)).not.toContain('built-place.rbxlx')
       } finally {
         rmSync(tempRoot, { recursive: true, force: true })

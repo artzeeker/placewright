@@ -116,13 +116,16 @@ process.exit(1)
     await dialog.getByRole('button', { name: 'Done', exact: true }).click()
 
     const projectDir = path.join(defaultProjectsDir, 'My Roblox Game')
-    expect(existsSync(path.join(projectDir, 'scene', 'Workspace', 'Baseplate.model.json'))).toBe(
-      true
-    )
+    const placeFile = path.join(projectDir, 'place', 'My-Roblox-Game.rbxlx')
+    expect(existsSync(placeFile)).toBe(true)
     const projectJson = JSON.parse(
       readFileSync(path.join(projectDir, 'default.project.json'), 'utf8')
-    ) as { syncbackRules?: { ignoreTrees?: string[] } }
-    expect(projectJson.syncbackRules?.ignoreTrees).toContain('Workspace/Terrain')
+    ) as {
+      tree?: Record<string, unknown>
+      syncbackRules?: unknown
+    }
+    expect(projectJson.tree?.Workspace).toBeUndefined()
+    expect(projectJson.syncbackRules).toBeUndefined()
 
     // Set git identity so commit succeeds.
     execFileSync('git', ['config', 'user.name', 'Tester'], { cwd: projectDir, windowsHide: true })
@@ -152,21 +155,22 @@ process.exit(1)
     await expect(confirmDialog).toHaveCount(0)
     await expect(page.getByText('AI commit created')).toBeVisible({ timeout: 15_000 })
 
-    // 4. Test Unified Scene Sync in StudioView (build, simulate Studio save, syncback).
+    // 4. Verify tracked place file card in StudioView (no syncback toggle/button).
     await page.getByRole('button', { name: 'Studio', exact: true }).click()
     await expect(page.getByTestId('studio-scene-card')).toBeVisible({ timeout: 15_000 })
-    await page.getByTestId('studio-auto-sync-toggle').uncheck()
-    await page.getByTestId('studio-rebuild-place').click()
-    await expect(page.getByTestId('studio-scene-card')).toContainText('In sync', {
+    await expect(page.getByTestId('studio-scene-card')).toContainText('Tracked in Git', {
       timeout: 15_000
     })
-    const placeFile = path.join(projectDir, 'build', 'My-Roblox-Game.rbxlx')
-    expect(existsSync(placeFile)).toBe(true)
-    writeFileSync(placeFile, '<roblox version="4"><Item class="Part"/></roblox>')
-    await expect(page.getByTestId('topbar-sync-scene')).toBeVisible({ timeout: 15_000 })
-    await page.getByTestId('studio-sync-scene').click()
-    await expect(page.getByTestId('topbar-sync-scene')).toHaveCount(0, { timeout: 15_000 })
-    await expect(page.getByTestId('studio-scene-card')).toContainText('Synced 1 scene file(s)')
+    await expect(page.getByTestId('studio-scene-card')).toContainText('place/My-Roblox-Game.rbxlx')
+    await expect(page.getByTestId('studio-auto-sync-toggle')).toHaveCount(0)
+    await expect(page.getByTestId('studio-sync-scene')).toHaveCount(0)
+
+    const trackedFiles = execFileSync('git', ['ls-files', 'place/My-Roblox-Game.rbxlx'], {
+      cwd: projectDir,
+      encoding: 'utf8',
+      windowsHide: true
+    }).trim()
+    expect(trackedFiles).toBe('place/My-Roblox-Game.rbxlx')
   } finally {
     if (app) {
       await app.close().catch(() => undefined)

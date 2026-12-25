@@ -256,7 +256,6 @@ function initializeRuntime(): Runtime {
     projectService,
     studioService,
     toolchainService,
-    settingsService,
     logger,
     openPath: (targetPath) => shell.openPath(targetPath),
     emitUpdated: (event) => {

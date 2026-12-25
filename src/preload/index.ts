@@ -55,7 +55,6 @@ import {
   type AiCommitDraft,
   type AiCommitExecuteRequest,
   type SceneOpenStudioResult,
-  type SceneSyncActionResult,
   type SceneSyncStatus,
   type SceneUpdatedEvent,
   type SetupInstallResult,
@@ -432,8 +431,8 @@ const api: PlacewrightApi = {
       invoke<SetupInstallResult>(IPC_CHANNELS.setupInstallTool, request),
     installRokitTools: (request: SetupInstallRokitToolsRequest) =>
       invoke<SetupInstallResult>(IPC_CHANNELS.setupInstallRokitTools, request),
-    installRojoPlugin: () =>
-      invoke<SetupInstallResult>(IPC_CHANNELS.setupInstallRojoPlugin),
+    installRojoPlugin: (projectId?: string) =>
+      invoke<SetupInstallResult>(IPC_CHANNELS.setupInstallRojoPlugin, projectId),
     launchStudioInstaller: (mode: SetupStudioLaunchMode) =>
       invoke<SetupStudioLaunchResult>(
         IPC_CHANNELS.setupLaunchStudioInstaller,
@@ -464,18 +463,12 @@ const api: PlacewrightApi = {
   scene: {
     status: (projectId: string) =>
       invoke<SceneSyncStatus>(IPC_CHANNELS.sceneStatus, projectId),
-    buildPlace: (projectId: string) =>
-      invoke<SceneSyncStatus>(IPC_CHANNELS.sceneBuildPlace, projectId),
+    createPlace: (projectId: string) =>
+      invoke<SceneSyncStatus>(IPC_CHANNELS.sceneCreatePlace, projectId),
     openInStudio: (projectId: string) =>
       invoke<SceneOpenStudioResult>(IPC_CHANNELS.sceneOpenInStudio, projectId),
-    syncFromStudio: (projectId: string, options?: { dryRun?: boolean }) =>
-      invoke<SceneSyncActionResult>(
-        IPC_CHANNELS.sceneSyncFromStudio,
-        projectId,
-        options
-      ),
-    setAutoSync: (enabled: boolean) =>
-      invoke<boolean>(IPC_CHANNELS.sceneSetAutoSync, enabled),
+    dismissReload: (projectId: string) =>
+      invoke<SceneSyncStatus>(IPC_CHANNELS.sceneDismissReload, projectId),
     watch: (projectId: string) =>
       invoke<void>(IPC_CHANNELS.sceneWatch, projectId),
     unwatch: () => invoke<void>(IPC_CHANNELS.sceneUnwatch),

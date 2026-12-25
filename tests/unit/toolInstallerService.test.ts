@@ -53,6 +53,7 @@ function makeMachine(tools: MachineEnvironmentStatus['tools']): MachineEnvironme
     rojoPlugin: {
       installed: false,
       source: 'none',
+      version: null,
       path: null,
       pluginsDir: null,
       message: null

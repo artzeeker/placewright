@@ -710,6 +710,13 @@ export class StudioService {
     }
   }
 
+  isRojoRunningForProject(projectId: string): boolean {
+    return (
+      this.rojoStatus.projectId === projectId &&
+      (this.rojoStatus.state === 'running' || this.rojoStatus.state === 'starting')
+    )
+  }
+
   async startRojo(projectId: string): Promise<StudioCockpitStatus> {
     const project = this.requireProject(projectId)
 

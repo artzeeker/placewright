@@ -190,61 +190,25 @@ export function StudioView({ project, onGoProjects }: StudioViewProps): React.JS
     }
   }
 
-  async function handleRebuildPlace(): Promise<void> {
-    if (!projectId || sceneBusy || !rojoEnabled) return
+  async function handleCreatePlaceFile(): Promise<void> {
+    if (!projectId || sceneBusy) return
     setActionError(null)
     setNotice(null)
-    setSceneBusy('build')
+    setSceneBusy('create')
     try {
-      const res = await window.placewright.scene.buildPlace(projectId)
+      const res = await window.placewright.scene.createPlace(projectId)
       if (!res.ok) {
         setActionError(res.error)
         return
       }
       setSceneStatus(res.value)
-      setNotice('Rebuilt canonical place file from current code and scene.')
-    } catch (caught) {
-      setActionError(errorMessage(caught))
-    } finally {
-      if (mountedRef.current) setSceneBusy(null)
-    }
-  }
-
-  async function handleSyncSceneFromStudio(): Promise<void> {
-    if (!projectId || sceneBusy || !rojoEnabled) return
-    setActionError(null)
-    setNotice(null)
-    setSceneBusy('sync')
-    try {
-      const res = await window.placewright.scene.syncFromStudio(projectId)
-      if (!res.ok) {
-        setActionError(res.error)
-        return
-      }
-      setSceneStatus(res.value.status)
       setNotice(
-        res.value.changedFiles.length > 0
-          ? `Synced ${res.value.changedFiles.length} scene file(s) back into Git.`
-          : 'Scene is already up to date with Git.'
+        `Created official Roblox Studio Baseplate at ${res.value.placeFileRelativePath ?? 'place/'}.`
       )
     } catch (caught) {
       setActionError(errorMessage(caught))
     } finally {
       if (mountedRef.current) setSceneBusy(null)
-    }
-  }
-
-  async function handleToggleAutoSync(enabled: boolean): Promise<void> {
-    setActionError(null)
-    try {
-      const res = await window.placewright.scene.setAutoSync(enabled)
-      if (!res.ok) {
-        setActionError(res.error)
-        return
-      }
-      setSceneStatus((prev) => (prev ? { ...prev, autoSyncOnSave: res.value } : prev))
-    } catch (caught) {
-      setActionError(errorMessage(caught))
     }
   }
 
@@ -988,16 +952,16 @@ export function StudioView({ project, onGoProjects }: StudioViewProps): React.JS
                     <Icon name="studio" size={20} />
                   </div>
                   <div>
-                    <h2>Unified Code &amp; Scene Sync</h2>
+                    <h2>Studio Place &amp; Scene (Git-tracked)</h2>
                     <p>
-                      Build a fresh place from Git, open it in Studio with Rojo serve, and sync
-                      Studio edits back into <code>scene/</code>.
+                      Rojo syncs <code>src/</code> Luau code live; Roblox Studio saves your 3D
+                      scene directly to <code>place/*.rbxlx</code> in Git.
                     </p>
                   </div>
                 </div>
                 <StatusPill
                   tone={
-                    sceneStatus?.unsyncedStudioChanges
+                    sceneStatus?.needsStudioReload
                       ? 'warning'
                       : sceneStatus?.placeFileExists
                         ? 'success'
@@ -1005,35 +969,45 @@ export function StudioView({ project, onGoProjects }: StudioViewProps): React.JS
                   }
                   dot
                 >
-                  {sceneStatus?.unsyncedStudioChanges
-                    ? 'Unsynced Studio edits'
+                  {sceneStatus?.needsStudioReload
+                    ? 'Reload Studio'
                     : sceneStatus?.placeFileExists
-                      ? 'In sync'
-                      : 'Not built yet'}
+                      ? 'Tracked in Git'
+                      : 'No place file yet'}
                 </StatusPill>
               </div>
               <dl className="detail-grid detail-grid--compact">
                 <div className="detail-grid__wide">
                   <dt>Place file</dt>
                   <dd>
-                    <code>{sceneStatus?.placeFilePath ?? 'build/<Project>.rbxlx'}</code>
+                    <code>
+                      {sceneStatus?.placeFileRelativePath ??
+                        sceneStatus?.placeFilePath ??
+                        'place/<Project>.rbxlx'}
+                    </code>
                   </dd>
                 </div>
                 <div>
-                  <dt>Last built</dt>
+                  <dt>File size</dt>
                   <dd>
-                    {sceneStatus?.lastBuiltAt
-                      ? new Date(sceneStatus.lastBuiltAt).toLocaleTimeString()
+                    {sceneStatus?.placeFileSizeBytes !== null &&
+                    sceneStatus?.placeFileSizeBytes !== undefined
+                      ? sceneStatus.placeFileSizeBytes >= 1024 * 1024
+                        ? `${(sceneStatus.placeFileSizeBytes / (1024 * 1024)).toFixed(2)} MB`
+                        : `${(sceneStatus.placeFileSizeBytes / 1024).toFixed(1)} KB`
                       : '—'}
+                    {sceneStatus?.largeFileWarning ? (
+                      <span style={{ display: 'block', fontSize: '12px', color: 'var(--warning)' }}>
+                        Large place file — consider Git LFS if pushing to GitHub.
+                      </span>
+                    ) : null}
                   </dd>
                 </div>
                 <div>
-                  <dt>Last synced</dt>
+                  <dt>Last saved</dt>
                   <dd>
-                    {sceneStatus?.lastSyncedAt
-                      ? `${new Date(sceneStatus.lastSyncedAt).toLocaleTimeString()}${
-                          sceneStatus.lastSyncSummary ? ` · ${sceneStatus.lastSyncSummary}` : ''
-                        }`
+                    {sceneStatus?.lastSavedAt
+                      ? new Date(sceneStatus.lastSavedAt).toLocaleTimeString()
                       : '—'}
                   </dd>
                 </div>
@@ -1048,37 +1022,24 @@ export function StudioView({ project, onGoProjects }: StudioViewProps): React.JS
                   data-testid="studio-open-place"
                 >
                   <Icon name="studio" size={14} />
-                  {sceneBusy === 'open' ? 'Opening…' : 'Open in Studio'}
+                  {sceneBusy === 'open'
+                    ? 'Opening…'
+                    : sceneStatus?.needsStudioReload
+                      ? 'Reopen in Studio'
+                      : 'Open in Studio'}
                 </button>
-                <button
-                  type="button"
-                  className="btn btn--secondary btn--small"
-                  onClick={() => void handleRebuildPlace()}
-                  disabled={sceneBusy !== null || !rojoEnabled}
-                  data-testid="studio-rebuild-place"
-                >
-                  <Icon name="refresh" size={14} />
-                  {sceneBusy === 'build' ? 'Building…' : 'Rebuild Place'}
-                </button>
-                <button
-                  type="button"
-                  className="btn btn--secondary btn--small"
-                  onClick={() => void handleSyncSceneFromStudio()}
-                  disabled={sceneBusy !== null || !rojoEnabled || !sceneStatus?.placeFileExists}
-                  data-testid="studio-sync-scene"
-                >
-                  <Icon name="arrowDown" size={14} />
-                  {sceneBusy === 'sync' ? 'Syncing…' : 'Sync Scene from Studio'}
-                </button>
-                <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', marginLeft: 'auto', fontSize: '12px', color: 'var(--text-soft)', cursor: 'pointer' }}>
-                  <input
-                    type="checkbox"
-                    checked={sceneStatus?.autoSyncOnSave ?? true}
-                    onChange={(event) => void handleToggleAutoSync(event.target.checked)}
-                    data-testid="studio-auto-sync-toggle"
-                  />
-                  Auto-syncback on Studio Save
-                </label>
+                {!sceneStatus?.placeFileExists ? (
+                  <button
+                    type="button"
+                    className="btn btn--secondary btn--small"
+                    onClick={() => void handleCreatePlaceFile()}
+                    disabled={sceneBusy !== null}
+                    data-testid="studio-create-place"
+                  >
+                    <Icon name="plus" size={14} />
+                    {sceneBusy === 'create' ? 'Creating…' : 'Create Baseplate .rbxlx'}
+                  </button>
+                ) : null}
               </div>
             </section>
 

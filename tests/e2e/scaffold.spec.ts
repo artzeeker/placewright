@@ -205,9 +205,7 @@ test('scaffolds a Rojo project through the wizard with toolchain install, Git, a
       'src/client/init.client.luau',
       'src/server/init.server.luau',
       'src/shared/init.luau',
-      'scene/Workspace/init.meta.json',
-      'scene/Workspace/Baseplate.model.json',
-      'scene/Lighting/init.meta.json'
+      `place/${fixture.projectName.replace(/[\u0000-\u001f<>:"/\\|?*]/g, '-').replace(/\s+/g, '-').replace(/-+/g, '-').replace(/^[.\- ]+|[.\- ]+$/g, '').slice(0, 64) || 'game'}.rbxlx`
     ]) {
       expect(existsSync(path.join(fixture.targetDir, ...relativePath.split('/')))).toBe(true)
     }
