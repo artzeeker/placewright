@@ -33,6 +33,8 @@ interface ChatViewProps {
   onGoProjects: () => void
   onGoSettings: () => void
   onOpenCodeFile?: (relativePath: string) => void
+  autoStartProjectId?: string | null
+  onAutoStartConsumed?: () => void
 }
 
 function errorMessage(error: unknown): string {
@@ -290,6 +292,11 @@ const PROMPT_STARTERS = [
     label: 'Review Luau structure',
     prompt:
       'Review the current Luau project layout and suggest the cleanest next gameplay module to add.'
+  },
+  {
+    label: 'Review & commit',
+    prompt:
+      'Review my current git status and diff, summarize the code and scene changes, stage the relevant files, and create a clear Conventional Commit.'
   }
 ] as const
 
@@ -305,7 +312,9 @@ export function ChatView({
   onSelectAgent,
   onGoProjects,
   onGoSettings,
-  onOpenCodeFile
+  onOpenCodeFile,
+  autoStartProjectId,
+  onAutoStartConsumed
 }: ChatViewProps) {
   const projectId = activeProject?.id ?? ''
   const [sessions, setSessions] = useState<ChatSessionSummary[]>([])
@@ -352,6 +361,7 @@ export function ChatView({
   const detailRef = useRef<ChatSessionDetail | null>(null)
   const detailLoadingRef = useRef(false)
   const creatingRef = useRef(false)
+  const handleNewChatRef = useRef<() => Promise<void>>(async () => undefined)
   const sendingRef = useRef(false)
   const stoppingRef = useRef(false)
   const pendingPermissionIdRef = useRef<string | null>(null)
@@ -819,6 +829,31 @@ export function ChatView({
   }, [detail?.id, detail?.parts])
 
   const canUseProject = Boolean(activeProject?.exists)
+  const agentReady = agent?.status === 'ready'
+  const canCreateChat = canUseProject && agentReady
+
+  useEffect(() => {
+    if (
+      !autoStartProjectId ||
+      !activeProject?.exists ||
+      activeProject.id !== autoStartProjectId ||
+      !sessionsLoaded
+    ) {
+      return
+    }
+    onAutoStartConsumed?.()
+    if (sessions.length === 0 && agentReady && !creatingRef.current) {
+      void handleNewChatRef.current()
+    }
+  }, [
+    autoStartProjectId,
+    activeProject?.exists,
+    activeProject?.id,
+    sessionsLoaded,
+    sessions.length,
+    agentReady,
+    onAutoStartConsumed
+  ])
   const changesLocked =
     detail !== null &&
     (detail.state === 'starting' || detail.state === 'running' || detail.state === 'cancelling')
@@ -850,7 +885,7 @@ export function ChatView({
   }
 
   async function handleNewChat(): Promise<void> {
-    if (!activeProject || !activeProject.exists || creatingRef.current) {
+    if (!activeProject || !activeProject.exists || !agentReady || creatingRef.current) {
       return
     }
     const projectIdAtStart = projectIdRef.current
@@ -901,6 +936,7 @@ export function ChatView({
       }
     }
   }
+  handleNewChatRef.current = handleNewChat
 
   const handleSelectSession = useCallback((sessionId: string) => {
     if (sessionId === selectedRef.current) {
@@ -1741,7 +1777,12 @@ export function ChatView({
             type="button"
             className="btn btn--primary"
             onClick={() => void handleNewChat()}
-            disabled={!canUseProject || creating}
+            disabled={!canCreateChat || creating}
+            title={
+              agentReady
+                ? 'Start a new chat'
+                : `${activeAgentName} is not ready. Configure an agent in Agent & Settings.`
+            }
           >
             <Icon name={creating ? 'refresh' : 'plus'} size={16} />
             {creating ? 'Creating…' : 'New chat'}
@@ -1952,7 +1993,12 @@ export function ChatView({
             type="button"
             className="btn btn--primary btn--large"
             onClick={() => void handleNewChat()}
-            disabled={!canUseProject || creating}
+            disabled={!canCreateChat || creating}
+            title={
+              agentReady
+                ? 'Start a new chat'
+                : `${activeAgentName} is not ready. Configure an agent in Agent & Settings.`
+            }
           >
             <Icon name="plus" size={17} />
             {creating ? 'Creating chat…' : 'New chat'}

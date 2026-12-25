@@ -644,6 +644,12 @@ export class StudioService {
     }
   }
 
+  async getInstallationSnapshot(
+    refresh = false
+  ): Promise<{ info: StudioInstallationInfo; error: string | null }> {
+    return this.discoverStudioInstallation(refresh)
+  }
+
   async setPlay(
     projectId: string,
     studioId: string,

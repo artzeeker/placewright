@@ -44,6 +44,30 @@ import {
   type ChatSessionSummary,
   type IpcResult,
   type PermissionAuditEntry,
+  type ProjectEnvironmentSetupResult,
+  type ProjectEnvironmentStatus,
+  type ProjectEnvironmentToolId,
+  type MachineEnvironmentStatus,
+  type OnboardingState,
+  type ProjectInitInspection,
+  type ProjectInitRequest,
+  type ProjectInitResult,
+  type AiCommitDraft,
+  type AiCommitExecuteRequest,
+  type SceneOpenStudioResult,
+  type SceneSyncActionResult,
+  type SceneSyncStatus,
+  type SceneUpdatedEvent,
+  type SetupInstallResult,
+  type SetupInstallRokitToolsRequest,
+  type SetupInstallToolRequest,
+  type SetupProgressEvent,
+  type SetupRokitToolId,
+  type SetupStudioLaunchMode,
+  type SetupStudioLaunchResult,
+  type ToolchainPinsSnapshot,
+  type ToolchainUpdateCheck,
+  type ToolchainUpdateResult,
   type ScaffoldCreateResult,
   type ScaffoldPreflight
 } from '@shared/contracts'
@@ -240,7 +264,14 @@ const api: PlacewrightApi = {
     stashDrop: (projectId, ref) =>
       invoke<GitStashEntry[]>(IPC_CHANNELS.gitStashDrop, projectId, ref),
     clone: (input: GitCloneInput) =>
-      invoke<GitCloneResult>(IPC_CHANNELS.gitClone, input)
+      invoke<GitCloneResult>(IPC_CHANNELS.gitClone, input),
+    aiDraftCommit: (
+      projectId: string,
+      options?: { stageAllIfUnstaged?: boolean }
+    ) =>
+      invoke<AiCommitDraft>(IPC_CHANNELS.gitAiDraftCommit, projectId, options),
+    aiCommit: (projectId: string, request: AiCommitExecuteRequest) =>
+      invoke<GitStatusResult>(IPC_CHANNELS.gitAiCommit, projectId, request)
   },
   studio: {
     status: (projectId, refresh) =>
@@ -355,6 +386,108 @@ const api: PlacewrightApi = {
     preflight: () => invoke<ScaffoldPreflight>(IPC_CHANNELS.scaffoldPreflight),
     create: (request) =>
       invoke<ScaffoldCreateResult>(IPC_CHANNELS.scaffoldCreate, request)
+  },
+  environment: {
+    status: (projectId, refresh) =>
+      invoke<ProjectEnvironmentStatus>(
+        IPC_CHANNELS.environmentStatus,
+        projectId,
+        refresh
+      ),
+    setup: (projectId) =>
+      invoke<ProjectEnvironmentSetupResult>(
+        IPC_CHANNELS.environmentSetup,
+        projectId
+      ),
+    openInstall: (toolId: ProjectEnvironmentToolId) =>
+      invoke<void>(IPC_CHANNELS.environmentOpenInstall, toolId)
+  },
+  setup: {
+    getState: () => invoke<OnboardingState>(IPC_CHANNELS.setupGetState),
+    scan: (refresh) =>
+      invoke<MachineEnvironmentStatus>(IPC_CHANNELS.setupScan, refresh),
+    getDefaultProjectsDir: () =>
+      invoke<string>(IPC_CHANNELS.setupGetDefaultProjectsDir),
+    pickDefaultProjectsDir: () =>
+      invoke<string | null>(IPC_CHANNELS.setupPickDefaultProjectsDir),
+    suggestProjectName: (parentDir?: string) =>
+      invoke<string>(IPC_CHANNELS.setupSuggestProjectName, parentDir),
+    getLatestToolchainPins: (refresh?: boolean) =>
+      invoke<ToolchainPinsSnapshot>(
+        IPC_CHANNELS.setupGetLatestToolchainPins,
+        refresh
+      ),
+    checkProjectToolUpdates: (projectId: string) =>
+      invoke<ToolchainUpdateCheck>(
+        IPC_CHANNELS.setupCheckProjectToolUpdates,
+        projectId
+      ),
+    updateProjectTools: (projectId: string, tools?: SetupRokitToolId[]) =>
+      invoke<ToolchainUpdateResult>(
+        IPC_CHANNELS.setupUpdateProjectTools,
+        projectId,
+        tools
+      ),
+    installTool: (request: SetupInstallToolRequest) =>
+      invoke<SetupInstallResult>(IPC_CHANNELS.setupInstallTool, request),
+    installRokitTools: (request: SetupInstallRokitToolsRequest) =>
+      invoke<SetupInstallResult>(IPC_CHANNELS.setupInstallRokitTools, request),
+    installRojoPlugin: () =>
+      invoke<SetupInstallResult>(IPC_CHANNELS.setupInstallRojoPlugin),
+    launchStudioInstaller: (mode: SetupStudioLaunchMode) =>
+      invoke<SetupStudioLaunchResult>(
+        IPC_CHANNELS.setupLaunchStudioInstaller,
+        mode
+      ),
+    openPluginsFolder: () =>
+      invoke<void>(IPC_CHANNELS.setupOpenPluginsFolder),
+    cancelInstall: (operationId?: string) =>
+      invoke<void>(IPC_CHANNELS.setupCancelInstall, operationId),
+    inspectProject: (projectId: string) =>
+      invoke<ProjectInitInspection>(IPC_CHANNELS.setupInspectProject, projectId),
+    initializeProject: (request: ProjectInitRequest) =>
+      invoke<ProjectInitResult>(IPC_CHANNELS.setupInitializeProject, request),
+    completeOnboarding: () =>
+      invoke<OnboardingState>(IPC_CHANNELS.setupCompleteOnboarding),
+    resetOnboarding: () =>
+      invoke<OnboardingState>(IPC_CHANNELS.setupResetOnboarding),
+    onProgress: (listener) => {
+      const wrapped = (_event: IpcRendererEvent, payload: SetupProgressEvent): void => {
+        listener(payload)
+      }
+      ipcRenderer.on(IPC_CHANNELS.setupProgress, wrapped)
+      return () => {
+        ipcRenderer.removeListener(IPC_CHANNELS.setupProgress, wrapped)
+      }
+    }
+  },
+  scene: {
+    status: (projectId: string) =>
+      invoke<SceneSyncStatus>(IPC_CHANNELS.sceneStatus, projectId),
+    buildPlace: (projectId: string) =>
+      invoke<SceneSyncStatus>(IPC_CHANNELS.sceneBuildPlace, projectId),
+    openInStudio: (projectId: string) =>
+      invoke<SceneOpenStudioResult>(IPC_CHANNELS.sceneOpenInStudio, projectId),
+    syncFromStudio: (projectId: string, options?: { dryRun?: boolean }) =>
+      invoke<SceneSyncActionResult>(
+        IPC_CHANNELS.sceneSyncFromStudio,
+        projectId,
+        options
+      ),
+    setAutoSync: (enabled: boolean) =>
+      invoke<boolean>(IPC_CHANNELS.sceneSetAutoSync, enabled),
+    watch: (projectId: string) =>
+      invoke<void>(IPC_CHANNELS.sceneWatch, projectId),
+    unwatch: () => invoke<void>(IPC_CHANNELS.sceneUnwatch),
+    onUpdated: (listener) => {
+      const wrapped = (_event: IpcRendererEvent, payload: SceneUpdatedEvent): void => {
+        listener(payload)
+      }
+      ipcRenderer.on(IPC_CHANNELS.sceneUpdated, wrapped)
+      return () => {
+        ipcRenderer.removeListener(IPC_CHANNELS.sceneUpdated, wrapped)
+      }
+    }
   }
 }
 

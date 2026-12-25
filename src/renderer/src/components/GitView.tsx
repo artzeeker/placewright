@@ -15,9 +15,15 @@ import type {
   GitStatusResult,
   GitWorkingTreeDiff,
   IpcResult,
-  Project
+  Project,
+  SceneSyncStatus
 } from '@shared/contracts'
 import { formatRelativeTime } from '../lib/format'
+import {
+  featureBlockedMessage,
+  isFeatureEnabled,
+  useProjectEnvironment
+} from '../lib/environment'
 import { useConfirmDialog } from './ConfirmDialog'
 import { GitBranchesPanel } from './GitBranchesPanel'
 import { GitHubPanel } from './GitHubPanel'
@@ -394,6 +400,8 @@ export function GitView({
   const [stashFormOpen, setStashFormOpen] = useState(false)
   const [stashMessage, setStashMessage] = useState('')
   const [stashIncludeUntracked, setStashIncludeUntracked] = useState(false)
+  const [sceneStatus, setSceneStatus] = useState<SceneSyncStatus | null>(null)
+  const [sceneBusy, setSceneBusy] = useState(false)
 
   const { confirm, dialog: confirmDialog } = useConfirmDialog()
 
@@ -406,6 +414,35 @@ export function GitView({
 
   const projectId = project?.id ?? ''
   const projectExists = project?.exists ?? false
+  const envState = useProjectEnvironment(projectId)
+  const envStatus = envState.projectId === projectId ? envState.status : null
+  const aiReady = isFeatureEnabled(envStatus, 'chat')
+  const aiBlockedMessage = featureBlockedMessage(envStatus, 'chat')
+
+  useEffect(() => {
+    if (!projectId || !projectExists) {
+      setSceneStatus(null)
+      return
+    }
+    let cancelled = false
+    void window.placewright.scene
+      .status(projectId)
+      .then((res) => {
+        if (!cancelled && res.ok) {
+          setSceneStatus(res.value)
+        }
+      })
+      .catch(() => undefined)
+    const unsubscribe = window.placewright.scene.onUpdated((event) => {
+      if (event.projectId === projectId && mountedRef.current) {
+        setSceneStatus(event.status)
+      }
+    })
+    return () => {
+      cancelled = true
+      unsubscribe()
+    }
+  }, [projectId, projectExists])
 
   const statusResult =
     statusState && statusState.projectId === projectId ? statusState.value : null
@@ -795,6 +832,112 @@ export function GitView({
     void handleUnstage(files.map((file) => file.path))
   }
 
+  async function handleSyncSceneFromGit(): Promise<boolean> {
+    if (!projectId || sceneBusy) return false
+    setSceneBusy(true)
+    setActionError(null)
+    try {
+      const res = await window.placewright.scene.syncFromStudio(projectId)
+      if (!res.ok) {
+        setActionError(res.error)
+        return false
+      }
+      if (mountedRef.current) {
+        setSceneStatus(res.value.status)
+        setNotice(
+          res.value.changedFiles.length > 0
+            ? `Synced ${res.value.changedFiles.length} scene file(s) from Studio.`
+            : 'Scene is already up to date.'
+        )
+      }
+      triggerRefresh()
+      return true
+    } catch (caught) {
+      setActionError(errorMessage(caught))
+      return false
+    } finally {
+      if (mountedRef.current) setSceneBusy(false)
+    }
+  }
+
+  async function ensureSceneSyncedBeforeCommit(): Promise<boolean> {
+    if (!sceneStatus?.unsyncedStudioChanges) return true
+    const shouldSync = await confirm({
+      title: 'Unsynced Studio scene changes',
+      message:
+        'Roblox Studio saved changes to build/*.rbxlx that have not been synced into scene/ yet.',
+      detail: 'Sync scene changes now before committing so code and scene stay aligned?',
+      confirmLabel: 'Sync scene first',
+      cancelLabel: 'Commit without syncing'
+    })
+    if (shouldSync) {
+      await handleSyncSceneFromGit()
+      return false
+    }
+    return true
+  }
+
+  async function handleAiDraft(): Promise<void> {
+    const pid = projectId
+    if (!pid || busy) return
+    const result = await perform('ai-draft', () =>
+      window.placewright.git.aiDraftCommit(pid, { stageAllIfUnstaged: true })
+    )
+    if (!result || !result.ok || !isActiveProject(pid)) return
+    updateCommitMessage(result.value.message)
+    setNotice(`Drafted commit message using ${result.value.agentName}.`)
+  }
+
+  async function handleAiCommit(): Promise<void> {
+    const pid = projectId
+    const currentStatus = statusResult?.status
+    if (!pid || !currentStatus || busy) return
+    if (currentStatus.conflictedCount > 0) {
+      setActionError('Resolve merge conflicts before running AI Commit.')
+      return
+    }
+    if (!(await ensureSceneSyncedBeforeCommit())) return
+    const draftRes = await perform('ai-draft', () =>
+      window.placewright.git.aiDraftCommit(pid, { stageAllIfUnstaged: true })
+    )
+    if (!draftRes || !draftRes.ok || !isActiveProject(pid)) return
+    const draft = draftRes.value
+    const confirmed = await confirm({
+      title: 'Confirm AI commit',
+      message: draft.message,
+      detail: `${draft.stagedOnly ? 'Staged files' : 'Will stage & commit'} (${draft.filesIncluded.length}): ${draft.filesIncluded.slice(0, 8).join(', ')}${draft.filesIncluded.length > 8 ? '…' : ''}`,
+      confirmLabel: draft.stagedOnly ? 'Commit staged' : 'Stage all & commit',
+      cancelLabel: 'Use as draft'
+    })
+    if (!confirmed) {
+      updateCommitMessage(draft.message)
+      return
+    }
+    const amend =
+      amendLastCommit && currentStatus.hasCommits && currentStatus.conflictedCount === 0
+    const commitRes = await perform('commit', () =>
+      window.placewright.git.aiCommit(pid, {
+        message: draft.message,
+        stageAll: !draft.stagedOnly,
+        amend
+      })
+    )
+    if (!commitRes) return
+    if (!commitRes.ok) {
+      if (isActiveProject(pid) && isIdentityError(commitRes.error)) {
+        setShowIdentityForm(true)
+      }
+      return
+    }
+    if (!isActiveProject(pid)) return
+    setStatusState({ projectId: pid, value: commitRes.value })
+    updateCommitMessage('')
+    setDiffTarget(null)
+    if (amend) setAmendLastCommit(false)
+    setNotice(`AI commit created with ${draft.agentName}.`)
+    triggerRefresh()
+  }
+
   async function handleCommit(): Promise<void> {
     const pid = projectId
     const currentStatus = statusResult?.status
@@ -802,6 +945,7 @@ export function GitView({
     const amend =
       amendLastCommit && currentStatus.hasCommits && currentStatus.conflictedCount === 0
     if (!canCommitStatus(currentStatus, amend) || !commitMessage.trim()) return
+    if (!(await ensureSceneSyncedBeforeCommit())) return
     const message = commitMessage
     const result = await perform('commit', () =>
       window.placewright.git.commit(pid, message, amend ? { amend: true } : undefined)
@@ -1686,6 +1830,31 @@ export function GitView({
                     )}
                   </div>
 
+                  {sceneStatus?.unsyncedStudioChanges ? (
+                    <div
+                      className="notice notice--warning"
+                      role="status"
+                      data-testid="git-scene-unsynced"
+                      style={{ marginBottom: '10px', flexDirection: 'column', alignItems: 'flex-start', gap: '8px' }}
+                    >
+                      <span>
+                        <strong>Unsynced Studio scene changes detected.</strong> Sync{' '}
+                        <code>build/*.rbxlx</code> into <code>scene/</code> before committing so
+                        code and scene stay together.
+                      </span>
+                      <button
+                        type="button"
+                        className="btn btn--secondary btn--small"
+                        onClick={() => void handleSyncSceneFromGit()}
+                        disabled={sceneBusy || busy}
+                        data-testid="git-sync-scene-now"
+                      >
+                        <Icon name="refresh" size={13} />
+                        {sceneBusy ? 'Syncing scene…' : 'Sync scene now'}
+                      </button>
+                    </div>
+                  ) : null}
+
                   <form
                     className="git-commit-form"
                     onSubmit={(event) => {
@@ -1695,15 +1864,55 @@ export function GitView({
                   >
                     <div className="git-commit-form__head">
                       <label htmlFor="git-commit-message">Commit message</label>
-                      <button
-                        type="button"
-                        className="link-btn git-identity-toggle"
-                        aria-expanded={showIdentityForm}
-                        aria-controls="git-identity-form"
-                        onClick={() => setShowIdentityForm((visible) => !visible)}
-                      >
-                        Git identity
-                      </button>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                        <button
+                          type="button"
+                          className="link-btn"
+                          onClick={() => void handleAiDraft()}
+                          disabled={
+                            busy ||
+                            !aiReady ||
+                            status.files.length === 0 ||
+                            status.conflictedCount > 0
+                          }
+                          title={
+                            !aiReady
+                              ? (aiBlockedMessage ?? 'Configure an AI agent first.')
+                              : 'Draft a Conventional Commit message with your active AI agent'
+                          }
+                          data-testid="git-ai-draft"
+                        >
+                          {busyAction === 'ai-draft' ? 'Drafting…' : 'AI Draft'}
+                        </button>
+                        <button
+                          type="button"
+                          className="link-btn"
+                          onClick={() => void handleAiCommit()}
+                          disabled={
+                            busy ||
+                            !aiReady ||
+                            status.files.length === 0 ||
+                            status.conflictedCount > 0
+                          }
+                          title={
+                            !aiReady
+                              ? (aiBlockedMessage ?? 'Configure an AI agent first.')
+                              : 'Draft message, review changes, and commit with AI'
+                          }
+                          data-testid="git-ai-commit"
+                        >
+                          AI Commit
+                        </button>
+                        <button
+                          type="button"
+                          className="link-btn git-identity-toggle"
+                          aria-expanded={showIdentityForm}
+                          aria-controls="git-identity-form"
+                          onClick={() => setShowIdentityForm((visible) => !visible)}
+                        >
+                          Git identity
+                        </button>
+                      </div>
                     </div>
                     <textarea
                       id="git-commit-message"

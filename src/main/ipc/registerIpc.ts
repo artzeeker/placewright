@@ -1,9 +1,14 @@
+import { existsSync, mkdirSync } from 'node:fs'
 import { writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { BrowserWindow, dialog, ipcMain, shell } from 'electron'
 import {
   IPC_CHANNELS,
   isAgentId,
+  isProjectEnvironmentToolId,
+  isProjectInitFileId,
+  isSetupInstallableToolId,
+  isSetupRokitToolId,
   type AcpProbeResult,
   type AgentId,
   type AgentDetection,
@@ -27,11 +32,35 @@ import {
   type GitStashEntry,
   type GitStatusResult,
   type GitWorkingTreeDiff,
+  type MachineEnvironmentStatus,
+  type OnboardingState,
   type PermissionAuditEntry,
   type ProjectChangesEntry,
+  type ProjectEnvironmentSetupResult,
+  type ProjectEnvironmentStatus,
+  type ProjectEnvironmentToolId,
+  type ProjectFeatureId,
   type ProjectFileTree,
+  type ProjectInitFileId,
+  type ProjectInitInspection,
+  type ProjectInitRequest,
+  type ProjectInitResult,
+  type AiCommitDraft,
+  type AiCommitExecuteRequest,
+  type SceneOpenStudioResult,
+  type SceneSyncActionResult,
+  type SceneSyncStatus,
   type SavedFile,
   type SeleneLintResult,
+  type SetupInstallResult,
+  type SetupInstallRokitToolsRequest,
+  type SetupInstallToolRequest,
+  type SetupRokitToolId,
+  type SetupStudioLaunchMode,
+  type SetupStudioLaunchResult,
+  type ToolchainPinsSnapshot,
+  type ToolchainUpdateCheck,
+  type ToolchainUpdateResult,
   type StudioCockpitStatus,
   type StudioConsoleResult,
   type StudioSaveScreenshotResult,
@@ -61,6 +90,24 @@ import type { ProjectFileWatcher } from '../files/fileWatcher'
 import type { GitService } from '../git/gitService'
 import type { ToolchainService } from '../scaffold/toolchainService'
 import type { StudioService } from '../studio/studioService'
+import type { ProjectEnvironmentService } from '../environment/projectEnvironmentService'
+import type { MachineEnvironmentService } from '../setup/machineEnvironmentService'
+import type { ToolInstallerService } from '../setup/toolInstallerService'
+import type { ProjectInitService } from '../setup/projectInitService'
+import type { ToolchainUpdateService } from '../setup/toolchainUpdateService'
+import type { AiCommitService } from '../git/aiCommitService'
+import type { SceneSyncService } from '../studio/sceneSyncService'
+import {
+  detectRojoPlugin,
+  getDefaultProjectsDir,
+  getManagedToolsDir
+} from '../setup/managedPaths'
+
+export interface SetupServices {
+  machineEnvironmentService: MachineEnvironmentService
+  toolInstallerService: ToolInstallerService
+  projectInitService: ProjectInitService
+}
 
 export interface IpcServices {
   appInfo: () => AppInfo
@@ -75,6 +122,11 @@ export interface IpcServices {
   filesService: FilesService
   gitService: GitService
   studioService: StudioService
+  environmentService?: ProjectEnvironmentService
+  setupServices?: SetupServices
+  toolchainUpdateService?: ToolchainUpdateService
+  aiCommitService?: AiCommitService
+  sceneSyncService?: SceneSyncService
   toolchainService?: ToolchainService
   fileWatcher?: ProjectFileWatcher
   setUnsavedChanges?: (dirty: boolean) => void
@@ -92,6 +144,21 @@ const MAX_SCREENSHOT_BYTES = 25 * 1024 * 1024
 const MAX_SCREENSHOT_DATA_URL_CHARS = 40_000_000
 const SCREENSHOT_DATA_URL_PATTERN =
   /^data:(image\/(?:png|jpeg|webp|gif));base64,([A-Za-z0-9+/=\s]+)$/i
+const ENVIRONMENT_INSTALL_URLS: Record<ProjectEnvironmentToolId, string | null> = {
+  rokit: 'https://github.com/rojo-rbx/rokit',
+  rojo: 'https://github.com/rojo-rbx/rojo',
+  'rojo-plugin': null,
+  wally: 'https://github.com/UpliftGames/wally',
+  selene: 'https://github.com/Kampfkarren/selene',
+  stylua: 'https://github.com/JohnnyMorganz/StyLua',
+  lune: 'https://github.com/lune-org/lune',
+  git: 'https://git-scm.com/download/win',
+  gh: 'https://cli.github.com/',
+  agent: null,
+  studio: 'https://create.roblox.com/'
+}
+
+const ONBOARDING_SCHEMA_VERSION = 1
 
 function sanitizeExportFileName(rawTitle: unknown): string {
   const fallback = `placewright-chat-${Date.now()}.md`
@@ -311,6 +378,18 @@ async function detectAgent(
   return services.agentService.detect(agentId, overridePath)
 }
 
+async function environmentGate(
+  services: IpcServices,
+  projectId: string,
+  featureId: ProjectFeatureId
+) {
+  if (!services.environmentService) {
+    return null
+  }
+  const status = await services.environmentService.status(projectId)
+  return status.features.find((feature) => feature.id === featureId) ?? null
+}
+
 export function registerIpcHandlers(services: IpcServices): void {
   const approvedFolders = new Set<string>()
 
@@ -423,6 +502,7 @@ export function registerIpcHandlers(services: IpcServices): void {
       await services.chatService.closeProjectSessions(id)
       await services.studioService.handleProjectRemoved(id)
       services.projectService.remove(id)
+      services.environmentService?.invalidate(id)
       if (services.settingsService.getSettings().activeProjectId === id) {
         services.settingsService.setActiveProjectId('')
       }
@@ -456,6 +536,7 @@ export function registerIpcHandlers(services: IpcServices): void {
         throw new Error(FOLDER_PICKER_REQUIRED_MESSAGE)
       }
       const project = services.projectService.relocate(id, folder)
+      services.environmentService?.invalidate(project.id)
       services.logger.info('Project relocated', {
         projectId: project.id,
         path: project.path
@@ -480,7 +561,12 @@ export function registerIpcHandlers(services: IpcServices): void {
       if (launcherPath.length > 4096) {
         throw new Error('Launcher path is too long.')
       }
-      return services.settingsService.setAgentOverridePath(id, launcherPath)
+      const updated = services.settingsService.setAgentOverridePath(
+        id,
+        launcherPath
+      )
+      services.environmentService?.invalidate()
+      return updated
     },
     { mutating: true }
   )
@@ -489,7 +575,11 @@ export function registerIpcHandlers(services: IpcServices): void {
     services,
     IPC_CHANNELS.settingsSetActiveAgent,
     (agentId) => {
-      return services.settingsService.setActiveAgentId(requireAgentId(agentId))
+      const updated = services.settingsService.setActiveAgentId(
+        requireAgentId(agentId)
+      )
+      services.environmentService?.invalidate()
+      return updated
     },
     { mutating: true }
   )
@@ -731,6 +821,13 @@ export function registerIpcHandlers(services: IpcServices): void {
       if (!services.toolchainService) {
         throw new Error('Toolchain service is not available.')
       }
+      const formatGate = await environmentGate(services, project.id, 'code.format')
+      if (formatGate && !formatGate.enabled) {
+        throw new Error(
+          formatGate.message ??
+            'StyLua is not available for this project. Run project setup first.'
+        )
+      }
       return services.toolchainService.formatWithStyLua(
         project.path,
         filePath,
@@ -742,10 +839,20 @@ export function registerIpcHandlers(services: IpcServices): void {
   handle<SeleneLintResult>(
     services,
     IPC_CHANNELS.filesLintSelene,
-    (projectId) => {
+    async (projectId) => {
       const project = requireActiveProject(projectId)
       if (!services.toolchainService) {
         throw new Error('Toolchain service is not available.')
+      }
+      const lintGate = await environmentGate(services, project.id, 'code.lint')
+      if (lintGate && !lintGate.enabled) {
+        return {
+          available: false,
+          diagnostics: [],
+          message:
+            lintGate.message ??
+            'Selene is not available for this project. Run project setup first.'
+        }
       }
       return services.toolchainService.lintWithSelene(project.path)
     }
@@ -851,11 +958,11 @@ export function registerIpcHandlers(services: IpcServices): void {
   handle<GitStatusResult>(
     services,
     IPC_CHANNELS.gitSwitchBranch,
-    (projectId, name) => {
-      return services.gitService.switchBranch(
-        requireString(projectId, 'Project id'),
-        name
-      )
+    async (projectId, name) => {
+      const id = requireString(projectId, 'Project id')
+      const result = await services.gitService.switchBranch(id, name)
+      void services.sceneSyncService?.rebuildAfterGitChange(id).catch(() => undefined)
+      return result
     },
     { mutating: true }
   )
@@ -916,8 +1023,11 @@ export function registerIpcHandlers(services: IpcServices): void {
   handle<GitOperationResult>(
     services,
     IPC_CHANNELS.gitPull,
-    (projectId) => {
-      return services.gitService.pull(requireString(projectId, 'Project id'))
+    async (projectId) => {
+      const id = requireString(projectId, 'Project id')
+      const result = await services.gitService.pull(id)
+      void services.sceneSyncService?.rebuildAfterGitChange(id).catch(() => undefined)
+      return result
     },
     { mutating: true }
   )
@@ -997,7 +1107,7 @@ export function registerIpcHandlers(services: IpcServices): void {
   handle<GitStatusResult>(
     services,
     IPC_CHANNELS.gitDiscard,
-    (projectId, paths) => {
+    async (projectId, paths) => {
       const id = requireString(projectId, 'Project id')
       if (
         !Array.isArray(paths) ||
@@ -1005,7 +1115,9 @@ export function registerIpcHandlers(services: IpcServices): void {
       ) {
         throw new Error('Paths must be a list of file paths.')
       }
-      return services.gitService.discardPaths(id, paths)
+      const result = await services.gitService.discardPaths(id, paths)
+      void services.sceneSyncService?.rebuildAfterGitChange(id).catch(() => undefined)
+      return result
     },
     { mutating: true }
   )
@@ -1026,10 +1138,11 @@ export function registerIpcHandlers(services: IpcServices): void {
   handle<GitStatusResult>(
     services,
     IPC_CHANNELS.gitContinueOperation,
-    (projectId) => {
-      return services.gitService.continueOperation(
-        requireString(projectId, 'Project id')
-      )
+    async (projectId) => {
+      const id = requireString(projectId, 'Project id')
+      const result = await services.gitService.continueOperation(id)
+      void services.sceneSyncService?.rebuildAfterGitChange(id).catch(() => undefined)
+      return result
     },
     { mutating: true }
   )
@@ -1037,10 +1150,11 @@ export function registerIpcHandlers(services: IpcServices): void {
   handle<GitStatusResult>(
     services,
     IPC_CHANNELS.gitAbortOperation,
-    (projectId) => {
-      return services.gitService.abortOperation(
-        requireString(projectId, 'Project id')
-      )
+    async (projectId) => {
+      const id = requireString(projectId, 'Project id')
+      const result = await services.gitService.abortOperation(id)
+      void services.sceneSyncService?.rebuildAfterGitChange(id).catch(() => undefined)
+      return result
     },
     { mutating: true }
   )
@@ -1093,15 +1207,18 @@ export function registerIpcHandlers(services: IpcServices): void {
   handle<GitStatusResult>(
     services,
     IPC_CHANNELS.gitStashPop,
-    (projectId, ref) => {
+    async (projectId, ref) => {
       const id = requireString(projectId, 'Project id')
+      let result: GitStatusResult
       if (ref === undefined || ref === null) {
-        return services.gitService.stashPop(id)
-      }
-      if (typeof ref !== 'string') {
+        result = await services.gitService.stashPop(id)
+      } else if (typeof ref !== 'string') {
         throw new Error('Stash reference must be a string.')
+      } else {
+        result = await services.gitService.stashPop(id, ref)
       }
-      return services.gitService.stashPop(id, ref)
+      void services.sceneSyncService?.rebuildAfterGitChange(id).catch(() => undefined)
+      return result
     },
     { mutating: true }
   )
@@ -1252,10 +1369,16 @@ export function registerIpcHandlers(services: IpcServices): void {
   handle<StudioCockpitStatus>(
     services,
     IPC_CHANNELS.studioRojoStart,
-    (projectId) => {
-      return services.studioService.startRojo(
-        requireString(projectId, 'Project id')
-      )
+    async (projectId) => {
+      const id = requireString(projectId, 'Project id')
+      const rojoGate = await environmentGate(services, id, 'studio.rojo')
+      if (rojoGate && !rojoGate.enabled) {
+        throw new Error(
+          rojoGate.message ??
+            'Rojo is not available for this project. Run project setup first.'
+        )
+      }
+      return services.studioService.startRojo(id)
     },
     { mutating: true }
   )
@@ -1287,10 +1410,16 @@ export function registerIpcHandlers(services: IpcServices): void {
   handle<ChatSessionDetail>(
     services,
     IPC_CHANNELS.chatCreateSession,
-    (projectId) => {
-      return services.chatService.createSession(
-        requireString(projectId, 'Project id')
-      )
+    async (projectId) => {
+      const id = requireString(projectId, 'Project id')
+      const chatGate = await environmentGate(services, id, 'chat')
+      if (chatGate && !chatGate.enabled) {
+        throw new Error(
+          chatGate.message ??
+            'No AI agent is ready. Configure an agent in Agent & Settings first.'
+        )
+      }
+      return services.chatService.createSession(id)
     },
     { mutating: true }
   )
@@ -1543,4 +1672,588 @@ export function registerIpcHandlers(services: IpcServices): void {
     },
     { mutating: true }
   )
+
+  handle<ProjectEnvironmentStatus>(
+    services,
+    IPC_CHANNELS.environmentStatus,
+    (projectId, refresh) => {
+      const id = requireString(projectId, 'Project id')
+      if (refresh !== undefined && refresh !== null && typeof refresh !== 'boolean') {
+        throw new Error('refresh must be a boolean.')
+      }
+      if (!services.environmentService) {
+        throw new Error('Environment service is not available.')
+      }
+      return services.environmentService.status(id, refresh === true)
+    }
+  )
+
+  handle<ProjectEnvironmentSetupResult>(
+    services,
+    IPC_CHANNELS.environmentSetup,
+    (projectId) => {
+      const id = requireString(projectId, 'Project id')
+      if (!services.environmentService) {
+        throw new Error('Environment service is not available.')
+      }
+      return services.environmentService.setup(id)
+    },
+    { mutating: true }
+  )
+
+  handle<void>(
+    services,
+    IPC_CHANNELS.environmentOpenInstall,
+    async (toolId) => {
+      if (!isProjectEnvironmentToolId(toolId)) {
+        throw new Error('Unknown environment tool.')
+      }
+      const url = ENVIRONMENT_INSTALL_URLS[toolId]
+      if (!url) {
+        throw new Error('No install page is available for this tool.')
+      }
+      await shell.openExternal(url)
+    }
+  )
+
+  const buildOnboardingState = (): OnboardingState => {
+    const completedVersion =
+      typeof services.settingsService.getOnboardingCompletedVersion === 'function'
+        ? services.settingsService.getOnboardingCompletedVersion()
+        : ONBOARDING_SCHEMA_VERSION
+    const skippedByEnv = process.env.PLACEWRIGHT_SKIP_ONBOARDING === '1'
+    const completed = completedVersion >= ONBOARDING_SCHEMA_VERSION
+    const savedDefault =
+      typeof services.settingsService.getDefaultProjectsDir === 'function'
+        ? services.settingsService.getDefaultProjectsDir()
+        : ''
+    return {
+      completedVersion,
+      completed,
+      skippedByEnv,
+      shouldShowOnStartup: !skippedByEnv && !completed,
+      defaultProjectsDir: savedDefault || getDefaultProjectsDir(process.env),
+      managedToolsDir: getManagedToolsDir(process.env, process.platform)
+    }
+  }
+
+  handle<OnboardingState>(services, IPC_CHANNELS.setupGetState, () =>
+    buildOnboardingState()
+  )
+
+  handle<MachineEnvironmentStatus>(
+    services,
+    IPC_CHANNELS.setupScan,
+    (refresh) => {
+      if (refresh !== undefined && refresh !== null && typeof refresh !== 'boolean') {
+        throw new Error('refresh must be a boolean.')
+      }
+      if (!services.setupServices) {
+        throw new Error('Setup services are not available.')
+      }
+      return services.setupServices.machineEnvironmentService.scan(refresh === true)
+    }
+  )
+
+  handle<string>(
+    services,
+    IPC_CHANNELS.setupGetDefaultProjectsDir,
+    () => {
+      const saved =
+        typeof services.settingsService.getDefaultProjectsDir === 'function'
+          ? services.settingsService.getDefaultProjectsDir()
+          : ''
+      const resolved = path.resolve(saved || getDefaultProjectsDir(process.env))
+      mkdirSync(resolved, { recursive: true })
+      // Only the main-process-computed default projects directory is auto-approved.
+      approveFolder(resolved)
+      return resolved
+    }
+  )
+
+  handle<SetupInstallResult>(
+    services,
+    IPC_CHANNELS.setupInstallTool,
+    (rawRequest) => {
+      if (!services.setupServices) {
+        throw new Error('Setup services are not available.')
+      }
+      if (!rawRequest || typeof rawRequest !== 'object' || Array.isArray(rawRequest)) {
+        throw new Error('Install request must be an object.')
+      }
+      const record = rawRequest as Record<string, unknown>
+      if (!isSetupInstallableToolId(record.toolId)) {
+        throw new Error('Unsupported setup tool id.')
+      }
+      let method: SetupInstallToolRequest['method']
+      if (record.method !== undefined && record.method !== null) {
+        if (
+          record.method !== 'managed-mingit' &&
+          record.method !== 'managed-zip' &&
+          record.method !== 'winget'
+        ) {
+          throw new Error('Unsupported installation method.')
+        }
+        method = record.method
+      }
+      let rokitHome: string | undefined
+      if (record.rokitHome !== undefined && record.rokitHome !== null) {
+        if (typeof record.rokitHome !== 'string') {
+          throw new Error('rokitHome must be a string.')
+        }
+        const trimmed = record.rokitHome.trim()
+        if (trimmed) {
+          if (trimmed.includes('\0') || /^(\\\\|\/\/)/.test(trimmed)) {
+            throw new Error('rokitHome path is invalid.')
+          }
+          if (!path.isAbsolute(trimmed) && !path.win32.isAbsolute(trimmed)) {
+            throw new Error('rokitHome must be an absolute path.')
+          }
+          rokitHome = trimmed
+        }
+      }
+      const request: SetupInstallToolRequest = {
+        toolId: record.toolId,
+        method,
+        rokitHome
+      }
+      return services.setupServices.toolInstallerService.installTool(request)
+    },
+    { mutating: true }
+  )
+
+  handle<SetupInstallResult>(
+    services,
+    IPC_CHANNELS.setupInstallRokitTools,
+    (rawRequest) => {
+      if (!services.setupServices) {
+        throw new Error('Setup services are not available.')
+      }
+      if (!rawRequest || typeof rawRequest !== 'object' || Array.isArray(rawRequest)) {
+        throw new Error('Rokit tools request must be an object.')
+      }
+      const record = rawRequest as Record<string, unknown>
+      if (typeof record.trustApproved !== 'boolean') {
+        throw new Error('trustApproved must be a boolean.')
+      }
+      if (
+        !Array.isArray(record.tools) ||
+        !record.tools.every((tool) => isSetupRokitToolId(tool))
+      ) {
+        throw new Error('tools must be a list of supported Rokit tool ids.')
+      }
+      const request: SetupInstallRokitToolsRequest = {
+        tools: record.tools,
+        trustApproved: record.trustApproved
+      }
+      return services.setupServices.toolInstallerService.installRokitTools(request)
+    },
+    { mutating: true }
+  )
+
+  handle<SetupInstallResult>(
+    services,
+    IPC_CHANNELS.setupInstallRojoPlugin,
+    () => {
+      if (!services.setupServices) {
+        throw new Error('Setup services are not available.')
+      }
+      return services.setupServices.toolInstallerService.installRojoPlugin()
+    },
+    { mutating: true }
+  )
+
+  handle<SetupStudioLaunchResult>(
+    services,
+    IPC_CHANNELS.setupLaunchStudioInstaller,
+    (rawMode) => {
+      if (!services.setupServices) {
+        throw new Error('Setup services are not available.')
+      }
+      if (rawMode !== 'download-and-run' && rawMode !== 'open-browser') {
+        throw new Error('Studio installer mode must be "download-and-run" or "open-browser".')
+      }
+      const mode: SetupStudioLaunchMode = rawMode
+      return services.setupServices.toolInstallerService.launchStudioInstaller(mode)
+    },
+    { mutating: true }
+  )
+
+  handle<void>(
+    services,
+    IPC_CHANNELS.setupOpenPluginsFolder,
+    async () => {
+      const status = detectRojoPlugin(process.env, process.platform)
+      if (!status.pluginsDir) {
+        throw new Error('Could not locate the Roblox Studio Plugins folder.')
+      }
+      const robloxDir = path.dirname(status.pluginsDir)
+      mkdirSync(robloxDir, { recursive: true })
+      mkdirSync(status.pluginsDir, { recursive: true })
+      const openError = await shell.openPath(status.pluginsDir)
+      if (openError) {
+        throw new Error(`Could not open Plugins folder: ${openError}`)
+      }
+    }
+  )
+
+  handle<void>(
+    services,
+    IPC_CHANNELS.setupCancelInstall,
+    (operationId) => {
+      if (operationId !== undefined && operationId !== null && typeof operationId !== 'string') {
+        throw new Error('operationId must be a string.')
+      }
+      if (!services.setupServices) {
+        return
+      }
+      return services.setupServices.toolInstallerService.cancel(
+        typeof operationId === 'string' ? operationId : undefined
+      )
+    }
+  )
+
+  handle<ProjectInitInspection>(
+    services,
+    IPC_CHANNELS.setupInspectProject,
+    (projectId) => {
+      const id = requireString(projectId, 'Project id')
+      if (!services.setupServices) {
+        throw new Error('Setup services are not available.')
+      }
+      return services.setupServices.projectInitService.inspect(id)
+    }
+  )
+
+  handle<ProjectInitResult>(
+    services,
+    IPC_CHANNELS.setupInitializeProject,
+    (rawRequest) => {
+      if (!services.setupServices) {
+        throw new Error('Setup services are not available.')
+      }
+      if (!rawRequest || typeof rawRequest !== 'object' || Array.isArray(rawRequest)) {
+        throw new Error('Project init request must be an object.')
+      }
+      const record = rawRequest as Record<string, unknown>
+      const projectId = requireString(record.projectId, 'Project id')
+      if (
+        !Array.isArray(record.files) ||
+        !record.files.every((item) => isProjectInitFileId(item))
+      ) {
+        throw new Error('files must be a list of supported project init file ids.')
+      }
+      let tools: ProjectInitRequest['tools']
+      if (record.tools !== undefined && record.tools !== null) {
+        if (typeof record.tools !== 'object' || Array.isArray(record.tools)) {
+          throw new Error('tools must be an object.')
+        }
+        const t = record.tools as Record<string, unknown>
+        if (
+          typeof t.selene !== 'boolean' ||
+          typeof t.stylua !== 'boolean' ||
+          typeof t.lune !== 'boolean'
+        ) {
+          throw new Error('tools selections must be booleans.')
+        }
+        tools = { selene: t.selene, stylua: t.stylua, lune: t.lune }
+      }
+      if (record.gitInit !== undefined && typeof record.gitInit !== 'boolean') {
+        throw new Error('gitInit must be a boolean.')
+      }
+      if (
+        record.runRokitInstall !== undefined &&
+        typeof record.runRokitInstall !== 'boolean'
+      ) {
+        throw new Error('runRokitInstall must be a boolean.')
+      }
+      if (
+        record.trustPinnedRepos !== undefined &&
+        typeof record.trustPinnedRepos !== 'boolean'
+      ) {
+        throw new Error('trustPinnedRepos must be a boolean.')
+      }
+      const request: ProjectInitRequest = {
+        projectId,
+        files: record.files as ProjectInitFileId[],
+        tools,
+        gitInit: record.gitInit as boolean | undefined,
+        runRokitInstall: record.runRokitInstall as boolean | undefined,
+        trustPinnedRepos: record.trustPinnedRepos as boolean | undefined
+      }
+      return services.setupServices.projectInitService.initialize(request)
+    },
+    { mutating: true }
+  )
+
+  handle<OnboardingState>(
+    services,
+    IPC_CHANNELS.setupCompleteOnboarding,
+    () => {
+      if (typeof services.settingsService.setOnboardingCompletedVersion === 'function') {
+        services.settingsService.setOnboardingCompletedVersion(ONBOARDING_SCHEMA_VERSION)
+      }
+      return buildOnboardingState()
+    },
+    { mutating: true }
+  )
+
+  handle<OnboardingState>(
+    services,
+    IPC_CHANNELS.setupResetOnboarding,
+    () => {
+      if (typeof services.settingsService.resetOnboarding === 'function') {
+        services.settingsService.resetOnboarding()
+      }
+      return buildOnboardingState()
+    },
+    { mutating: true }
+  )
+
+  handle<string | null>(
+    services,
+    IPC_CHANNELS.setupPickDefaultProjectsDir,
+    async () => {
+      const parent = BrowserWindow.getFocusedWindow()
+      const options: Electron.OpenDialogOptions = {
+        title: 'Choose default projects folder',
+        properties: ['openDirectory', 'createDirectory']
+      }
+      const result = parent
+        ? await dialog.showOpenDialog(parent, options)
+        : await dialog.showOpenDialog(options)
+      if (result.canceled || result.filePaths.length === 0) {
+        return null
+      }
+      const selected = path.resolve(result.filePaths[0])
+      if (typeof services.settingsService.setDefaultProjectsDir === 'function') {
+        services.settingsService.setDefaultProjectsDir(selected)
+      }
+      approveFolder(selected)
+      return selected
+    },
+    { mutating: true }
+  )
+
+  handle<string>(
+    services,
+    IPC_CHANNELS.setupSuggestProjectName,
+    (rawParentDir) => {
+      const saved =
+        typeof services.settingsService.getDefaultProjectsDir === 'function'
+          ? services.settingsService.getDefaultProjectsDir()
+          : ''
+      const baseDir =
+        typeof rawParentDir === 'string' && rawParentDir.trim()
+          ? path.resolve(rawParentDir.trim())
+          : path.resolve(saved || getDefaultProjectsDir(process.env))
+      const baseName = 'My Roblox Game'
+      if (!existsSync(path.join(baseDir, baseName))) {
+        return baseName
+      }
+      for (let i = 2; i < 1000; i += 1) {
+        const candidate = `${baseName} ${i}`
+        if (!existsSync(path.join(baseDir, candidate))) {
+          return candidate
+        }
+      }
+      return `${baseName} ${Date.now()}`
+    }
+  )
+
+  handle<ToolchainPinsSnapshot>(
+    services,
+    IPC_CHANNELS.setupGetLatestToolchainPins,
+    (refresh) => {
+      if (!services.toolchainUpdateService) {
+        throw new Error('Toolchain update service is not available.')
+      }
+      return services.toolchainUpdateService.resolveLatestPins(refresh === true)
+    }
+  )
+
+  handle<ToolchainUpdateCheck>(
+    services,
+    IPC_CHANNELS.setupCheckProjectToolUpdates,
+    (projectId) => {
+      const id = requireString(projectId, 'Project id')
+      if (!services.toolchainUpdateService) {
+        throw new Error('Toolchain update service is not available.')
+      }
+      return services.toolchainUpdateService.checkProjectUpdates(id)
+    }
+  )
+
+  handle<ToolchainUpdateResult>(
+    services,
+    IPC_CHANNELS.setupUpdateProjectTools,
+    (projectId, tools) => {
+      const id = requireString(projectId, 'Project id')
+      if (!services.toolchainUpdateService) {
+        throw new Error('Toolchain update service is not available.')
+      }
+      let normalized: SetupRokitToolId[] | undefined
+      if (tools !== undefined && tools !== null) {
+        if (!Array.isArray(tools) || !tools.every((item) => isSetupRokitToolId(item))) {
+          throw new Error('tools must be a list of supported Rokit tool ids.')
+        }
+        normalized = tools
+      }
+      return services.toolchainUpdateService.updateProjectTools(id, normalized)
+    },
+    { mutating: true }
+  )
+
+  handle<AiCommitDraft>(
+    services,
+    IPC_CHANNELS.gitAiDraftCommit,
+    async (projectId, rawOptions) => {
+      const id = requireString(projectId, 'Project id')
+      if (!services.aiCommitService) {
+        throw new Error('AI commit service is not available.')
+      }
+      const gitGate = await environmentGate(services, id, 'git')
+      if (gitGate && !gitGate.enabled) {
+        throw new Error(gitGate.message ?? 'Git is not available.')
+      }
+      const chatGate = await environmentGate(services, id, 'chat')
+      if (chatGate && !chatGate.enabled) {
+        throw new Error(chatGate.message ?? 'No AI agent is ready.')
+      }
+      const stageAllIfUnstaged =
+        rawOptions &&
+        typeof rawOptions === 'object' &&
+        'stageAllIfUnstaged' in rawOptions &&
+        typeof (rawOptions as { stageAllIfUnstaged?: unknown }).stageAllIfUnstaged ===
+          'boolean'
+          ? (rawOptions as { stageAllIfUnstaged: boolean }).stageAllIfUnstaged
+          : undefined
+      return services.aiCommitService.draftCommitMessage(id, { stageAllIfUnstaged })
+    }
+  )
+
+  handle<GitStatusResult>(
+    services,
+    IPC_CHANNELS.gitAiCommit,
+    async (projectId, rawRequest) => {
+      const id = requireString(projectId, 'Project id')
+      if (!services.aiCommitService) {
+        throw new Error('AI commit service is not available.')
+      }
+      const gitGate = await environmentGate(services, id, 'git')
+      if (gitGate && !gitGate.enabled) {
+        throw new Error(gitGate.message ?? 'Git is not available.')
+      }
+      if (!rawRequest || typeof rawRequest !== 'object' || Array.isArray(rawRequest)) {
+        throw new Error('AI commit request must be an object.')
+      }
+      const rec = rawRequest as Record<string, unknown>
+      const message = requireString(rec.message, 'Commit message')
+      if (typeof rec.stageAll !== 'boolean') {
+        throw new Error('stageAll must be a boolean.')
+      }
+      if (rec.amend !== undefined && typeof rec.amend !== 'boolean') {
+        throw new Error('amend must be a boolean.')
+      }
+      const request: AiCommitExecuteRequest = {
+        message,
+        stageAll: rec.stageAll,
+        amend: rec.amend as boolean | undefined
+      }
+      return services.aiCommitService.executeAiCommit(id, request)
+    },
+    { mutating: true }
+  )
+
+  handle<SceneSyncStatus>(
+    services,
+    IPC_CHANNELS.sceneStatus,
+    (projectId) => {
+      const id = requireString(projectId, 'Project id')
+      if (!services.sceneSyncService) {
+        throw new Error('Scene sync service is not available.')
+      }
+      return services.sceneSyncService.getStatus(id)
+    }
+  )
+
+  handle<SceneSyncStatus>(
+    services,
+    IPC_CHANNELS.sceneBuildPlace,
+    async (projectId) => {
+      const id = requireString(projectId, 'Project id')
+      if (!services.sceneSyncService) {
+        throw new Error('Scene sync service is not available.')
+      }
+      return services.sceneSyncService.buildPlace(id)
+    },
+    { mutating: true }
+  )
+
+  handle<SceneOpenStudioResult>(
+    services,
+    IPC_CHANNELS.sceneOpenInStudio,
+    async (projectId) => {
+      const id = requireString(projectId, 'Project id')
+      if (!services.sceneSyncService) {
+        throw new Error('Scene sync service is not available.')
+      }
+      const gate = await environmentGate(services, id, 'studio.rojo')
+      if (gate && !gate.enabled) {
+        throw new Error(gate.message ?? 'Rojo and the Rojo Studio plugin are required.')
+      }
+      return services.sceneSyncService.openInStudio(id)
+    },
+    { mutating: true }
+  )
+
+  handle<SceneSyncActionResult>(
+    services,
+    IPC_CHANNELS.sceneSyncFromStudio,
+    async (projectId, rawOptions) => {
+      const id = requireString(projectId, 'Project id')
+      if (!services.sceneSyncService) {
+        throw new Error('Scene sync service is not available.')
+      }
+      const gate = await environmentGate(services, id, 'studio.rojo')
+      if (gate && !gate.enabled) {
+        throw new Error(gate.message ?? 'Rojo and the Rojo Studio plugin are required.')
+      }
+      const dryRun = Boolean(
+        rawOptions &&
+          typeof rawOptions === 'object' &&
+          (rawOptions as { dryRun?: unknown }).dryRun === true
+      )
+      return services.sceneSyncService.syncFromStudio(id, { dryRun })
+    },
+    { mutating: true }
+  )
+
+  handle<boolean>(
+    services,
+    IPC_CHANNELS.sceneSetAutoSync,
+    (enabled) => {
+      if (typeof enabled !== 'boolean') {
+        throw new Error('enabled must be a boolean.')
+      }
+      if (!services.sceneSyncService) {
+        throw new Error('Scene sync service is not available.')
+      }
+      return services.sceneSyncService.setAutoSync(enabled)
+    },
+    { mutating: true }
+  )
+
+  handle<void>(
+    services,
+    IPC_CHANNELS.sceneWatch,
+    (projectId) => {
+      const id = requireString(projectId, 'Project id')
+      services.sceneSyncService?.watchProject(id)
+    }
+  )
+
+  handle<void>(services, IPC_CHANNELS.sceneUnwatch, () => {
+    services.sceneSyncService?.unwatch()
+  })
 }

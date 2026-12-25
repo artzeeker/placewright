@@ -151,4 +151,33 @@ describe('SettingsService', () => {
         .agentOverridePaths[AGENT_IDS.deepseekHarness]
     ).toBe(valid)
   })
+
+  it('persists onboarding completion version, reset, and default projects directory', () => {
+    expect(service.getOnboardingCompletedVersion()).toBe(0)
+    service.setOnboardingCompletedVersion(1)
+    expect(service.getOnboardingCompletedVersion()).toBe(1)
+
+    const defaultDir =
+      process.platform === 'win32' ? 'C:\\Projects\\Placewright' : '/tmp/projects'
+    service.setDefaultProjectsDir(`  ${defaultDir}  `)
+    expect(service.getDefaultProjectsDir()).toBe(defaultDir)
+
+    const reloaded = new SettingsService(new SettingsRepository(database.connection))
+    expect(reloaded.getOnboardingCompletedVersion()).toBe(1)
+    expect(reloaded.getDefaultProjectsDir()).toBe(defaultDir)
+
+    service.resetOnboarding()
+    expect(service.getOnboardingCompletedVersion()).toBe(0)
+    expect(() => service.setOnboardingCompletedVersion(-1)).toThrow()
+    expect(() => service.setDefaultProjectsDir('relative/path')).toThrow()
+  })
+
+  it('defaults autoSyncSceneOnSave to true and persists toggling it', () => {
+    expect(service.getAutoSyncSceneOnSave()).toBe(true)
+    expect(service.setAutoSyncSceneOnSave(false)).toBe(false)
+    const reloaded = new SettingsService(new SettingsRepository(database.connection))
+    expect(reloaded.getAutoSyncSceneOnSave()).toBe(false)
+    expect(service.setAutoSyncSceneOnSave(true)).toBe(true)
+    expect(() => service.setAutoSyncSceneOnSave('yes' as never)).toThrow(/boolean/i)
+  })
 })

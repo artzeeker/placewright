@@ -1,0 +1,355 @@
+.environment-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-modal);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(4, 5, 7, 0.76);
+  backdrop-filter: blur(8px);
+  -webkit-app-region: no-drag;
+  animation: view-in 0.15s ease both;
+}
+
+.environment-dialog {
+  display: flex;
+  flex-direction: column;
+  width: min(820px, 96vw);
+  max-height: calc(100vh - 48px);
+  overflow: hidden;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-xl);
+  background: var(--panel);
+  box-shadow: var(--shadow-elevated), var(--rim);
+}
+
+.environment-dialog__head {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 20px 22px 16px;
+  border-bottom: 1px solid var(--border);
+}
+
+.environment-dialog__icon {
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  flex-shrink: 0;
+  border: 1px solid rgba(224, 164, 88, 0.24);
+  border-radius: 12px;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.environment-dialog__titles {
+  flex: 1;
+  min-width: 0;
+}
+
+.environment-dialog__titles h2 {
+  margin: 4px 0 5px;
+  font-family: var(--font-display);
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  overflow-wrap: anywhere;
+}
+
+.environment-dialog__subtitle {
+  margin: 0;
+  max-width: 600px;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+
+.environment-dialog__body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 16px 22px;
+  overflow-y: auto;
+}
+
+.environment-dialog__loading {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 22px 4px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.environment-overall {
+  align-items: flex-start;
+}
+
+.environment-overall p {
+  margin: 4px 0 0;
+  color: var(--text-soft);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.environment-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.environment-actions__note {
+  flex: 1 1 240px;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
+.environment-dialog .notice p {
+  margin: 4px 0 0;
+  color: var(--text-soft);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.environment-section h3 {
+  margin: 0 0 8px;
+  color: var(--faint);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.environment-tool-list,
+.environment-feature-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.env-tool {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--bg-soft);
+}
+
+.env-tool--ready {
+  border-color: rgba(70, 184, 130, 0.16);
+}
+
+.env-tool--broken {
+  border-color: rgba(217, 101, 111, 0.24);
+}
+
+.env-tool--missing {
+  border-color: rgba(216, 155, 82, 0.2);
+}
+
+.env-tool__dot {
+  margin-top: 5px;
+  flex-shrink: 0;
+}
+
+.env-tool__main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.env-tool__title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+  font-size: 12.5px;
+}
+
+.env-tag {
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border);
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.env-tag--required {
+  border-color: rgba(216, 155, 82, 0.34);
+  color: var(--accent-strong);
+  background: var(--accent-soft);
+}
+
+.env-tag--optional {
+  color: var(--muted);
+}
+
+.env-tool__meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.env-tool__meta code,
+.env-tool__pin code {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--text-soft);
+  overflow-wrap: anywhere;
+}
+
+.env-tool__pin {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.env-tool__message {
+  margin: 1px 0 0;
+  color: var(--text-soft);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.env-tool__guidance,
+.environment-guidance {
+  margin: 2px 0 0;
+  padding-left: 16px;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.env-tool__actions {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex-shrink: 0;
+  align-self: center;
+}
+
+.env-tool__install {
+  flex-shrink: 0;
+  align-self: stretch;
+}
+
+.env-feature {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 8px 11px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--bg-soft);
+}
+
+.env-feature .status-dot {
+  margin-top: 4px;
+  flex-shrink: 0;
+}
+
+.env-feature__main {
+  flex: 1;
+  min-width: 0;
+}
+
+.env-feature__title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12px;
+}
+
+.env-feature__state {
+  color: var(--muted);
+  font-size: 10.5px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.env-feature.is-enabled .env-feature__state {
+  color: var(--success);
+}
+
+.env-feature.is-blocked .env-feature__state {
+  color: var(--warning);
+}
+
+.env-feature p {
+  margin: 3px 0 0;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.environment-dialog__footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 22px;
+  border-top: 1px solid var(--border);
+}
+
+.environment-dialog__footer-note {
+  color: var(--faint);
+  font-size: 11px;
+}
+
+.environment-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 9px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--text-soft);
+  font-size: 11px;
+  cursor: pointer;
+  -webkit-app-region: no-drag;
+  transition: border-color 120ms ease, color 120ms ease, background 120ms ease;
+}
+
+.environment-chip:hover {
+  border-color: var(--border-strong);
+  color: var(--text);
+  background: var(--panel-hover);
+}
+
+.environment-chip.is-ready {
+  color: var(--success);
+}
+
+.environment-chip.is-warning {
+  color: var(--warning);
+}
+
+.environment-chip.is-busy {
+  color: var(--muted);
+}
+
+.environment-side-card__status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 12px;
+  color: var(--text-soft);
+  font-size: 12px;
+  line-height: 1.45;
+}

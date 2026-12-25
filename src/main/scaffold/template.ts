@@ -2,7 +2,8 @@ import {
   SCAFFOLD_TEMPLATE_IDS,
   type RbxSetupManifest,
   type ScaffoldTemplateId,
-  type ScaffoldToolsSelection
+  type ScaffoldToolsSelection,
+  type SetupRokitToolId
 } from '@shared/contracts'
 import { createManifest } from './manifest'
 import { SCAFFOLD_TEMPLATES, rokitManifestContent } from './toolchainPins'
@@ -24,6 +25,7 @@ export interface BuildScaffoldPlanOptions {
   gitInit: boolean
   createdAt: string
   appVersion: string
+  pins?: Record<SetupRokitToolId, string>
 }
 
 export function toWallySlug(projectName: string): string {
@@ -44,6 +46,10 @@ function rojoProject(projectName: string): string {
       name: projectName,
       tree: {
         $className: 'DataModel',
+        Workspace: { $path: 'scene/Workspace' },
+        Lighting: { $path: 'scene/Lighting' },
+        StarterGui: { $path: 'scene/StarterGui' },
+        SoundService: { $path: 'scene/SoundService' },
         ReplicatedStorage: {
           $className: 'ReplicatedStorage',
           Shared: { $path: 'src/shared' }
@@ -59,11 +65,116 @@ function rojoProject(projectName: string): string {
             Client: { $path: 'src/client' }
           }
         }
+      },
+      syncbackRules: {
+        ignoreTrees: ['Workspace/Terrain', 'Workspace/Camera'],
+        syncCurrentCamera: false
       }
     },
     null,
     2
   )}\n`
+}
+
+export function buildStarterSceneFiles(): ScaffoldFile[] {
+  return [
+    {
+      relativePath: 'scene/Workspace/init.meta.json',
+      content: `${JSON.stringify(
+        { className: 'Workspace', ignoreUnknownInstances: true },
+        null,
+        2
+      )}\n`
+    },
+    {
+      relativePath: 'scene/Workspace/Baseplate.model.json',
+      content: `${JSON.stringify(
+        {
+          className: 'Part',
+          properties: {
+            Anchored: true,
+            Locked: true,
+            Material: 'SmoothPlastic',
+            TopSurface: 'Smooth',
+            BottomSurface: 'Smooth',
+            Color: { Color3uint8: [91, 93, 105] },
+            Size: [2048, 16, 2048],
+            CFrame: [0, -8, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1]
+          }
+        },
+        null,
+        2
+      )}\n`
+    },
+    {
+      relativePath: 'scene/Workspace/SpawnLocation.model.json',
+      content: `${JSON.stringify(
+        {
+          className: 'SpawnLocation',
+          properties: {
+            Anchored: true,
+            Material: 'SmoothPlastic',
+            TopSurface: 'Smooth',
+            BottomSurface: 'Smooth',
+            Size: [12, 1, 12],
+            CFrame: [0, 0.5, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1]
+          }
+        },
+        null,
+        2
+      )}\n`
+    },
+    {
+      relativePath: 'scene/Lighting/init.meta.json',
+      content: `${JSON.stringify(
+        {
+          className: 'Lighting',
+          properties: {
+            Technology: 'Future',
+            LightingStyle: 'Realistic',
+            PrioritizeLightingQuality: true,
+            GlobalShadows: true,
+            ClockTime: 14.5,
+            Brightness: 3,
+            EnvironmentDiffuseScale: 1,
+            EnvironmentSpecularScale: 1
+          }
+        },
+        null,
+        2
+      )}\n`
+    },
+    {
+      relativePath: 'scene/Lighting/Atmosphere.model.json',
+      content: `${JSON.stringify(
+        {
+          className: 'Atmosphere',
+          properties: {
+            Density: 0.3,
+            Offset: 0.25
+          }
+        },
+        null,
+        2
+      )}\n`
+    },
+    {
+      relativePath: 'scene/StarterGui/init.meta.json',
+      content: `${JSON.stringify(
+        { className: 'StarterGui', ignoreUnknownInstances: true },
+        null,
+        2
+      )}\n`
+    },
+    {
+      relativePath: 'scene/SoundService/init.meta.json',
+      content: `${JSON.stringify(
+        { className: 'SoundService', ignoreUnknownInstances: true },
+        null,
+        2
+      )}\n`
+    }
+  ]
 }
 
 function projectReadme(manifest: RbxSetupManifest): string {
@@ -119,17 +230,24 @@ function agentsGuide(projectName: string): string {
     '',
     `Guidance for AI coding agents working in **${projectName}**, a Placewright Roblox project.`,
     '',
-    '## Project files are the source of truth',
+    '## Project files and scene are the source of truth',
     '',
-    '- Edit the files in this project folder. Do not make lasting changes only inside the place open in Roblox Studio.',
-    '- Rojo syncs this project into Studio. Keep `default.project.json` and the `src/` layout intact unless the task requires changing them.',
+    '- Both `src/` (Luau code) and `scene/` (Rojo-synced `Workspace`, `Lighting`, `StarterGui`, and `SoundService`) are versioned in Git as the single source of truth.',
+    '- Do not treat edits made only inside Roblox Studio as final. Placewright builds `build/<Project>.rbxlx` fresh from Git and uses `rojo syncback` to pull Studio scene edits back into `scene/`.',
+    '- Keep `default.project.json`, `syncbackRules`, `src/`, and `scene/` intact unless the task requires changing them.',
     '- `rokit.toml` pins the toolchain. Run `rokit install` if the pinned tools are missing, and `rojo build default.project.json -o build/game.rbxlx` to verify a build.',
     '',
     '## Working with Roblox Studio',
     '',
-    '- Use Rojo (`rojo serve`) to sync project files into Studio while you work.',
+    '- Use Rojo (`rojo serve`) to sync project files and scene into Studio while you work.',
     '- Use Roblox Studio MCP tools for inspecting the open place, playtesting, running scripts, and asset work.',
-    '- Persist intentional script, module, and configuration changes back into the project files so they survive the next sync or reopen.',
+    '- Persist intentional script, module, UI, and scene changes back into `src/` and `scene/` so they survive the next rebuild, branch switch, or rollback.',
+    '',
+    '## Git commits',
+    '',
+    '- When asked by the user to create a commit, inspect `git status` and `git diff`, stage the relevant files (including updated `scene/` files when applicable), and run `git commit` with a concise Conventional Commit message.',
+    '- Placewright will ask the user for permission before executing commit commands.',
+    '- Never commit `build/` files, `.rbxl`/`.rbxlx` binaries, or secrets.',
     '',
     '## Safety and secrets',
     '',
@@ -147,7 +265,8 @@ export function buildScaffoldPlan(options: BuildScaffoldPlanOptions): ScaffoldPl
     tools: options.tools,
     gitInit: options.gitInit,
     createdAt: options.createdAt,
-    appVersion: options.appVersion
+    appVersion: options.appVersion,
+    pins: options.pins
   })
   const template = SCAFFOLD_TEMPLATES[options.templateId]
   const files: ScaffoldFile[] = []
@@ -191,6 +310,7 @@ end)
 print(Shared.greet("client"))
 `
   })
+  files.push(...buildStarterSceneFiles())
 
   if (options.tools.selene) {
     files.push({ relativePath: 'selene.toml', content: 'std = "roblox"\n' })

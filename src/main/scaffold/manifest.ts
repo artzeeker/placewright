@@ -4,7 +4,8 @@ import type {
   RbxSetupManifest,
   RbxSetupToolchain,
   ScaffoldTemplateId,
-  ScaffoldToolsSelection
+  ScaffoldToolsSelection,
+  SetupRokitToolId
 } from '@shared/contracts'
 import {
   SCAFFOLD_TEMPLATES,
@@ -21,6 +22,7 @@ export interface CreateManifestOptions {
   gitInit: boolean
   createdAt: string
   appVersion: string
+  pins?: Record<SetupRokitToolId, string>
 }
 
 export function createManifest(options: CreateManifestOptions): RbxSetupManifest {
@@ -44,7 +46,7 @@ export function createManifest(options: CreateManifestOptions): RbxSetupManifest
       name: 'Placewright',
       version: options.appVersion
     },
-    toolchain: buildToolchain(options.tools),
+    toolchain: buildToolchain(options.tools, options.pins),
     options: {
       gitInit: options.gitInit
     }

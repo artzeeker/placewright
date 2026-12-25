@@ -745,6 +745,388 @@ export interface ScaffoldCreateResult extends ScaffoldCreated {
   project: Project
 }
 
+export const PROJECT_ENVIRONMENT_TOOL_IDS = [
+  'rokit',
+  'rojo',
+  'rojo-plugin',
+  'wally',
+  'selene',
+  'stylua',
+  'lune',
+  'git',
+  'gh',
+  'agent',
+  'studio'
+] as const
+
+export type ProjectEnvironmentToolId =
+  (typeof PROJECT_ENVIRONMENT_TOOL_IDS)[number]
+
+export function isProjectEnvironmentToolId(
+  value: unknown
+): value is ProjectEnvironmentToolId {
+  return (
+    typeof value === 'string' &&
+    (PROJECT_ENVIRONMENT_TOOL_IDS as readonly string[]).includes(value)
+  )
+}
+
+export type ProjectEnvironmentToolCategory =
+  | 'toolchain'
+  | 'roblox'
+  | 'workspace'
+
+export type ProjectEnvironmentToolStatus = 'ready' | 'missing' | 'broken'
+
+export interface ProjectEnvironmentTool {
+  id: ProjectEnvironmentToolId
+  name: string
+  category: ProjectEnvironmentToolCategory
+  required: boolean
+  status: ProjectEnvironmentToolStatus
+  version: string | null
+  path: string | null
+  pinned: string | null
+  message: string | null
+  guidance: string[]
+  installUrl: string | null
+}
+
+export type ProjectFeatureId =
+  | 'packages'
+  | 'code.format'
+  | 'code.lint'
+  | 'git'
+  | 'github'
+  | 'chat'
+  | 'studio.rojo'
+  | 'studio.playtest'
+
+export interface ProjectFeatureGate {
+  id: ProjectFeatureId
+  label: string
+  enabled: boolean
+  missingTools: ProjectEnvironmentToolId[]
+  message: string | null
+  guidance: string[]
+}
+
+export interface ProjectEnvironmentSetupAvailability {
+  available: boolean
+  reason: string | null
+}
+
+export interface ProjectEnvironmentStatus {
+  projectId: string
+  projectPath: string
+  checkedAt: string
+  ready: boolean
+  summary: string
+  requiredMissing: ProjectEnvironmentToolId[]
+  tools: ProjectEnvironmentTool[]
+  features: ProjectFeatureGate[]
+  setup: ProjectEnvironmentSetupAvailability
+}
+
+export interface ProjectEnvironmentSetupResult {
+  outcome: ToolchainOutcome
+  status: ProjectEnvironmentStatus
+}
+
+export const SETUP_INSTALLABLE_TOOL_IDS = [
+  'git',
+  'gh',
+  'rokit',
+  'rojo-plugin'
+] as const
+
+export type SetupInstallableToolId = (typeof SETUP_INSTALLABLE_TOOL_IDS)[number]
+
+export function isSetupInstallableToolId(
+  value: unknown
+): value is SetupInstallableToolId {
+  return (
+    typeof value === 'string' &&
+    (SETUP_INSTALLABLE_TOOL_IDS as readonly string[]).includes(value)
+  )
+}
+
+export const SETUP_ROKIT_TOOL_IDS = [
+  'rojo',
+  'wally',
+  'selene',
+  'stylua',
+  'lune'
+] as const
+
+export type SetupRokitToolId = (typeof SETUP_ROKIT_TOOL_IDS)[number]
+
+export function isSetupRokitToolId(value: unknown): value is SetupRokitToolId {
+  return (
+    typeof value === 'string' &&
+    (SETUP_ROKIT_TOOL_IDS as readonly string[]).includes(value)
+  )
+}
+
+export type SetupToolCategory = 'core' | 'toolchain' | 'studio' | 'agent'
+
+export type SetupToolSource =
+  | 'system'
+  | 'managed'
+  | 'rokit'
+  | 'plugin-local'
+  | 'plugin-cloud'
+  | 'override'
+  | 'none'
+
+export type SetupGitInstallMethod = 'managed-mingit' | 'winget'
+
+export type SetupGhInstallMethod = 'managed-zip' | 'winget'
+
+export interface SetupToolCheck {
+  id: ProjectEnvironmentToolId
+  name: string
+  category: SetupToolCategory
+  required: boolean
+  installableInApp: boolean
+  status: ProjectEnvironmentToolStatus
+  source: SetupToolSource
+  version: string | null
+  path: string | null
+  pinned: string | null
+  message: string | null
+  guidance: string[]
+  installUrl: string | null
+}
+
+export interface RojoPluginStatus {
+  installed: boolean
+  source: 'local' | 'creator-store' | 'none'
+  path: string | null
+  pluginsDir: string | null
+  message: string | null
+  hasDuplicateCloudPlugin?: boolean
+}
+
+export interface MachineEnvironmentStatus {
+  checkedAt: string
+  platform: string
+  managedToolsDir: string
+  defaultProjectsDir: string
+  ready: boolean
+  coreReady: boolean
+  studioReady: boolean
+  agentReady: boolean
+  summary: string
+  requiredMissing: ProjectEnvironmentToolId[]
+  tools: SetupToolCheck[]
+  studio: StudioInstallationInfo
+  rojoPlugin: RojoPluginStatus
+  agents: AgentDetection[]
+  activeAgentId: AgentId
+  wingetAvailable: boolean
+}
+
+export interface OnboardingState {
+  completedVersion: number
+  completed: boolean
+  skippedByEnv: boolean
+  shouldShowOnStartup: boolean
+  defaultProjectsDir: string
+  managedToolsDir: string
+}
+
+export type SetupProgressPhase =
+  | 'downloading'
+  | 'verifying'
+  | 'extracting'
+  | 'installing'
+  | 'verifying-install'
+  | 'completed'
+  | 'failed'
+  | 'cancelled'
+
+export interface SetupProgressEvent {
+  operationId: string
+  toolId: string
+  phase: SetupProgressPhase
+  message: string
+  percent: number | null
+  bytesDownloaded: number | null
+  bytesTotal: number | null
+  logLine: string | null
+}
+
+export interface SetupInstallToolRequest {
+  toolId: SetupInstallableToolId
+  method?: SetupGitInstallMethod | SetupGhInstallMethod
+  rokitHome?: string
+}
+
+export interface SetupInstallRokitToolsRequest {
+  tools: SetupRokitToolId[]
+  trustApproved: boolean
+}
+
+export interface SetupInstallResult {
+  ok: boolean
+  cancelled?: boolean
+  toolId: string
+  version: string | null
+  path: string | null
+  message: string | null
+  guidance: string[]
+  machine: MachineEnvironmentStatus
+}
+
+export type SetupStudioLaunchMode = 'download-and-run' | 'open-browser'
+
+export interface SetupStudioLaunchResult {
+  launched: boolean
+  message: string
+}
+
+export const PROJECT_INIT_FILE_IDS = [
+  'rokit.toml',
+  'default.project.json',
+  'wally.toml',
+  'selene.toml',
+  'stylua.toml',
+  'AGENTS.md',
+  '.gitignore',
+  '.rbxsetup.json',
+  'starter-scripts',
+  'scene-starter'
+] as const
+
+export type ProjectInitFileId = (typeof PROJECT_INIT_FILE_IDS)[number]
+
+export function isProjectInitFileId(value: unknown): value is ProjectInitFileId {
+  return (
+    typeof value === 'string' &&
+    (PROJECT_INIT_FILE_IDS as readonly string[]).includes(value)
+  )
+}
+
+export interface ProjectInitFileItem {
+  id: ProjectInitFileId
+  relativePath: string
+  label: string
+  description: string
+  exists: boolean
+  recommended: boolean
+}
+
+export interface ProjectInitInspection {
+  projectId: string
+  projectPath: string
+  projectName: string
+  isGitRepo: boolean
+  hasAnyRojoProjectFile: boolean
+  needsInit: boolean
+  files: ProjectInitFileItem[]
+  missingRecommended: ProjectInitFileId[]
+}
+
+export interface ProjectInitRequest {
+  projectId: string
+  files: ProjectInitFileId[]
+  tools?: ScaffoldToolsSelection
+  gitInit?: boolean
+  runRokitInstall?: boolean
+  trustPinnedRepos?: boolean
+}
+
+export interface ProjectInitResult {
+  projectId: string
+  createdFiles: string[]
+  skippedExisting: string[]
+  gitInitialized: boolean
+  toolchain: ToolchainOutcome | null
+  environment: ProjectEnvironmentStatus
+}
+
+export interface ToolchainPinsSnapshot {
+  pins: Record<SetupRokitToolId, string>
+  online: boolean
+  checkedAt: string
+}
+
+export interface ToolchainUpdateItem {
+  tool: SetupRokitToolId
+  currentSpec: string
+  currentVersion: string | null
+  latestSpec: string
+  latestVersion: string
+  updateAvailable: boolean
+}
+
+export interface ToolchainUpdateCheck {
+  projectId: string
+  checkedAt: string
+  online: boolean
+  hasUpdates: boolean
+  items: ToolchainUpdateItem[]
+}
+
+export interface ToolchainUpdateResult {
+  projectId: string
+  updatedTools: SetupRokitToolId[]
+  rojoPluginUpdated: boolean
+  rojoPluginError: string | null
+  toolchain: ToolchainOutcome
+  environment: ProjectEnvironmentStatus
+}
+
+export interface AiCommitDraft {
+  message: string
+  subject: string
+  body: string
+  filesIncluded: string[]
+  stagedOnly: boolean
+  agentName: string
+}
+
+export interface AiCommitExecuteRequest {
+  message: string
+  stageAll: boolean
+  amend?: boolean
+}
+
+export interface SceneSyncStatus {
+  projectId: string
+  projectFile: string | null
+  placeFilePath: string | null
+  placeFileExists: boolean
+  hasSceneMapping: boolean
+  unsyncedStudioChanges: boolean
+  autoSyncOnSave: boolean
+  lastBuiltAt: string | null
+  lastSyncedAt: string | null
+  lastSyncSummary: string | null
+  lastError: string | null
+}
+
+export interface SceneSyncActionResult {
+  status: SceneSyncStatus
+  changedFiles: string[]
+  dryRun: boolean
+  output: string
+}
+
+export interface SceneOpenStudioResult {
+  status: SceneSyncStatus
+  rojoStarted: boolean
+  studioLaunched: boolean
+  message: string
+}
+
+export interface SceneUpdatedEvent {
+  projectId: string
+  status: SceneSyncStatus
+  reason: 'built' | 'studio-saved' | 'synced' | 'git-rebuilt' | 'config'
+}
+
 export interface PlacewrightApi {
   app: {
     info: () => Promise<IpcResult<AppInfo>>
@@ -878,6 +1260,14 @@ export interface PlacewrightApi {
     stashPop: (projectId: string, ref?: string) => Promise<IpcResult<GitStatusResult>>
     stashDrop: (projectId: string, ref: string) => Promise<IpcResult<GitStashEntry[]>>
     clone: (input: GitCloneInput) => Promise<IpcResult<GitCloneResult>>
+    aiDraftCommit: (
+      projectId: string,
+      options?: { stageAllIfUnstaged?: boolean }
+    ) => Promise<IpcResult<AiCommitDraft>>
+    aiCommit: (
+      projectId: string,
+      request: AiCommitExecuteRequest
+    ) => Promise<IpcResult<GitStatusResult>>
   }
   studio: {
     status: (
@@ -950,6 +1340,65 @@ export interface PlacewrightApi {
     preflight: () => Promise<IpcResult<ScaffoldPreflight>>
     create: (request: ScaffoldCreateRequest) => Promise<IpcResult<ScaffoldCreateResult>>
   }
+  environment: {
+    status: (
+      projectId: string,
+      refresh?: boolean
+    ) => Promise<IpcResult<ProjectEnvironmentStatus>>
+    setup: (projectId: string) => Promise<IpcResult<ProjectEnvironmentSetupResult>>
+    openInstall: (toolId: ProjectEnvironmentToolId) => Promise<IpcResult<void>>
+  }
+  setup: {
+    getState: () => Promise<IpcResult<OnboardingState>>
+    scan: (refresh?: boolean) => Promise<IpcResult<MachineEnvironmentStatus>>
+    getDefaultProjectsDir: () => Promise<IpcResult<string>>
+    pickDefaultProjectsDir: () => Promise<IpcResult<string | null>>
+    suggestProjectName: (parentDir?: string) => Promise<IpcResult<string>>
+    getLatestToolchainPins: (
+      refresh?: boolean
+    ) => Promise<IpcResult<ToolchainPinsSnapshot>>
+    checkProjectToolUpdates: (
+      projectId: string
+    ) => Promise<IpcResult<ToolchainUpdateCheck>>
+    updateProjectTools: (
+      projectId: string,
+      tools?: SetupRokitToolId[]
+    ) => Promise<IpcResult<ToolchainUpdateResult>>
+    installTool: (
+      request: SetupInstallToolRequest
+    ) => Promise<IpcResult<SetupInstallResult>>
+    installRokitTools: (
+      request: SetupInstallRokitToolsRequest
+    ) => Promise<IpcResult<SetupInstallResult>>
+    installRojoPlugin: () => Promise<IpcResult<SetupInstallResult>>
+    launchStudioInstaller: (
+      mode: SetupStudioLaunchMode
+    ) => Promise<IpcResult<SetupStudioLaunchResult>>
+    openPluginsFolder: () => Promise<IpcResult<void>>
+    cancelInstall: (operationId?: string) => Promise<IpcResult<void>>
+    inspectProject: (
+      projectId: string
+    ) => Promise<IpcResult<ProjectInitInspection>>
+    initializeProject: (
+      request: ProjectInitRequest
+    ) => Promise<IpcResult<ProjectInitResult>>
+    completeOnboarding: () => Promise<IpcResult<OnboardingState>>
+    resetOnboarding: () => Promise<IpcResult<OnboardingState>>
+    onProgress: (listener: (event: SetupProgressEvent) => void) => () => void
+  }
+  scene: {
+    status: (projectId: string) => Promise<IpcResult<SceneSyncStatus>>
+    buildPlace: (projectId: string) => Promise<IpcResult<SceneSyncStatus>>
+    openInStudio: (projectId: string) => Promise<IpcResult<SceneOpenStudioResult>>
+    syncFromStudio: (
+      projectId: string,
+      options?: { dryRun?: boolean }
+    ) => Promise<IpcResult<SceneSyncActionResult>>
+    setAutoSync: (enabled: boolean) => Promise<IpcResult<boolean>>
+    watch: (projectId: string) => Promise<IpcResult<void>>
+    unwatch: () => Promise<IpcResult<void>>
+    onUpdated: (listener: (event: SceneUpdatedEvent) => void) => () => void
+  }
 }
 
 export const IPC_CHANNELS = {
@@ -1013,6 +1462,8 @@ export const IPC_CHANNELS = {
   gitStashPop: 'git:stash-pop',
   gitStashDrop: 'git:stash-drop',
   gitClone: 'git:clone',
+  gitAiDraftCommit: 'git:ai-draft-commit',
+  gitAiCommit: 'git:ai-commit',
   studioStatus: 'studio:status',
   studioSetPlay: 'studio:set-play',
   studioConsole: 'studio:console',
@@ -1039,5 +1490,35 @@ export const IPC_CHANNELS = {
   chatSetConfigOption: 'chat:set-config-option',
   chatEvent: 'chat:event',
   scaffoldPreflight: 'scaffold:preflight',
-  scaffoldCreate: 'scaffold:create'
+  scaffoldCreate: 'scaffold:create',
+  environmentStatus: 'environment:status',
+  environmentSetup: 'environment:setup',
+  environmentOpenInstall: 'environment:open-install',
+  setupGetState: 'setup:get-state',
+  setupScan: 'setup:scan',
+  setupGetDefaultProjectsDir: 'setup:get-default-projects-dir',
+  setupInstallTool: 'setup:install-tool',
+  setupInstallRokitTools: 'setup:install-rokit-tools',
+  setupInstallRojoPlugin: 'setup:install-rojo-plugin',
+  setupLaunchStudioInstaller: 'setup:launch-studio-installer',
+  setupOpenPluginsFolder: 'setup:open-plugins-folder',
+  setupCancelInstall: 'setup:cancel-install',
+  setupInspectProject: 'setup:inspect-project',
+  setupInitializeProject: 'setup:initialize-project',
+  setupCompleteOnboarding: 'setup:complete-onboarding',
+  setupResetOnboarding: 'setup:reset-onboarding',
+  setupProgress: 'setup:progress',
+  setupPickDefaultProjectsDir: 'setup:pick-default-projects-dir',
+  setupSuggestProjectName: 'setup:suggest-project-name',
+  setupGetLatestToolchainPins: 'setup:get-latest-toolchain-pins',
+  setupCheckProjectToolUpdates: 'setup:check-project-tool-updates',
+  setupUpdateProjectTools: 'setup:update-project-tools',
+  sceneStatus: 'scene:status',
+  sceneBuildPlace: 'scene:build-place',
+  sceneOpenInStudio: 'scene:open-in-studio',
+  sceneSyncFromStudio: 'scene:sync-from-studio',
+  sceneSetAutoSync: 'scene:set-auto-sync',
+  sceneWatch: 'scene:watch',
+  sceneUnwatch: 'scene:unwatch',
+  sceneUpdated: 'scene:updated'
 } as const

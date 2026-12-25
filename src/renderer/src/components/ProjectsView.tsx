@@ -4,6 +4,7 @@ import { Icon } from './Icon'
 import { StatusPill } from './StatusPill'
 import { formatRelativeTime } from '../lib/format'
 import { getProjectThumbnail, getStudioCache, subscribeStudioCache } from '../lib/studioCache'
+import { useProjectEnvironment } from '../lib/environment'
 import '../styles/views-quiet-studio.css'
 
 const FOCUSABLE_SELECTOR = [
@@ -38,6 +39,14 @@ function CloneRepoDialog({
 
   useEffect(() => {
     mountedRef.current = true
+    void window.placewright.setup
+      .getDefaultProjectsDir()
+      .then((res) => {
+        if (mountedRef.current && res.ok && res.value) {
+          setParentDir((current) => current || res.value)
+        }
+      })
+      .catch(() => undefined)
     return () => {
       mountedRef.current = false
     }
@@ -303,6 +312,7 @@ interface ProjectsViewProps {
   onRelocateProject?: (project: Project) => void
   onClonedProject?: (project: Project) => void
   onOpenChat: () => void
+  onOpenEnvironment?: () => void
 }
 
 export function ProjectsView({
@@ -316,9 +326,15 @@ export function ProjectsView({
   onReveal,
   onRelocateProject,
   onClonedProject,
-  onOpenChat
+  onOpenChat,
+  onOpenEnvironment
 }: ProjectsViewProps) {
   const activeProject = projects.find((project) => project.id === activeProjectId) ?? null
+  const activeEnvironment = useProjectEnvironment(activeProject?.id ?? '')
+  const activeEnvironmentStatus =
+    activeEnvironment.projectId === (activeProject?.id ?? '')
+      ? activeEnvironment.status
+      : null
   const adding = busyAction === 'add'
   const [, setStudioRevision] = useState(0)
   const [cloneOpen, setCloneOpen] = useState(false)
@@ -549,6 +565,27 @@ export function ProjectsView({
                     <span>The project folder is no longer at this path.</span>
                   </div>
                 ) : null}
+                {activeProject.exists ? (
+                  <p className="environment-side-card__status">
+                    <span
+                      className={`status-dot status-dot--${
+                        !activeEnvironmentStatus
+                          ? 'neutral'
+                          : activeEnvironmentStatus.ready
+                            ? 'success'
+                            : 'warning'
+                      }`}
+                      aria-hidden="true"
+                    />
+                    <span>
+                      {activeEnvironmentStatus
+                        ? activeEnvironmentStatus.summary
+                        : activeEnvironment.loading
+                          ? 'Checking environment…'
+                          : 'Environment status unavailable'}
+                    </span>
+                  </p>
+                ) : null}
                 <div className="side-card__actions">
                   <button
                     type="button"
@@ -568,6 +605,17 @@ export function ProjectsView({
                     <Icon name="external" size={16} />
                     Reveal
                   </button>
+                  {onOpenEnvironment ? (
+                    <button
+                      type="button"
+                      className="btn btn--secondary"
+                      onClick={onOpenEnvironment}
+                      disabled={!activeProject.exists || busyAction !== null}
+                    >
+                      <Icon name="shield" size={16} />
+                      Environment
+                    </button>
+                  ) : null}
                 </div>
               </section>
             ) : (

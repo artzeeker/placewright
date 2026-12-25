@@ -24,6 +24,11 @@ import { MonacoCodeEditor, type MonacoCodeEditorHandle } from './MonacoCodeEdito
 import { ReviewPanel } from './ReviewPanel'
 import { useConfirmDialog } from './ConfirmDialog'
 import { languageForPath, languageLabelForPath } from '../lib/languages'
+import {
+  featureBlockedMessage,
+  isFeatureEnabled,
+  useProjectEnvironment
+} from '../lib/environment'
 import '../styles/code-enhancements.css'
 
 interface CodeViewProps {
@@ -424,6 +429,17 @@ export function CodeView({
 }: CodeViewProps): React.JSX.Element {
   const projectId = project?.id ?? ''
   const projectExists = project?.exists ?? false
+  const environment = useProjectEnvironment(projectId)
+  const formatEnabled = isFeatureEnabled(environment.status, 'code.format')
+  const lintEnabled = isFeatureEnabled(environment.status, 'code.lint')
+  const formatBlockedMessage = featureBlockedMessage(
+    environment.status,
+    'code.format'
+  )
+  const lintBlockedMessage = featureBlockedMessage(
+    environment.status,
+    'code.lint'
+  )
 
   const initialCache = useMemo(() => readCachedState(projectId), [projectId])
   const [mode, setMode] = useState<CodeMode>('editor')
@@ -2656,10 +2672,15 @@ export function CodeView({
                     <button
                       type="button"
                       className="btn btn--secondary btn--small editor-tool-btn"
-                      title="Format with StyLua"
+                      title={
+                        formatEnabled
+                          ? 'Format with StyLua'
+                          : (formatBlockedMessage ??
+                            'StyLua is not available for this project')
+                      }
                       aria-busy={formatting}
                       onClick={() => void handleFormat()}
-                      disabled={saving || fileLoading || formatting}
+                      disabled={saving || fileLoading || formatting || !formatEnabled}
                     >
                       {formatting ? 'Formatting…' : 'Format'}
                     </button>
@@ -2667,10 +2688,15 @@ export function CodeView({
                   <button
                     type="button"
                     className="btn btn--secondary btn--small editor-tool-btn"
-                    title="Lint workspace with Selene"
+                    title={
+                      lintEnabled
+                        ? 'Lint workspace with Selene'
+                        : (lintBlockedMessage ??
+                          'Selene is not available for this project')
+                    }
                     aria-busy={linting}
                     onClick={() => void handleLint()}
-                    disabled={saving || linting}
+                    disabled={saving || linting || !lintEnabled}
                   >
                     {linting ? 'Linting…' : 'Lint'}
                   </button>

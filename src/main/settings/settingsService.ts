@@ -12,7 +12,10 @@ export const SETTING_KEYS = {
   overridePrefix: 'agent.overridePath.',
   activeAgentId: 'agent.activeId',
   activeProjectId: 'ui.activeProjectId',
-  desktopNotifications: 'ui.desktopNotifications'
+  desktopNotifications: 'ui.desktopNotifications',
+  onboardingCompletedVersion: 'onboarding.completedVersion',
+  defaultProjectsDir: 'onboarding.defaultProjectsDir',
+  autoSyncSceneOnSave: 'studio.autoSyncSceneOnSave'
 } as const
 
 function overrideKey(agentId: AgentId): string {
@@ -113,5 +116,53 @@ export class SettingsService {
       enabled ? 'true' : 'false'
     )
     return this.getSettings()
+  }
+
+  getOnboardingCompletedVersion(): number {
+    const raw = this.repository.get(SETTING_KEYS.onboardingCompletedVersion)
+    if (!raw) return 0
+    const parsed = Number.parseInt(raw, 10)
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : 0
+  }
+
+  setOnboardingCompletedVersion(version: number): void {
+    if (!Number.isInteger(version) || version < 0) {
+      throw new Error('Onboarding version must be a non-negative integer.')
+    }
+    if (version === 0) {
+      this.repository.delete(SETTING_KEYS.onboardingCompletedVersion)
+      return
+    }
+    this.repository.set(SETTING_KEYS.onboardingCompletedVersion, String(version))
+  }
+
+  resetOnboarding(): void {
+    this.repository.delete(SETTING_KEYS.onboardingCompletedVersion)
+  }
+
+  getDefaultProjectsDir(): string {
+    return this.repository.get(SETTING_KEYS.defaultProjectsDir) ?? ''
+  }
+
+  setDefaultProjectsDir(dir: string): void {
+    const cleaned = dir.trim()
+    if (!cleaned) {
+      this.repository.delete(SETTING_KEYS.defaultProjectsDir)
+      return
+    }
+    validateLauncherPath(cleaned)
+    this.repository.set(SETTING_KEYS.defaultProjectsDir, cleaned)
+  }
+
+  getAutoSyncSceneOnSave(): boolean {
+    return this.repository.get(SETTING_KEYS.autoSyncSceneOnSave) !== 'false'
+  }
+
+  setAutoSyncSceneOnSave(enabled: boolean): boolean {
+    if (typeof enabled !== 'boolean') {
+      throw new Error('autoSyncSceneOnSave must be a boolean.')
+    }
+    this.repository.set(SETTING_KEYS.autoSyncSceneOnSave, enabled ? 'true' : 'false')
+    return enabled
   }
 }

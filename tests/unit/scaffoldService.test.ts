@@ -199,7 +199,14 @@ describe('ScaffoldService', () => {
       'scripts/hello.luau',
       'src/client/init.client.luau',
       'src/server/init.server.luau',
-      'src/shared/init.luau'
+      'src/shared/init.luau',
+      'scene/Workspace/init.meta.json',
+      'scene/Workspace/Baseplate.model.json',
+      'scene/Workspace/SpawnLocation.model.json',
+      'scene/Lighting/init.meta.json',
+      'scene/Lighting/Atmosphere.model.json',
+      'scene/StarterGui/init.meta.json',
+      'scene/SoundService/init.meta.json'
     ]) {
       expect(existsSync(path.join(target, ...relativePath.split('/')))).toBe(true)
     }
@@ -208,10 +215,42 @@ describe('ScaffoldService', () => {
       readFileSync(path.join(target, 'default.project.json'), 'utf8')
     ) as {
       name: string
-      tree: { ReplicatedStorage: { Shared: { $path: string } } }
+      tree: {
+        Workspace: { $path: string }
+        ReplicatedStorage: { Shared: { $path: string } }
+      }
+      syncbackRules: { ignoreTrees: string[]; syncCurrentCamera: boolean }
     }
     expect(rojoProject.name).toBe(projectName)
+    expect(rojoProject.tree.Workspace.$path).toBe('scene/Workspace')
     expect(rojoProject.tree.ReplicatedStorage.Shared.$path).toBe('src/shared')
+    expect(rojoProject.syncbackRules.ignoreTrees).toEqual(
+      expect.arrayContaining(['Workspace/Terrain', 'Workspace/Camera'])
+    )
+    expect(rojoProject.syncbackRules.syncCurrentCamera).toBe(false)
+
+    const lightingMeta = JSON.parse(
+      readFileSync(path.join(target, 'scene', 'Lighting', 'init.meta.json'), 'utf8')
+    ) as { className: string; properties: Record<string, unknown> }
+    expect(lightingMeta.properties).toMatchObject({
+      Technology: 'Future',
+      LightingStyle: 'Realistic',
+      PrioritizeLightingQuality: true,
+      GlobalShadows: true
+    })
+
+    const baseplateModel = JSON.parse(
+      readFileSync(
+        path.join(target, 'scene', 'Workspace', 'Baseplate.model.json'),
+        'utf8'
+      )
+    ) as { className: string; properties: Record<string, unknown> }
+    expect(baseplateModel.properties).toMatchObject({
+      Material: 'SmoothPlastic',
+      TopSurface: 'Smooth',
+      BottomSurface: 'Smooth',
+      Locked: true
+    })
 
     const rokitManifest = readFileSync(path.join(target, 'rokit.toml'), 'utf8')
     expect(rokitManifest).toContain(`rojo = "${TOOLCHAIN_PINS.rojo}"`)
@@ -606,10 +645,23 @@ describe('ScaffoldService', () => {
 })
 
 describe('Scaffold Rojo build (real cached toolchain, when available)', () => {
-  const rojoShim =
-    process.platform === 'win32'
-      ? path.join(os.homedir(), '.rokit', 'bin', 'rojo.exe')
-      : path.join(os.homedir(), '.rokit', 'bin', 'rojo')
+  const rojoShim = (() => {
+    const binName = process.platform === 'win32' ? 'rojo.exe' : 'rojo'
+    const direct = path.join(os.homedir(), '.rokit', 'bin', binName)
+    const storageDir = path.join(os.homedir(), '.rokit', 'tool-storage', 'rojo-rbx', 'rojo')
+    if (existsSync(storageDir)) {
+      try {
+        const versions = readdirSync(storageDir).sort().reverse()
+        for (const ver of versions) {
+          const candidate = path.join(storageDir, ver, binName)
+          if (existsSync(candidate)) return candidate
+        }
+      } catch {
+        // Fall through to shim.
+      }
+    }
+    return direct
+  })()
   const rojoAvailable = existsSync(rojoShim)
 
   it.skipIf(!rojoAvailable)(

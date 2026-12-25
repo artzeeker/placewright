@@ -35,6 +35,7 @@ interface SettingsViewProps {
   onRefreshAgent: () => void
   onProbe: () => void
   onSetDesktopNotifications?: (enabled: boolean) => void
+  onOpenSetupWizard?: () => void
 }
 
 export function SettingsView({
@@ -53,7 +54,8 @@ export function SettingsView({
   onSelectAgent,
   onRefreshAgent,
   onProbe,
-  onSetDesktopNotifications
+  onSetDesktopNotifications,
+  onOpenSetupWizard
 }: SettingsViewProps) {
   const refreshing = busyAction === 'agent-refresh'
   const saving = busyAction === 'save-override'
@@ -70,8 +72,38 @@ export function SettingsView({
   const notificationsDisabled = !settings || busyAction !== null
   const [browsing, setBrowsing] = useState(false)
   const [browseError, setBrowseError] = useState<string | null>(null)
+  const [defaultProjectsDir, setDefaultProjectsDir] = useState('')
+  const [pickingDefaultDir, setPickingDefaultDir] = useState(false)
   const activeAgentIdRef = useRef(activeAgentId)
   activeAgentIdRef.current = activeAgentId
+
+  useEffect(() => {
+    let cancelled = false
+    void window.placewright.setup
+      .getDefaultProjectsDir()
+      .then((res) => {
+        if (!cancelled && res.ok) {
+          setDefaultProjectsDir(res.value)
+        }
+      })
+      .catch(() => undefined)
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  async function handlePickDefaultProjectsDir(): Promise<void> {
+    if (pickingDefaultDir) return
+    setPickingDefaultDir(true)
+    try {
+      const res = await window.placewright.setup.pickDefaultProjectsDir()
+      if (res.ok && res.value) {
+        setDefaultProjectsDir(res.value)
+      }
+    } finally {
+      setPickingDefaultDir(false)
+    }
+  }
 
   useEffect(() => {
     setBrowsing(false)
@@ -123,15 +155,29 @@ export function SettingsView({
             a model or store model API keys.
           </p>
         </div>
-        <button
-          type="button"
-          className="btn btn--secondary"
-          onClick={() => onRefreshAgent()}
-          disabled={refreshing || busyAction !== null}
-        >
-          <Icon name="refresh" size={16} />
-          {refreshing ? 'Checking…' : 'Re-check'}
-        </button>
+        <div className="page-header__actions">
+          {onOpenSetupWizard ? (
+            <button
+              type="button"
+              className="btn btn--secondary"
+              onClick={onOpenSetupWizard}
+              disabled={busyAction !== null}
+              data-testid="settings-open-setup-wizard"
+            >
+              <Icon name="sparkles" size={16} />
+              Run Setup Wizard
+            </button>
+          ) : null}
+          <button
+            type="button"
+            className="btn btn--secondary"
+            onClick={() => onRefreshAgent()}
+            disabled={refreshing || busyAction !== null}
+          >
+            <Icon name="refresh" size={16} />
+            {refreshing ? 'Checking…' : 'Re-check'}
+          </button>
+        </div>
       </header>
 
       <div className="settings-grid">
@@ -471,6 +517,38 @@ export function SettingsView({
                 <span className="quiet-switch__thumb" />
               </span>
             </label>
+          </div>
+        </section>
+
+        <section className="card settings-card settings-card--wide">
+          <div className="settings-card__head">
+            <div className="settings-card__icon" aria-hidden="true">
+              <Icon name="folder" size={20} />
+            </div>
+            <div className="settings-card__titles">
+              <h2>Default projects folder</h2>
+              <p>Pre-filled automatically when creating or cloning Roblox projects.</p>
+            </div>
+          </div>
+          <div className="input-group">
+            <input
+              type="text"
+              value={defaultProjectsDir}
+              readOnly
+              aria-label="Default projects folder"
+              placeholder="Documents\\Placewright Projects"
+              data-testid="settings-default-projects-dir"
+            />
+            <button
+              type="button"
+              className="btn btn--secondary"
+              onClick={() => void handlePickDefaultProjectsDir()}
+              disabled={pickingDefaultDir}
+              data-testid="settings-pick-default-projects-dir"
+            >
+              <Icon name="folder" size={15} />
+              {pickingDefaultDir ? 'Choosing…' : 'Browse…'}
+            </button>
           </div>
         </section>
 

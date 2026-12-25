@@ -14,6 +14,7 @@ import {
   type PermissionAuditEntry,
   type Project,
   type ProjectChangesEntry,
+  type ProjectEnvironmentStatus,
   type Settings,
   type StudioSaveScreenshotResult
 } from '@shared/contracts'
@@ -73,6 +74,65 @@ function makeProject(overrides: Partial<Project> = {}): Project {
     exists: true,
     isGitRepo: true,
     ...overrides
+  }
+}
+
+const ENVIRONMENT_FEATURE_IDS: ProjectEnvironmentStatus['features'][number]['id'][] = [
+  'packages',
+  'code.format',
+  'code.lint',
+  'git',
+  'github',
+  'chat',
+  'studio.rojo',
+  'studio.playtest'
+]
+
+function makeEnvironmentStatus(
+  overrides: Partial<ProjectEnvironmentStatus> = {}
+): ProjectEnvironmentStatus {
+  return {
+    projectId: 'project-1',
+    projectPath: '/tmp/demo',
+    checkedAt: '2026-01-01T00:00:00.000Z',
+    ready: true,
+    summary: 'Project environment is ready.',
+    requiredMissing: [],
+    tools: [],
+    features: ENVIRONMENT_FEATURE_IDS.map((id) => ({
+      id,
+      label: id,
+      enabled: true,
+      missingTools: [],
+      message: null,
+      guidance: []
+    })),
+    setup: { available: true, reason: null },
+    ...overrides
+  }
+}
+
+function makeEnvironmentStatusWithBlocked(
+  blocked: Partial<
+    Record<ProjectEnvironmentStatus['features'][number]['id'], string>
+  >
+): ProjectEnvironmentStatus {
+  const base = makeEnvironmentStatus()
+  return {
+    ...base,
+    ready: Object.keys(blocked).length === 0,
+    features: base.features.map((feature) => {
+      const message = blocked[feature.id]
+      return message
+        ? {
+            ...feature,
+            enabled: false,
+            missingTools: ['rokit'],
+            message,
+            guidance: ['Run project setup']
+          }
+        : feature
+    })
   }
 }
 
@@ -208,6 +268,13 @@ function createServices() {
     toolchainService: {
       formatWithStyLua: vi.fn(),
       lintWithSelene: vi.fn()
+    },
+    environmentService: {
+      status: vi.fn(async (projectId: string) =>
+        makeEnvironmentStatus({ projectId })
+      ),
+      setup: vi.fn(),
+      invalidate: vi.fn()
     },
     fileWatcher: {
       watchProject: vi.fn(async () => undefined),
@@ -1331,6 +1398,147 @@ describe('registerIpcHandlers', () => {
     })
   })
 
+  describe('project environment handlers and feature gating', () => {
+    it('returns environment status, runs setup, and opens fixed install pages', async () => {
+      const status = makeEnvironmentStatus()
+      services.environmentService.status.mockResolvedValue(status)
+      services.environmentService.setup.mockResolvedValue({
+        outcome: {
+          attempted: true,
+          toolsInstalled: true,
+          buildVerified: true,
+          error: null,
+          guidance: []
+        },
+        status
+      })
+
+      expect(await invoke(IPC_CHANNELS.environmentStatus, 'project-1')).toEqual({
+        ok: true,
+        value: status
+      })
+      expect(services.environmentService.status).toHaveBeenCalledWith(
+        'project-1',
+        false
+      )
+
+      expect(
+        await invoke(IPC_CHANNELS.environmentStatus, 'project-1', true)
+      ).toEqual({ ok: true, value: status })
+      expect(services.environmentService.status).toHaveBeenCalledWith(
+        'project-1',
+        true
+      )
+      expect(
+        (await invoke(IPC_CHANNELS.environmentStatus, 'project-1', 'yes')).ok
+      ).toBe(false)
+
+      const setupResult = await invoke(
+        IPC_CHANNELS.environmentSetup,
+        'project-1'
+      )
+      expect(setupResult).toMatchObject({ ok: true })
+      expect(services.environmentService.setup).toHaveBeenCalledWith(
+        'project-1'
+      )
+
+      expect(
+        await invoke(IPC_CHANNELS.environmentOpenInstall, 'rokit')
+      ).toEqual({ ok: true, value: undefined })
+      expect(electronMock.shell.openExternal).toHaveBeenCalledWith(
+        'https://github.com/rojo-rbx/rokit'
+      )
+
+      expect(
+        (await invoke(IPC_CHANNELS.environmentOpenInstall, 'agent')).ok
+      ).toBe(false)
+      expect(
+        (await invoke(IPC_CHANNELS.environmentOpenInstall, 'unknown')).ok
+      ).toBe(false)
+      expect(electronMock.shell.openExternal).toHaveBeenCalledTimes(1)
+    })
+
+    it('invalidates cached environment status when the active agent or project changes', async () => {
+      const settings: Settings = {
+        activeAgentId: AGENT_IDS.deepseekHarness,
+        agentOverridePaths: {
+          [AGENT_IDS.deepseekHarness]: '',
+          [AGENT_IDS.omp]: ''
+        },
+        activeProjectId: '',
+        desktopNotifications: true
+      }
+      services.settingsService.setAgentOverridePath.mockReturnValue(settings)
+      services.settingsService.setActiveAgentId.mockReturnValue(settings)
+
+      await invoke(
+        IPC_CHANNELS.settingsSetAgentOverride,
+        AGENT_IDS.deepseekHarness,
+        'C:\\tools\\dsh.cmd'
+      )
+      await invoke(IPC_CHANNELS.settingsSetActiveAgent, AGENT_IDS.omp)
+      await invoke(IPC_CHANNELS.projectsRemove, 'project-1')
+
+      expect(services.environmentService.invalidate).toHaveBeenCalledWith()
+      expect(services.environmentService.invalidate).toHaveBeenCalledWith(
+        'project-1'
+      )
+    })
+
+    it('blocks StyLua, Selene, Rojo, and chat when their feature gates are disabled', async () => {
+      const project = makeProject({
+        id: 'project-1',
+        path: path.join(tempRoot, 'gated-project')
+      })
+      services.projectService.findById.mockReturnValue(project)
+      services.environmentService.status.mockResolvedValue(
+        makeEnvironmentStatusWithBlocked({
+          'code.format': 'StyLua is not installed for this project.',
+          'code.lint': 'Selene is not installed for this project.',
+          'studio.rojo': 'Rojo is not installed for this project.',
+          chat: 'No AI agent is ready.'
+        })
+      )
+
+      const format = await invoke(
+        IPC_CHANNELS.filesFormatStylua,
+        'project-1',
+        'src/init.luau',
+        'local x = 1'
+      )
+      expect(format).toEqual({
+        ok: false,
+        error: 'StyLua is not installed for this project.'
+      })
+      expect(services.toolchainService.formatWithStyLua).not.toHaveBeenCalled()
+
+      const lint = await invoke(IPC_CHANNELS.filesLintSelene, 'project-1')
+      expect(lint).toEqual({
+        ok: true,
+        value: {
+          available: false,
+          diagnostics: [],
+          message: 'Selene is not installed for this project.'
+        }
+      })
+      expect(services.toolchainService.lintWithSelene).not.toHaveBeenCalled()
+
+      const rojo = await invoke(IPC_CHANNELS.studioRojoStart, 'project-1')
+      expect(rojo).toEqual({
+        ok: false,
+        error: 'Rojo is not installed for this project.'
+      })
+      expect(services.studioService.startRojo).not.toHaveBeenCalled()
+
+      const chat = await invoke(IPC_CHANNELS.chatCreateSession, 'project-1')
+      expect(chat).toEqual({
+        ok: false,
+        error: 'No AI agent is ready.'
+      })
+      expect(services.chatService.createSession).not.toHaveBeenCalled()
+    })
+  })
+
   describe('shutdown guard and error redaction', () => {
     it('rejects mutating handlers while shutting down but still allows reads', async () => {
       services.isShuttingDown.mockReturnValue(true)
@@ -1390,6 +1598,125 @@ describe('registerIpcHandlers', () => {
         | undefined
       expect(logged?.error).not.toContain('supersecret123')
       expect(logged?.error).not.toContain('sk-1234567890abcdef')
+    })
+  })
+
+  describe('setup IPC handlers', () => {
+    it('validates setup inputs and auto-approves only the default projects dir', async () => {
+      const setupTemp = mkdtempSync(path.join(os.tmpdir(), 'placewright-ipc-setup-'))
+      const prevDefault = process.env.PLACEWRIGHT_DEFAULT_PROJECTS_DIR
+      const prevSkip = process.env.PLACEWRIGHT_SKIP_ONBOARDING
+      process.env.PLACEWRIGHT_DEFAULT_PROJECTS_DIR = path.join(setupTemp, 'Projects')
+      delete process.env.PLACEWRIGHT_SKIP_ONBOARDING
+
+      try {
+        const machineMock = {
+          scan: vi.fn(async () => ({
+            checkedAt: '2026-01-01T00:00:00.000Z',
+            platform: 'win32',
+            managedToolsDir: setupTemp,
+            defaultProjectsDir: path.join(setupTemp, 'Projects'),
+            ready: false,
+            coreReady: false,
+            studioReady: false,
+            agentReady: false,
+            summary: 'Setup recommended',
+            requiredMissing: [],
+            tools: [],
+            studio: {
+              installed: false,
+              versionDir: null,
+              studioExecutable: null,
+              mcpExecutable: null,
+              batchPath: null,
+              override: false
+            },
+            rojoPlugin: {
+              installed: false,
+              source: 'none',
+              path: null,
+              pluginsDir: null,
+              message: null
+            },
+            agents: [],
+            activeAgentId: AGENT_IDS.deepseekHarness,
+            wingetAvailable: false
+          }))
+        }
+        const installerMock = {
+          installTool: vi.fn(async () => ({ ok: true })),
+          installRokitTools: vi.fn(async () => ({ ok: true })),
+          installRojoPlugin: vi.fn(async () => ({ ok: true })),
+          launchStudioInstaller: vi.fn(async () => ({ launched: true, message: 'ok' })),
+          cancel: vi.fn(async () => undefined)
+        }
+        const initMock = {
+          inspect: vi.fn(async () => ({ needsInit: true })),
+          initialize: vi.fn(async () => ({ createdFiles: [] }))
+        }
+        let completedVersion = 0
+        const customServices = createServices()
+        Object.assign(customServices.settingsService, {
+          getOnboardingCompletedVersion: vi.fn(() => completedVersion),
+          setOnboardingCompletedVersion: vi.fn((v: number) => {
+            completedVersion = v
+          }),
+          resetOnboarding: vi.fn(() => {
+            completedVersion = 0
+          }),
+          getDefaultProjectsDir: vi.fn(() => '')
+        })
+        Object.assign(customServices, {
+          setupServices: {
+            machineEnvironmentService: machineMock,
+            toolInstallerService: installerMock,
+            projectInitService: initMock
+          }
+        })
+        electronMock.handlers.clear()
+        registerIpcHandlers(customServices as unknown as IpcServices)
+
+        const stateBefore = await invoke<{ shouldShowOnStartup: boolean }>(
+          IPC_CHANNELS.setupGetState
+        )
+        expect(stateBefore.ok && stateBefore.value.shouldShowOnStartup).toBe(true)
+
+        const badTool = await invoke(IPC_CHANNELS.setupInstallTool, { toolId: 'evil' })
+        expect(badTool.ok).toBe(false)
+
+        const badRokit = await invoke(IPC_CHANNELS.setupInstallRokitTools, {
+          tools: ['rojo'],
+          trustApproved: 'yes'
+        })
+        expect(badRokit.ok).toBe(false)
+
+        const badMode = await invoke(IPC_CHANNELS.setupLaunchStudioInstaller, 'curl-pipe')
+        expect(badMode.ok).toBe(false)
+
+        const defaultDirRes = await invoke<string>(IPC_CHANNELS.setupGetDefaultProjectsDir)
+        expect(defaultDirRes.ok).toBe(true)
+
+        const badInit = await invoke(IPC_CHANNELS.setupInitializeProject, {
+          projectId: 'project-1',
+          files: ['../escape']
+        })
+        expect(badInit.ok).toBe(false)
+
+        const completeRes = await invoke<{ completed: boolean; shouldShowOnStartup: boolean }>(
+          IPC_CHANNELS.setupCompleteOnboarding
+        )
+        expect(completeRes.ok && completeRes.value.completed).toBe(true)
+        expect(completeRes.ok && completeRes.value.shouldShowOnStartup).toBe(false)
+
+        const resetRes = await invoke<{ completed: boolean }>(IPC_CHANNELS.setupResetOnboarding)
+        expect(resetRes.ok && resetRes.value.completed).toBe(false)
+      } finally {
+        if (prevDefault === undefined) delete process.env.PLACEWRIGHT_DEFAULT_PROJECTS_DIR
+        else process.env.PLACEWRIGHT_DEFAULT_PROJECTS_DIR = prevDefault
+        if (prevSkip === undefined) delete process.env.PLACEWRIGHT_SKIP_ONBOARDING
+        else process.env.PLACEWRIGHT_SKIP_ONBOARDING = prevSkip
+        rmSync(setupTemp, { recursive: true, force: true })
+      }
     })
   })
 })

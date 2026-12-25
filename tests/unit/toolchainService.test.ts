@@ -8,6 +8,8 @@ import {
 } from '@shared/contracts'
 import { createManifest } from '../../src/main/scaffold/manifest'
 import {
+  parseRokitTools,
+  readRokitTools,
   ToolchainService,
   type ToolCommandOptions,
   type ToolCommandResult,
@@ -573,5 +575,101 @@ describe('ToolchainService', () => {
     expect(missing.diagnostics).toEqual([])
     expect(missing.message).toMatch(/Selene was not found.*Rokit/i)
     expect(recorded).toHaveLength(1)
+  })
+
+  it('parses supported tools from rokit.toml and ignores comments, other sections, and unknown tools', () => {
+    const parsed = parseRokitTools(
+      [
+        '# comment',
+        '[tools]',
+        'rojo = "rojo-rbx/rojo@7.7.1"',
+        '"stylua" = \'JohnnyMorganz/StyLua@2.6.0\' # inline',
+        'lune = "lune-org/lune@0.11.2"',
+        'lute = "lune-org/lute@0.1.0"',
+        '',
+        '[other]',
+        'wally = "UpliftGames/wally@0.3.2"',
+        ''
+      ].join('\n')
+    )
+    expect(parsed).toEqual({
+      rojo: 'rojo-rbx/rojo@7.7.1',
+      stylua: 'JohnnyMorganz/StyLua@2.6.0',
+      lune: 'lune-org/lune@0.11.2'
+    })
+  })
+
+  it('installs from rokit.toml, verifies pinned tools, and builds the project file found', async () => {
+    writeFileSync(
+      path.join(projectDir, 'rokit.toml'),
+      '[tools]\nrojo = "rojo-rbx/rojo@7.7.1"\nselene = "Kampfkarren/selene@0.33.0"\n'
+    )
+    writeFileSync(
+      path.join(projectDir, 'default.project.json'),
+      '{"name":"Toolchain Test"}\n'
+    )
+    const { runner, calls } = createRunner()
+
+    const outcome = await service(runner).installFromRokit(projectDir)
+
+    expect(outcome).toEqual({
+      attempted: true,
+      toolsInstalled: true,
+      buildVerified: true,
+      error: null,
+      guidance: []
+    })
+    expect(calls).toContainEqual({
+      command: path.resolve(fakeBin, 'rokit.exe'),
+      args: ['install'],
+      cwd: projectDir
+    })
+    const buildCall = calls.find(
+      (call) =>
+        path.basename(call.command).toLowerCase() === 'rojo.exe' &&
+        call.args[0] === 'build'
+    )
+    expect(buildCall?.args).toEqual(
+      expect.arrayContaining(['default.project.json', '-o'])
+    )
+    expect(calls.some((call) => call.command.endsWith('wally.exe'))).toBe(false)
+  })
+
+  it('skips the Rojo build check when installFromRokit has no project file and rejects missing rokit.toml', async () => {
+    await expect(readRokitTools(projectDir)).rejects.toThrow(/No rokit\.toml/i)
+    await expect(service(createRunner().runner).installFromRokit(projectDir)).rejects.toThrow(
+      /No rokit\.toml/i
+    )
+
+    writeFileSync(
+      path.join(projectDir, 'rokit.toml'),
+      '[tools]\nrojo = "rojo-rbx/rojo@7.7.1"\n'
+    )
+    const { runner, calls } = createRunner()
+    const outcome = await service(runner).installFromRokit(projectDir)
+    expect(outcome).toMatchObject({
+      attempted: true,
+      toolsInstalled: true,
+      buildVerified: null,
+      error: null
+    })
+    expect(outcome.guidance.join(' ')).toMatch(/No Rojo project file/i)
+    expect(calls.some((call) => call.args[0] === 'build')).toBe(false)
+  })
+
+  it('returns a guidance outcome when rokit.toml pins no supported tools', async () => {
+    writeFileSync(
+      path.join(projectDir, 'rokit.toml'),
+      '[tools]\nlute = "lune-org/lute@0.1.0"\n'
+    )
+    const { runner, calls } = createRunner()
+    const outcome = await service(runner).installFromRokit(projectDir)
+    expect(outcome).toMatchObject({
+      attempted: false,
+      toolsInstalled: false,
+      buildVerified: null,
+      error: expect.stringMatching(/does not pin any supported tools/i)
+    })
+    expect(calls).toHaveLength(0)
   })
 })

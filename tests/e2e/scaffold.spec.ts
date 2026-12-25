@@ -50,10 +50,10 @@ const [tool, ...args] = process.argv.slice(2)
 if (args.includes('--version')) {
   const versions = {
     rokit: 'rokit 1.2.0',
-    rojo: 'Rojo 7.7.1',
+    rojo: 'Rojo 7.8.1',
     wally: 'wally 0.3.2',
     selene: 'selene 0.33.0',
-    stylua: 'stylua 2.6.0',
+    stylua: 'stylua 2.7.0',
     lune: 'lune 0.11.2'
   }
   console.log(versions[tool] ?? tool + ' 1.0.0')
@@ -186,7 +186,7 @@ test('scaffolds a Rojo project through the wizard with toolchain install, Git, a
     await expect(dialog).toContainText('Toolchain ready.')
     await expect(dialog).toContainText('passed the Rojo build check')
     await expect(dialog).toContainText('Selene, StyLua, Lune')
-    await expect(dialog).toContainText('rojo-rbx/rojo@7.7.1')
+    await expect(dialog).toContainText('rojo-rbx/rojo@7.8.1')
     await expect(dialog).toContainText('UpliftGames/wally@0.3.2')
     await expect(dialog).toContainText('lune-org/lune@0.11.2')
 
@@ -204,7 +204,10 @@ test('scaffolds a Rojo project through the wizard with toolchain install, Git, a
       'scripts/hello.luau',
       'src/client/init.client.luau',
       'src/server/init.server.luau',
-      'src/shared/init.luau'
+      'src/shared/init.luau',
+      'scene/Workspace/init.meta.json',
+      'scene/Workspace/Baseplate.model.json',
+      'scene/Lighting/init.meta.json'
     ]) {
       expect(existsSync(path.join(fixture.targetDir, ...relativePath.split('/')))).toBe(true)
     }
@@ -227,10 +230,10 @@ test('scaffolds a Rojo project through the wizard with toolchain install, Git, a
       toolchain: {
         manager: 'rokit',
         tools: {
-          rojo: 'rojo-rbx/rojo@7.7.1',
+          rojo: 'rojo-rbx/rojo@7.8.1',
           wally: 'UpliftGames/wally@0.3.2',
           selene: 'Kampfkarren/selene@0.33.0',
-          stylua: 'JohnnyMorganz/StyLua@2.6.0',
+          stylua: 'JohnnyMorganz/StyLua@2.7.0',
           lune: 'lune-org/lune@0.11.2'
         }
       },

@@ -14,6 +14,7 @@ import type {
   ScaffoldCreated,
   ScaffoldPreflight,
   ScaffoldTemplateId,
+  SetupRokitToolId,
   ToolchainOutcome
 } from '@shared/contracts'
 import type { Logger } from '../logging/logger'
@@ -26,6 +27,7 @@ export interface ScaffoldServiceDeps {
   logger: Logger
   now?: () => Date
   appVersion?: string
+  resolvePins?: () => Promise<Record<SetupRokitToolId, string>>
 }
 
 const INVALID_NAME_CHARS = /[<>:"/\\|?*\u0000-\u001f]/
@@ -199,13 +201,22 @@ export class ScaffoldService {
     }
 
     const createdAt = (this.deps.now ?? (() => new Date()))().toISOString()
+    let resolvedPins: Record<SetupRokitToolId, string> | undefined
+    if (this.deps.resolvePins) {
+      try {
+        resolvedPins = await this.deps.resolvePins()
+      } catch {
+        resolvedPins = undefined
+      }
+    }
     const plan = buildScaffoldPlan({
       projectName,
       templateId,
       tools: request.tools,
       gitInit: request.gitInit,
       createdAt,
-      appVersion: this.deps.appVersion ?? '0.0.0'
+      appVersion: this.deps.appVersion ?? '0.0.0',
+      pins: resolvedPins
     })
 
     let createdDir = false

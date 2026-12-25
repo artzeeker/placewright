@@ -32,6 +32,13 @@ import { FilesService } from './files/filesService'
 import { ProjectFileWatcher } from './files/fileWatcher'
 import { GitService } from './git/gitService'
 import { StudioService } from './studio/studioService'
+import { ProjectEnvironmentService } from './environment/projectEnvironmentService'
+import { MachineEnvironmentService } from './setup/machineEnvironmentService'
+import { ToolInstallerService } from './setup/toolInstallerService'
+import { ProjectInitService } from './setup/projectInitService'
+import { ToolchainUpdateService } from './setup/toolchainUpdateService'
+import { AiCommitService } from './git/aiCommitService'
+import { SceneSyncService } from './studio/sceneSyncService'
 
 interface Runtime {
   database: AppDatabase
@@ -40,6 +47,8 @@ interface Runtime {
   chatService: ChatService
   studioService: StudioService
   gitService: GitService
+  toolInstallerService: ToolInstallerService
+  sceneSyncService: SceneSyncService
   fileWatcher: ProjectFileWatcher
   userDataPath: string
   databasePath: string
@@ -154,10 +163,18 @@ function initializeRuntime(): Runtime {
     }
   })
   const toolchainService = new ToolchainService()
+  let toolchainUpdateServiceRef: ToolchainUpdateService | null = null
   const scaffoldService = new ScaffoldService({
     toolchain: toolchainService,
     logger,
-    appVersion: app.getVersion()
+    appVersion: app.getVersion(),
+    resolvePins: async () => {
+      if (!toolchainUpdateServiceRef) {
+        const { TOOLCHAIN_PINS } = await import('./scaffold/toolchainPins')
+        return { ...TOOLCHAIN_PINS }
+      }
+      return (await toolchainUpdateServiceRef.resolveLatestPins(false)).pins
+    }
   })
   const filesService = new FilesService(projectService)
   const gitService = new GitService({ projectService })
@@ -176,6 +193,79 @@ function initializeRuntime(): Runtime {
     supervisor,
     appVersion: app.getVersion(),
     logger
+  })
+  const projectEnvironmentService = new ProjectEnvironmentService({
+    projectService,
+    toolchain: toolchainService,
+    getAgentDetection: () => {
+      const settings = settingsService.getSettings()
+      const agentId = settings.activeAgentId
+      return agentService.detect(
+        agentId,
+        settings.agentOverridePaths[agentId] ?? ''
+      )
+    },
+    getStudioSnapshot: (refresh) =>
+      studioService.getInstallationSnapshot(refresh)
+  })
+  const machineEnvironmentService = new MachineEnvironmentService({
+    agentService,
+    settingsService,
+    studioService
+  })
+  const toolInstallerService = new ToolInstallerService({
+    machineService: machineEnvironmentService,
+    toolchainService,
+    projectEnvironmentService,
+    supervisor,
+    logger,
+    openExternal: (url) => shell.openExternal(url),
+    openPath: (targetPath) => shell.openPath(targetPath),
+    emitProgress: (event) => {
+      for (const window of BrowserWindow.getAllWindows()) {
+        if (!window.isDestroyed()) {
+          window.webContents.send(IPC_CHANNELS.setupProgress, event)
+        }
+      }
+    }
+  })
+  const projectInitService = new ProjectInitService({
+    projectService,
+    toolchainService,
+    environmentService: projectEnvironmentService,
+    appVersion: app.getVersion(),
+    logger
+  })
+  const toolchainUpdateService = new ToolchainUpdateService({
+    projectService,
+    toolchainService,
+    environmentService: projectEnvironmentService,
+    logger
+  })
+  toolchainUpdateServiceRef = toolchainUpdateService
+  const aiCommitService = new AiCommitService({
+    projectService,
+    gitService,
+    agentService,
+    settingsService,
+    supervisor,
+    logger,
+    appVersion: app.getVersion()
+  })
+  const sceneSyncService = new SceneSyncService({
+    projectService,
+    studioService,
+    toolchainService,
+    settingsService,
+    logger,
+    openPath: (targetPath) => shell.openPath(targetPath),
+    emitUpdated: (event) => {
+      for (const window of BrowserWindow.getAllWindows()) {
+        if (!window.isDestroyed()) {
+          window.webContents.send(IPC_CHANNELS.sceneUpdated, event)
+        }
+      }
+    }
   })
 
   const appInfo = (): AppInfo => ({
@@ -203,6 +293,15 @@ function initializeRuntime(): Runtime {
     filesService,
     gitService,
     studioService,
+    environmentService: projectEnvironmentService,
+    setupServices: {
+      machineEnvironmentService,
+      toolInstallerService,
+      projectInitService
+    },
+    toolchainUpdateService,
+    aiCommitService,
+    sceneSyncService,
     toolchainService,
     fileWatcher,
     setUnsavedChanges: (dirty) => {
@@ -226,6 +325,8 @@ function initializeRuntime(): Runtime {
     chatService,
     studioService,
     gitService,
+    toolInstallerService,
+    sceneSyncService,
     fileWatcher,
     userDataPath,
     databasePath,
@@ -413,6 +514,18 @@ if (!hasSingleInstanceLock) {
           await runtime.gitService.shutdown()
         } catch (error) {
           runtime.logger.error('Failed to close Git processes', error)
+        }
+
+        try {
+          runtime.sceneSyncService.shutdown()
+        } catch (error) {
+          runtime.logger.error('Failed to stop scene sync watcher', error)
+        }
+
+        try {
+          await runtime.toolInstallerService.cancel()
+        } catch (error) {
+          runtime.logger.error('Failed to cancel active setup operation', error)
         }
 
         try {

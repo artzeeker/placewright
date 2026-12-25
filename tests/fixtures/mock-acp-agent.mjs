@@ -58,6 +58,22 @@ async function handlePrompt(message) {
     return
   }
 
+  if (text.includes('Draft a concise Conventional Commit message')) {
+    sendUpdate(sessionId, {
+      sessionUpdate: 'agent_message_chunk',
+      content: {
+        type: 'text',
+        text: '```\nfeat(scene): update starter layout and scripts\n\n- Sync latest workspace changes\n```'
+      }
+    })
+    send({
+      jsonrpc: '2.0',
+      id: message.id,
+      result: { stopReason: 'end_turn' }
+    })
+    return
+  }
+
   if (text.startsWith('edit-files')) {
     const cwd = process.cwd()
     fs.mkdirSync(path.join(cwd, 'src'), { recursive: true })

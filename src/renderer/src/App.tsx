@@ -18,6 +18,7 @@ import type {
 } from '@shared/contracts'
 import { AGENT_IDS } from '@shared/contracts'
 import { CommandPalette } from './components/CommandPalette'
+import { EnvironmentDialog } from './components/EnvironmentDialog'
 import { Icon } from './components/Icon'
 import { ChatView } from './components/ChatView'
 import { useConfirmDialog } from './components/ConfirmDialog'
@@ -26,6 +27,7 @@ import { GitView } from './components/GitView'
 import { ProjectsView } from './components/ProjectsView'
 import { ScaffoldWizard } from './components/ScaffoldWizard'
 import { SettingsView } from './components/SettingsView'
+import { SetupPipeline } from './components/SetupPipeline'
 import { StudioView } from './components/StudioView'
 import { Sidebar, type View } from './components/Sidebar'
 import { TopControlBar } from './components/TopControlBar'
@@ -35,6 +37,7 @@ import {
   subscribeStudioCache,
   type StudioProjectCache
 } from './lib/studioCache'
+import { refreshEnvironment } from './lib/environment'
 
 // CodeView pulls in Monaco (~7 MB), so load it only when the Code view opens.
 const CodeView = lazy(() =>
@@ -65,6 +68,10 @@ export default function App() {
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
   const [scaffoldOpen, setScaffoldOpen] = useState(false)
+  const [environmentOpen, setEnvironmentOpen] = useState(false)
+  const [setupPipelineOpen, setSetupPipelineOpen] = useState(false)
+  const [setupReopened, setSetupReopened] = useState(false)
+  const [autoStartChatProjectId, setAutoStartChatProjectId] = useState<string | null>(null)
   const [codeDirty, setCodeDirty] = useState(false)
   const [requestedCodeFile, setRequestedCodeFile] = useState<string | null>(null)
   const [probeResult, setProbeResult] = useState<AcpProbeResult | null>(null)
@@ -98,15 +105,22 @@ export default function App() {
 
     void (async () => {
       try {
-        const [projectsResult, settingsResult, agentsResult, infoResult] = await Promise.all([
-          window.placewright.projects.list(),
-          window.placewright.settings.get(),
-          window.placewright.agent.list(),
-          window.placewright.app.info()
-        ])
+        const [projectsResult, settingsResult, agentsResult, infoResult, setupStateResult] =
+          await Promise.all([
+            window.placewright.projects.list(),
+            window.placewright.settings.get(),
+            window.placewright.agent.list(),
+            window.placewright.app.info(),
+            window.placewright.setup.getState()
+          ])
 
         if (cancelled) {
           return
+        }
+
+        if (setupStateResult.ok && setupStateResult.value.shouldShowOnStartup) {
+          setSetupReopened(false)
+          setSetupPipelineOpen(true)
         }
 
         if (projectsResult.ok) {
@@ -248,17 +262,15 @@ export default function App() {
 
   // Fetch a lightweight Git hint once per active project; failures are silent
   // because the Git view reports repository errors in detail.
-  useEffect(() => {
-    const id = activeProject?.id
-    let cancelled = false
-    setGitSummary({ branch: null, dirtyCount: 0 })
-    if (!id) {
+  const refreshGitSummary = useCallback((projectId: string | undefined): void => {
+    if (!projectId) {
+      setGitSummary({ branch: null, dirtyCount: 0 })
       return
     }
     void window.placewright.git
-      .status(id)
+      .status(projectId)
       .then((result) => {
-        if (cancelled || !result.ok) {
+        if (!result.ok || activeProjectIdRef.current !== projectId) {
           return
         }
         const status = result.value.status
@@ -270,8 +282,23 @@ export default function App() {
       .catch(() => {
         // Git hints are optional and quietly omitted when unavailable.
       })
+  }, [])
+
+  useEffect(() => {
+    setGitSummary({ branch: null, dirtyCount: 0 })
+    refreshGitSummary(activeProject?.id)
+  }, [activeProject?.id, refreshGitSummary])
+
+  // Watch the active project's canonical build/*.rbxlx file for Studio saves.
+  useEffect(() => {
+    const id = activeProject?.id
+    if (!id) {
+      void window.placewright.scene.unwatch().catch(() => undefined)
+      return
+    }
+    void window.placewright.scene.watch(id).catch(() => undefined)
     return () => {
-      cancelled = true
+      void window.placewright.scene.unwatch().catch(() => undefined)
     }
   }, [activeProject?.id])
 
@@ -357,6 +384,11 @@ export default function App() {
         ((event.type === 'part_created' || event.type === 'part_updated') &&
           event.part.kind === 'changes') ||
         event.type === 'session_removed'
+      const turnFinished =
+        event.type === 'session_updated' && event.session.state === 'ready'
+      if (turnFinished) {
+        refreshGitSummary(activeProjectIdRef.current || undefined)
+      }
       if (!affectsChanges) {
         return
       }
@@ -374,7 +406,7 @@ export default function App() {
       }
       unsubscribe()
     }
-  }, [refreshPendingChanges])
+  }, [refreshPendingChanges, refreshGitSummary])
 
   const loadProjects = useCallback(async (): Promise<Project[]> => {
     const result = await window.placewright.projects.list()
@@ -402,6 +434,7 @@ export default function App() {
       setSettings((current) =>
         current ? { ...current, activeProjectId: opened.id } : current
       )
+      void refreshEnvironment(opened.id)
       setProbeResult(null)
       setProbeError(null)
       await loadProjects()
@@ -424,6 +457,7 @@ export default function App() {
       setSettings((current) =>
         current ? { ...current, activeProjectId: opened.id } : current
       )
+      void refreshEnvironment(opened.id)
       setProbeResult(null)
       setProbeError(null)
       await loadProjects()
@@ -518,6 +552,7 @@ export default function App() {
     setSettings((current) =>
       current ? { ...current, activeProjectId: project.id } : current
     )
+    void refreshEnvironment(project.id)
     setProbeResult(null)
     setProbeError(null)
     try {
@@ -538,6 +573,7 @@ export default function App() {
     setSettings((current) =>
       current ? { ...current, activeProjectId: project.id } : current
     )
+    void refreshEnvironment(project.id)
     setProbeResult(null)
     setProbeError(null)
     setRequestedCodeFile(null)
@@ -601,6 +637,7 @@ export default function App() {
       setSettings(saved)
       delete overrideDraftsRef.current[targetAgentId]
       setOverrideInput(saved.agentOverridePaths[targetAgentId] ?? '')
+      refreshActiveEnvironment()
       const detected = await window.placewright.agent.list()
       if (detected.ok) {
         setAgents(detected.value)
@@ -625,6 +662,7 @@ export default function App() {
     try {
       const detected = unwrap(await window.placewright.agent.list())
       setAgents(detected)
+      refreshActiveEnvironment()
       setProbeResult(null)
       setProbeError(null)
     } catch (caught) {
@@ -650,6 +688,7 @@ export default function App() {
       setActiveAgentId(saved.activeAgentId)
       const draft = overrideDraftsRef.current[saved.activeAgentId]
       setOverrideInput(draft ?? saved.agentOverridePaths[saved.activeAgentId] ?? '')
+      refreshActiveEnvironment()
       setProbeResult(null)
       setProbeError(null)
     } catch (caught) {
@@ -722,6 +761,72 @@ export default function App() {
     setRequestedCodeFile(null)
   }, [])
 
+  const handleOpenSetupWizard = useCallback(() => {
+    setEnvironmentOpen(false)
+    setSetupReopened(true)
+    setSetupPipelineOpen(true)
+  }, [])
+
+  const handleSetupComplete = useCallback(
+    async ({ project, openChat }: { project: Project | null; openChat: boolean }) => {
+      setSetupPipelineOpen(false)
+      setSetupReopened(false)
+      try {
+        await loadProjects()
+        const detected = await window.placewright.agent.list()
+        if (detected.ok) {
+          setAgents(detected.value)
+        }
+      } catch (caught) {
+        setError(toMessage(caught))
+      }
+      if (project) {
+        setActiveProjectId(project.id)
+        setSettings((current) =>
+          current ? { ...current, activeProjectId: project.id } : current
+        )
+        void refreshEnvironment(project.id)
+        if (openChat) {
+          setAutoStartChatProjectId(project.id)
+          setView('chat')
+          return
+        }
+      }
+      setView('projects')
+    },
+    [loadProjects]
+  )
+
+  const refreshActiveEnvironment = useCallback((): void => {
+    const id = activeProjectIdRef.current
+    if (id) {
+      void refreshEnvironment(id)
+    }
+  }, [])
+
+  const handleSetupOverrideSave = useCallback(
+    async (agentId: AgentId, launcherPath: string) => {
+      const saved = unwrap(
+        await window.placewright.settings.setAgentOverride(agentId, launcherPath)
+      )
+      setSettings(saved)
+      delete overrideDraftsRef.current[agentId]
+      if (agentId === activeAgentId) {
+        setOverrideInput(saved.agentOverridePaths[agentId] ?? '')
+      }
+      const detected = await window.placewright.agent.list()
+      if (detected.ok) {
+        setAgents(detected.value)
+      }
+      refreshActiveEnvironment()
+    },
+    [activeAgentId, refreshActiveEnvironment]
+  )
+
+  const handleAutoStartConsumed = useCallback(() => {
+    setAutoStartChatProjectId(null)
+  }, [])
+
   const studioCache =
     activeProject && studioCacheState.projectId === activeProject.id
       ? studioCacheState.cache
@@ -764,6 +869,7 @@ export default function App() {
           onToggleSidebar={toggleSidebar}
           onNavigate={(nextView) => void handleNavigate(nextView)}
           onOpenPalette={() => setPaletteOpen(true)}
+          onOpenEnvironment={() => setEnvironmentOpen(true)}
         />
 
         <main
@@ -811,6 +917,7 @@ export default function App() {
               onRelocateProject={(project) => void handleRelocateProject(project)}
               onClonedProject={(project) => void handleClonedProject(project)}
               onOpenChat={() => void handleNavigate('chat')}
+              onOpenEnvironment={() => setEnvironmentOpen(true)}
             />
           </ErrorBoundary>
         ) : view === 'code' ? (
@@ -846,6 +953,8 @@ export default function App() {
               onGoProjects={() => void handleNavigate('projects')}
               onGoSettings={() => void handleNavigate('settings')}
               onOpenCodeFile={handleOpenCodeFile}
+              autoStartProjectId={autoStartChatProjectId}
+              onAutoStartConsumed={handleAutoStartConsumed}
             />
           </ErrorBoundary>
         ) : view === 'studio' ? (
@@ -876,6 +985,7 @@ export default function App() {
               onSetDesktopNotifications={(enabled) =>
                 void handleSetDesktopNotifications(enabled)
               }
+              onOpenSetupWizard={handleOpenSetupWizard}
             />
           </ErrorBoundary>
         )}
@@ -900,6 +1010,30 @@ export default function App() {
         <ScaffoldWizard
           onClose={() => setScaffoldOpen(false)}
           onCreated={(project) => void handleScaffoldCreated(project)}
+        />
+      ) : null}
+
+      {environmentOpen ? (
+        <EnvironmentDialog
+          project={activeProject}
+          onClose={() => setEnvironmentOpen(false)}
+          onOpenSetupWizard={handleOpenSetupWizard}
+        />
+      ) : null}
+
+      {setupPipelineOpen ? (
+        <SetupPipeline
+          reopened={setupReopened}
+          activeProject={activeProject}
+          agents={agents}
+          activeAgentId={activeAgentId}
+          onSelectAgent={(agentId) => handleSelectAgent(agentId)}
+          onSaveAgentOverride={handleSetupOverrideSave}
+          onComplete={(result) => void handleSetupComplete(result)}
+          onDismiss={() => {
+            setSetupPipelineOpen(false)
+            setSetupReopened(false)
+          }}
         />
       ) : null}
 

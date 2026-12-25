@@ -1,5 +1,8 @@
 import { defineConfig } from '@playwright/test'
 
+process.env.PLACEWRIGHT_SKIP_ONBOARDING ??= '1'
+process.env.PLACEWRIGHT_OFFLINE_TOOLCHAIN ??= '1'
+
 export default defineConfig({
   testDir: './tests/e2e',
   timeout: 90_000,

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import type {
   Project,
   RojoServerStatus,
+  SceneSyncStatus,
   StudioCockpitStatus,
   StudioScreenshotResult
 } from '@shared/contracts'
@@ -13,6 +14,11 @@ import {
   saveProjectThumbnailFromScreenshot,
   subscribeStudioCache
 } from '../lib/studioCache'
+import {
+  featureBlockedMessage,
+  isFeatureEnabled,
+  useProjectEnvironment
+} from '../lib/environment'
 import '../styles/views-quiet-studio.css'
 
 interface StudioViewProps {
@@ -105,6 +111,10 @@ function capConsoleText(text: string): string {
 export function StudioView({ project, onGoProjects }: StudioViewProps): React.JSX.Element {
   const projectId = project?.id ?? ''
   const projectExists = project?.exists ?? false
+  const envState = useProjectEnvironment(projectId)
+  const envStatus = envState.projectId === projectId ? envState.status : null
+  const rojoEnabled = isFeatureEnabled(envStatus, 'studio.rojo')
+  const rojoBlockedMessage = featureBlockedMessage(envStatus, 'studio.rojo')
   const initialCache = projectId ? getStudioCache(projectId) : undefined
   const initialAux = projectId ? studioConsoleAux.get(projectId) : undefined
   const [status, setStatus] = useState<StudioCockpitStatus | null>(
@@ -127,6 +137,116 @@ export function StudioView({ project, onGoProjects }: StudioViewProps): React.JS
   const [screenshot, setScreenshot] = useState<StudioScreenshotResult | null>(
     initialCache?.screenshot ?? null
   )
+  const [sceneStatus, setSceneStatus] = useState<SceneSyncStatus | null>(null)
+  const [sceneBusy, setSceneBusy] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (!projectId || !projectExists) {
+      setSceneStatus(null)
+      return
+    }
+    let cancelled = false
+    void window.placewright.scene
+      .status(projectId)
+      .then((res) => {
+        if (!cancelled && projectIdRef.current === projectId && res.ok) {
+          setSceneStatus(res.value)
+        }
+      })
+      .catch(() => undefined)
+    const unsubscribe = window.placewright.scene.onUpdated((event) => {
+      if (event.projectId === projectId && mountedRef.current) {
+        setSceneStatus(event.status)
+      }
+    })
+    return () => {
+      cancelled = true
+      unsubscribe()
+    }
+  }, [projectId, projectExists])
+
+  async function handleOpenPlaceInStudio(): Promise<void> {
+    if (!projectId || sceneBusy || !rojoEnabled) return
+    setActionError(null)
+    setNotice(null)
+    setSceneBusy('open')
+    try {
+      const res = await window.placewright.scene.openInStudio(projectId)
+      if (!res.ok) {
+        setActionError(res.error)
+        return
+      }
+      setSceneStatus(res.value.status)
+      setNotice(res.value.message)
+      const studioRes = await window.placewright.studio.status(projectId, true)
+      if (studioRes.ok) {
+        setStatus(studioRes.value)
+        patchStudioCache(projectId, { status: studioRes.value })
+      }
+    } catch (caught) {
+      setActionError(errorMessage(caught))
+    } finally {
+      if (mountedRef.current) setSceneBusy(null)
+    }
+  }
+
+  async function handleRebuildPlace(): Promise<void> {
+    if (!projectId || sceneBusy || !rojoEnabled) return
+    setActionError(null)
+    setNotice(null)
+    setSceneBusy('build')
+    try {
+      const res = await window.placewright.scene.buildPlace(projectId)
+      if (!res.ok) {
+        setActionError(res.error)
+        return
+      }
+      setSceneStatus(res.value)
+      setNotice('Rebuilt canonical place file from current code and scene.')
+    } catch (caught) {
+      setActionError(errorMessage(caught))
+    } finally {
+      if (mountedRef.current) setSceneBusy(null)
+    }
+  }
+
+  async function handleSyncSceneFromStudio(): Promise<void> {
+    if (!projectId || sceneBusy || !rojoEnabled) return
+    setActionError(null)
+    setNotice(null)
+    setSceneBusy('sync')
+    try {
+      const res = await window.placewright.scene.syncFromStudio(projectId)
+      if (!res.ok) {
+        setActionError(res.error)
+        return
+      }
+      setSceneStatus(res.value.status)
+      setNotice(
+        res.value.changedFiles.length > 0
+          ? `Synced ${res.value.changedFiles.length} scene file(s) back into Git.`
+          : 'Scene is already up to date with Git.'
+      )
+    } catch (caught) {
+      setActionError(errorMessage(caught))
+    } finally {
+      if (mountedRef.current) setSceneBusy(null)
+    }
+  }
+
+  async function handleToggleAutoSync(enabled: boolean): Promise<void> {
+    setActionError(null)
+    try {
+      const res = await window.placewright.scene.setAutoSync(enabled)
+      if (!res.ok) {
+        setActionError(res.error)
+        return
+      }
+      setSceneStatus((prev) => (prev ? { ...prev, autoSyncOnSave: res.value } : prev))
+    } catch (caught) {
+      setActionError(errorMessage(caught))
+    }
+  }
 
   const projectIdRef = useRef(projectId)
   projectIdRef.current = projectId
@@ -857,6 +977,111 @@ export function StudioView({ project, onGoProjects }: StudioViewProps): React.JS
           ) : null}
 
           <div className="studio-grid">
+            <section
+              className="card studio-card"
+              data-testid="studio-scene-card"
+              style={{ gridColumn: '1 / -1' }}
+            >
+              <div className="studio-card__head">
+                <div className="studio-card__title">
+                  <div className="studio-card__icon" aria-hidden="true">
+                    <Icon name="studio" size={20} />
+                  </div>
+                  <div>
+                    <h2>Unified Code &amp; Scene Sync</h2>
+                    <p>
+                      Build a fresh place from Git, open it in Studio with Rojo serve, and sync
+                      Studio edits back into <code>scene/</code>.
+                    </p>
+                  </div>
+                </div>
+                <StatusPill
+                  tone={
+                    sceneStatus?.unsyncedStudioChanges
+                      ? 'warning'
+                      : sceneStatus?.placeFileExists
+                        ? 'success'
+                        : 'neutral'
+                  }
+                  dot
+                >
+                  {sceneStatus?.unsyncedStudioChanges
+                    ? 'Unsynced Studio edits'
+                    : sceneStatus?.placeFileExists
+                      ? 'In sync'
+                      : 'Not built yet'}
+                </StatusPill>
+              </div>
+              <dl className="detail-grid detail-grid--compact">
+                <div className="detail-grid__wide">
+                  <dt>Place file</dt>
+                  <dd>
+                    <code>{sceneStatus?.placeFilePath ?? 'build/<Project>.rbxlx'}</code>
+                  </dd>
+                </div>
+                <div>
+                  <dt>Last built</dt>
+                  <dd>
+                    {sceneStatus?.lastBuiltAt
+                      ? new Date(sceneStatus.lastBuiltAt).toLocaleTimeString()
+                      : '—'}
+                  </dd>
+                </div>
+                <div>
+                  <dt>Last synced</dt>
+                  <dd>
+                    {sceneStatus?.lastSyncedAt
+                      ? `${new Date(sceneStatus.lastSyncedAt).toLocaleTimeString()}${
+                          sceneStatus.lastSyncSummary ? ` · ${sceneStatus.lastSyncSummary}` : ''
+                        }`
+                      : '—'}
+                  </dd>
+                </div>
+              </dl>
+              <div className="studio-card__actions" style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', alignItems: 'center', marginTop: '10px' }}>
+                <button
+                  type="button"
+                  className="btn btn--primary btn--small"
+                  onClick={() => void handleOpenPlaceInStudio()}
+                  disabled={sceneBusy !== null || !rojoEnabled}
+                  title={!rojoEnabled ? (rojoBlockedMessage ?? 'Install Rojo & plugin first.') : undefined}
+                  data-testid="studio-open-place"
+                >
+                  <Icon name="studio" size={14} />
+                  {sceneBusy === 'open' ? 'Opening…' : 'Open in Studio'}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn--secondary btn--small"
+                  onClick={() => void handleRebuildPlace()}
+                  disabled={sceneBusy !== null || !rojoEnabled}
+                  data-testid="studio-rebuild-place"
+                >
+                  <Icon name="refresh" size={14} />
+                  {sceneBusy === 'build' ? 'Building…' : 'Rebuild Place'}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn--secondary btn--small"
+                  onClick={() => void handleSyncSceneFromStudio()}
+                  disabled={sceneBusy !== null || !rojoEnabled || !sceneStatus?.placeFileExists}
+                  data-testid="studio-sync-scene"
+                >
+                  <Icon name="arrowDown" size={14} />
+                  {sceneBusy === 'sync' ? 'Syncing…' : 'Sync Scene from Studio'}
+                </button>
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', marginLeft: 'auto', fontSize: '12px', color: 'var(--text-soft)', cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    checked={sceneStatus?.autoSyncOnSave ?? true}
+                    onChange={(event) => void handleToggleAutoSync(event.target.checked)}
+                    data-testid="studio-auto-sync-toggle"
+                  />
+                  Auto-syncback on Studio Save
+                </label>
+              </div>
+            </section>
+
             <section className="card studio-card" data-testid="studio-rojo-card">
               <div className="studio-card__head">
                 <div className="studio-card__title">
@@ -956,7 +1181,13 @@ export function StudioView({ project, onGoProjects }: StudioViewProps): React.JS
                       type="button"
                       className="btn btn--primary btn--small"
                       onClick={() => void handleRojoStart()}
-                      disabled={busy || rojoRunning}
+                      disabled={busy || rojoRunning || !rojoEnabled}
+                      title={
+                        rojoEnabled
+                          ? 'Start the Rojo server for this project'
+                          : (rojoBlockedMessage ??
+                            'Rojo is not available for this project')
+                      }
                       data-testid="rojo-start"
                     >
                       <Icon name="play" size={14} />

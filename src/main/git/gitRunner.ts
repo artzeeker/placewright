@@ -5,6 +5,10 @@ import {
   buildCommandInvocation,
   type CommandInvocation
 } from '../process/command'
+import {
+  managedGhCandidates,
+  managedGitCandidates
+} from '../setup/managedPaths'
 
 export interface ExecOptions {
   cwd?: string
@@ -192,7 +196,7 @@ export function resolveGitExecutable(
   const programFilesX86 =
     envValue(env, 'ProgramFiles(x86)') ?? 'C:\\Program Files (x86)'
   const localAppData = envValue(env, 'LOCALAPPDATA') ?? ''
-  return findInDirs(
+  const systemFound = findInDirs(
     [
       path.join(programFiles, 'Git'),
       path.join(programFilesX86, 'Git'),
@@ -200,6 +204,15 @@ export function resolveGitExecutable(
     ],
     ['cmd/git.exe', 'bin/git.exe', 'git.exe']
   )
+  if (systemFound) {
+    return systemFound
+  }
+  for (const candidate of managedGitCandidates(env, platform)) {
+    if (isFile(candidate)) {
+      return path.resolve(candidate)
+    }
+  }
+  return null
 }
 
 export function resolveGhExecutable(
@@ -224,13 +237,22 @@ export function resolveGhExecutable(
   }
   const programFiles = envValue(env, 'ProgramFiles') ?? 'C:\\Program Files'
   const localAppData = envValue(env, 'LOCALAPPDATA') ?? ''
-  return findInDirs(
+  const systemFound = findInDirs(
     [
       path.join(programFiles, 'GitHub CLI'),
       localAppData ? path.join(localAppData, 'Programs', 'GitHub CLI') : ''
     ],
     ['gh.exe']
   )
+  if (systemFound) {
+    return systemFound
+  }
+  for (const candidate of managedGhCandidates(env, platform)) {
+    if (isFile(candidate)) {
+      return path.resolve(candidate)
+    }
+  }
+  return null
 }
 
 /**

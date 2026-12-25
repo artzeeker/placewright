@@ -1,5 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
-import type { Project, StudioCockpitStatus } from '@shared/contracts'
+import type {
+  Project,
+  SceneSyncStatus,
+  StudioCockpitStatus
+} from '@shared/contracts'
 import { Icon } from './Icon'
 import {
   getStudioCache,
@@ -8,6 +12,11 @@ import {
   subscribeStudioCache,
   type StudioProjectCache
 } from '../lib/studioCache'
+import {
+  featureBlockedMessage,
+  isFeatureEnabled,
+  useProjectEnvironment
+} from '../lib/environment'
 import type { View } from './Sidebar'
 
 const EMPTY_STUDIO_CACHE: StudioProjectCache = {
@@ -35,7 +44,8 @@ export function TopControlBar({
   sidebarCollapsed,
   onToggleSidebar,
   onNavigate,
-  onOpenPalette
+  onOpenPalette,
+  onOpenEnvironment
 }: {
   activeProject: Project | null
   gitBranch: string | null
@@ -43,8 +53,17 @@ export function TopControlBar({
   onToggleSidebar: () => void
   onNavigate: (view: View) => void
   onOpenPalette: () => void
+  onOpenEnvironment: () => void
 }): React.JSX.Element {
   const project = activeProject
+  const environment = useProjectEnvironment(project?.id ?? '')
+  const environmentStatus =
+    environment.projectId === (project?.id ?? '') ? environment.status : null
+  const rojoEnabled = isFeatureEnabled(environmentStatus, 'studio.rojo')
+  const rojoBlockedMessage = featureBlockedMessage(
+    environmentStatus,
+    'studio.rojo'
+  )
   const projectKey = project?.id ?? ''
   const [cacheState, setCacheState] = useState<{
     projectId: string
@@ -62,6 +81,7 @@ export function TopControlBar({
         : EMPTY_STUDIO_CACHE
   const [busy, setBusy] = useState<string | null>(null)
   const [feedback, setFeedback] = useState<string | null>(null)
+  const [sceneStatus, setSceneStatus] = useState<SceneSyncStatus | null>(null)
   const projectIdRef = useRef(projectKey)
   projectIdRef.current = projectKey
   const mountedRef = useRef(true)
@@ -117,9 +137,24 @@ export function TopControlBar({
       .catch(() => {
         // Status is best-effort here; the Studio view surfaces detailed errors.
       })
+    setSceneStatus(null)
+    void window.placewright.scene
+      .status(id)
+      .then((result) => {
+        if (!cancelled && projectIdRef.current === id && result.ok) {
+          setSceneStatus(result.value)
+        }
+      })
+      .catch(() => undefined)
+    const unsubScene = window.placewright.scene.onUpdated((event) => {
+      if (event.projectId === id && mountedRef.current) {
+        setSceneStatus(event.status)
+      }
+    })
     return () => {
       cancelled = true
       unsubscribe()
+      unsubScene()
     }
   }, [projectKey])
 
@@ -229,6 +264,9 @@ export function TopControlBar({
     if (!project || rojoForOtherProject || busyRef.current !== null) {
       return
     }
+    if (!rojoForThisProject && !rojoEnabled) {
+      return
+    }
     const targetProjectId = project.id
     const stopping = rojoForThisProject
     const token = actionTokenRef.current + 1
@@ -241,9 +279,77 @@ export function TopControlBar({
         : await window.placewright.studio.rojoStart(targetProjectId)
       if (result.ok) {
         mergeStudioStatus(targetProjectId, result.value)
+      } else {
+        showFeedback(result.error)
       }
     } catch {
-      // Rojo lifecycle errors are surfaced in the Studio view.
+      showFeedback('Rojo request failed.')
+    } finally {
+      if (actionTokenRef.current === token) {
+        busyRef.current = null
+        if (mountedRef.current) {
+          setBusy(null)
+        }
+      }
+    }
+  }
+
+  async function handleOpenStudio(): Promise<void> {
+    if (!project || !rojoEnabled || busyRef.current !== null) return
+    const targetProjectId = project.id
+    const token = actionTokenRef.current + 1
+    actionTokenRef.current = token
+    busyRef.current = 'open-studio'
+    setBusy('open-studio')
+    try {
+      const result = await window.placewright.scene.openInStudio(targetProjectId)
+      if (!result.ok) {
+        showFeedback(result.error)
+        return
+      }
+      if (projectIdRef.current === targetProjectId && mountedRef.current) {
+        setSceneStatus(result.value.status)
+        showFeedback(result.value.studioLaunched ? 'Opened Studio' : 'Built place')
+      }
+      const studioRes = await window.placewright.studio.status(targetProjectId, true)
+      if (studioRes.ok) {
+        mergeStudioStatus(targetProjectId, studioRes.value)
+      }
+    } catch {
+      showFeedback('Could not open Studio.')
+    } finally {
+      if (actionTokenRef.current === token) {
+        busyRef.current = null
+        if (mountedRef.current) {
+          setBusy(null)
+        }
+      }
+    }
+  }
+
+  async function handleQuickSyncScene(): Promise<void> {
+    if (!project || !rojoEnabled || busyRef.current !== null) return
+    const targetProjectId = project.id
+    const token = actionTokenRef.current + 1
+    actionTokenRef.current = token
+    busyRef.current = 'sync-scene'
+    setBusy('sync-scene')
+    try {
+      const result = await window.placewright.scene.syncFromStudio(targetProjectId)
+      if (!result.ok) {
+        showFeedback(result.error)
+        return
+      }
+      if (projectIdRef.current === targetProjectId && mountedRef.current) {
+        setSceneStatus(result.value.status)
+        showFeedback(
+          result.value.changedFiles.length > 0
+            ? `Synced ${result.value.changedFiles.length} file(s)`
+            : 'Scene up to date'
+        )
+      }
+    } catch {
+      showFeedback('Scene sync failed.')
     } finally {
       if (actionTokenRef.current === token) {
         busyRef.current = null
@@ -270,7 +376,22 @@ export function TopControlBar({
     ? 'Rojo is running for another project. Open Studio to manage it.'
     : rojoForThisProject
       ? 'Stop the Rojo server for this project'
-      : 'Start a Rojo server for this project'
+      : !rojoEnabled
+        ? (rojoBlockedMessage ??
+          'Rojo is not available for this project. Run project setup first.')
+        : 'Start a Rojo server for this project'
+  const environmentLabel =
+    environment.loading && !environmentStatus
+      ? 'Checking env…'
+      : environmentStatus
+        ? environmentStatus.ready
+          ? 'Environment'
+          : 'Setup needed'
+        : 'Environment'
+  const environmentTitle = environmentStatus
+    ? environmentStatus.summary
+    : (environment.error ??
+      'Open the project environment checklist for Rokit, Rojo, and workspace tools')
 
   return (
     <header className="topbar" data-testid="top-control-bar">
@@ -347,7 +468,11 @@ export function TopControlBar({
               className={`topbar__action ${rojoForThisProject ? 'is-live' : ''}`}
               aria-label={rojoForThisProject ? 'Stop Rojo server' : 'Start Rojo server'}
               title={rojoTitle}
-              disabled={busy !== null || rojoForOtherProject}
+              disabled={
+                busy !== null ||
+                rojoForOtherProject ||
+                (!rojoForThisProject && !rojoEnabled)
+              }
               onClick={() => void handleToggleRojo()}
               data-testid="topbar-rojo"
             >
@@ -369,7 +494,36 @@ export function TopControlBar({
                   : rojoLabel}
               </span>
             </button>
+            <button
+              type="button"
+              className="topbar__action"
+              aria-label="Open place in Roblox Studio"
+              title={
+                !rojoEnabled
+                  ? (rojoBlockedMessage ?? 'Install Rojo and the Rojo Studio plugin first.')
+                  : 'Build fresh .rbxlx from Git, start Rojo serve, and open Roblox Studio'
+              }
+              disabled={busy !== null || !rojoEnabled}
+              onClick={() => void handleOpenStudio()}
+              data-testid="topbar-open-studio"
+            >
+              <Icon name="studio" size={13} />
+              <span>{busy === 'open-studio' ? 'Opening…' : 'Open Studio'}</span>
+            </button>
           </div>
+          {sceneStatus?.unsyncedStudioChanges ? (
+            <button
+              type="button"
+              className="environment-chip is-warning"
+              onClick={() => void handleQuickSyncScene()}
+              disabled={busy !== null || !rojoEnabled}
+              title="Roblox Studio saved changes to build/*.rbxlx that have not been synced back into scene/ yet"
+              data-testid="topbar-sync-scene"
+            >
+              <span className="status-dot status-dot--warning" aria-hidden="true" />
+              <span>{busy === 'sync-scene' ? 'Syncing…' : 'Sync Scene'}</span>
+            </button>
+          ) : null}
           {feedback ? (
             <span className="topbar__feedback" role="status">
               {feedback}
@@ -379,6 +533,36 @@ export function TopControlBar({
       ) : null}
 
       <div className="topbar__right">
+        {project ? (
+          <button
+            type="button"
+            className={`environment-chip ${
+              environment.loading && !environmentStatus
+                ? 'is-busy'
+                : environmentStatus?.ready
+                  ? 'is-ready'
+                  : environmentStatus
+                    ? 'is-warning'
+                    : ''
+            }`}
+            aria-label={`Project environment: ${environmentTitle}`}
+            title={environmentTitle}
+            onClick={onOpenEnvironment}
+            data-testid="topbar-environment"
+          >
+            <span
+              className={`status-dot status-dot--${
+                !environmentStatus
+                  ? 'neutral'
+                  : environmentStatus.ready
+                    ? 'success'
+                    : 'warning'
+              }`}
+              aria-hidden="true"
+            />
+            <span>{environmentLabel}</span>
+          </button>
+        ) : null}
         <button
           type="button"
           className="topbar__status"

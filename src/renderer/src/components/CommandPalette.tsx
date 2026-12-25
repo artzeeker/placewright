@@ -9,6 +9,7 @@ import {
   subscribeStudioCache,
   type StudioProjectCache
 } from '../lib/studioCache'
+import { isFeatureEnabled, useProjectEnvironment } from '../lib/environment'
 
 interface CommandPaletteProps {
   activeProject: Project | null
@@ -54,6 +55,10 @@ export function CommandPalette({
   onSelectProject
 }: CommandPaletteProps): React.JSX.Element {
   const activeProjectId = activeProject?.id ?? ''
+  const environment = useProjectEnvironment(activeProjectId)
+  const environmentStatus =
+    environment.projectId === activeProjectId ? environment.status : null
+  const rojoEnabled = isFeatureEnabled(environmentStatus, 'studio.rojo')
   const [cacheState, setCacheState] = useState<{
     projectId: string
     cache: StudioProjectCache | null
@@ -299,16 +304,18 @@ export function CommandPalette({
         keywords: 'studio screenshot capture screen camera viewport',
         icon: 'camera',
         run: () => void runCapture()
-      },
-      {
-        id: 'studio-rojo',
-        group: 'Studio',
-        title: rojoActive ? 'Stop Rojo server' : 'Start Rojo server',
-        keywords: 'studio rojo server terminal sync start stop',
-        icon: 'terminal',
-        run: () => void runRojoToggle()
       }
     )
+  }
+  if (activeProject && (rojoActive || (studioReady && rojoEnabled))) {
+    commands.push({
+      id: 'studio-rojo',
+      group: 'Studio',
+      title: rojoActive ? 'Stop Rojo server' : 'Start Rojo server',
+      keywords: 'studio rojo server terminal sync start stop',
+      icon: 'terminal',
+      run: () => void runRojoToggle()
+    })
   }
 
   const normalizedQuery = query.trim().toLowerCase()

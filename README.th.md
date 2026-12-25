@@ -13,6 +13,7 @@ Placewright คือแอปเดสก์ท็อป Windows ที่ร�
 
 - **ใช้ AI agent ของคุณเอง** — แชทกับ AI agent ที่ติดตั้งไว้ในเครื่องผ่าน Agent Client Protocol (ACP) โดย Placewright ไม่ได้รันโมเดลและไม่เก็บ API key ของโมเดล รองรับ **DeepSeek Harness** และ **omp** เป็น provider ให้เลือก; เปลี่ยน active agent ได้ที่ Agent & Settings หรือ header ของ Chat
 - **หลายเกมใน workspace เดียว** — ทุกโปรเจ็คเป็นโฟลเดอร์และ Git repository ของตัวเอง
+- **ตรวจ dependency ก่อนใช้งาน** — ทุกโปรเจ็คมี checklist สภาพแวดล้อมแบบ ComfyUI (Rokit, Rojo, Wally, Selene, StyLua, Lune, Git, GitHub CLI, AI agent, Roblox Studio) ถ้าเครื่องมือตัวไหนขาด ฟีเจอร์ที่ต้องใช้จะถูกปิดไว้ (Format/Lint, Rojo server, GitHub, แชท, playtest) จนกว่าสภาพแวดล้อมจะพร้อม และกด project setup เพื่อรัน `rokit install` พร้อมตรวจ Rojo build ได้ในคลิกเดียว
 - **Scaffold ในคลิกเดียว** — พร้อม Rojo, Rokit, Wally, lint, format และ Studio MCP ตั้งแต่เริ่ม
 - **รีวิวก่อน commit** — ดูไฟล์, แก้ไข และเทียบ diff ของทุกการเปลี่ยนแปลงจาก AI
 - **มี Git ในตัว** — stage, commit, ดูประวัติ/commit graph, branch, remote และ flow GitHub publish/pull request ผ่าน GitHub CLI ที่ติดตั้งไว้

@@ -2,16 +2,28 @@ import {
   SCAFFOLD_TEMPLATE_IDS,
   type RbxSetupToolchain,
   type ScaffoldTemplateId,
-  type ScaffoldToolsSelection
+  type ScaffoldToolsSelection,
+  type SetupRokitToolId
 } from '@shared/contracts'
 
-export const TOOLCHAIN_PINS = {
-  rojo: 'rojo-rbx/rojo@7.7.1',
+export const TOOLCHAIN_PINS: Record<SetupRokitToolId, string> = {
+  rojo: 'rojo-rbx/rojo@7.8.1',
   wally: 'UpliftGames/wally@0.3.2',
   selene: 'Kampfkarren/selene@0.33.0',
-  stylua: 'JohnnyMorganz/StyLua@2.6.0',
+  stylua: 'JohnnyMorganz/StyLua@2.7.0',
   lune: 'lune-org/lune@0.11.2'
-} as const
+}
+
+export const TOOLCHAIN_REPOS: Record<
+  SetupRokitToolId,
+  { repo: string; major: number }
+> = {
+  rojo: { repo: 'rojo-rbx/rojo', major: 7 },
+  wally: { repo: 'UpliftGames/wally', major: 0 },
+  selene: { repo: 'Kampfkarren/selene', major: 0 },
+  stylua: { repo: 'JohnnyMorganz/StyLua', major: 2 },
+  lune: { repo: 'lune-org/lune', major: 0 }
+}
 
 export interface TemplateDefinition {
   id: ScaffoldTemplateId
@@ -26,7 +38,7 @@ export const SCAFFOLD_TEMPLATES: Record<ScaffoldTemplateId, TemplateDefinition> 
     name: 'Luau + Rojo starter',
     version: 1,
     description:
-      'A Rojo place with shared, server, and client Luau starter scripts, pinned Rojo and Wally tools, and optional Selene, StyLua, and Lune support.'
+      'A Rojo place with shared, server, and client Luau starter scripts, scene mapping for syncback, pinned Rojo and Wally tools, and optional Selene, StyLua, and Lune support.'
   }
 }
 
@@ -34,16 +46,19 @@ export function isScaffoldTemplateId(value: string): value is ScaffoldTemplateId
   return value === SCAFFOLD_TEMPLATE_IDS.luauRojoBasic
 }
 
-export function buildToolchain(selection: ScaffoldToolsSelection): RbxSetupToolchain {
+export function buildToolchain(
+  selection: ScaffoldToolsSelection,
+  pins: Record<SetupRokitToolId, string> = TOOLCHAIN_PINS
+): RbxSetupToolchain {
   return {
     manager: 'rokit',
     manifest: 'rokit.toml',
     tools: {
-      rojo: TOOLCHAIN_PINS.rojo,
-      wally: TOOLCHAIN_PINS.wally,
-      selene: selection.selene ? TOOLCHAIN_PINS.selene : null,
-      stylua: selection.stylua ? TOOLCHAIN_PINS.stylua : null,
-      lune: selection.lune ? TOOLCHAIN_PINS.lune : null
+      rojo: pins.rojo,
+      wally: pins.wally,
+      selene: selection.selene ? pins.selene : null,
+      stylua: selection.stylua ? pins.stylua : null,
+      lune: selection.lune ? pins.lune : null
     }
   }
 }

@@ -32,19 +32,20 @@ const TOOL_DETAILS: Array<{
   { key: 'lune', name: 'Lune', description: 'Standalone Luau runtime for local scripts and automation' }
 ]
 
-// Keep in sync with src/main/scaffold/toolchainPins.ts so the wizard shows the
-// exact versions that rokit.toml will pin before the project is created.
-const PINNED_TOOLCHAIN: Array<{
+// Fallback pins matching src/main/scaffold/toolchainPins.ts; refreshed from
+// GitHub releases (same major) when online via setup.getLatestToolchainPins().
+const DEFAULT_PINNED_TOOLCHAIN: Array<{
+  id: 'rojo' | 'wally' | 'selene' | 'stylua' | 'lune'
   name: string
   version: string
   spec: string
   optional: boolean
 }> = [
-  { name: 'Rojo', version: '7.7.1', spec: 'rojo-rbx/rojo@7.7.1', optional: false },
-  { name: 'Wally', version: '0.3.2', spec: 'UpliftGames/wally@0.3.2', optional: false },
-  { name: 'Selene', version: '0.33.0', spec: 'Kampfkarren/selene@0.33.0', optional: true },
-  { name: 'StyLua', version: '2.6.0', spec: 'JohnnyMorganz/StyLua@2.6.0', optional: true },
-  { name: 'Lune', version: '0.11.2', spec: 'lune-org/lune@0.11.2', optional: true }
+  { id: 'rojo', name: 'Rojo', version: '7.8.1', spec: 'rojo-rbx/rojo@7.8.1', optional: false },
+  { id: 'wally', name: 'Wally', version: '0.3.2', spec: 'UpliftGames/wally@0.3.2', optional: false },
+  { id: 'selene', name: 'Selene', version: '0.33.0', spec: 'Kampfkarren/selene@0.33.0', optional: true },
+  { id: 'stylua', name: 'StyLua', version: '2.7.0', spec: 'JohnnyMorganz/StyLua@2.7.0', optional: true },
+  { id: 'lune', name: 'Lune', version: '0.11.2', spec: 'lune-org/lune@0.11.2', optional: true }
 ]
 
 const FOCUSABLE_SELECTOR = [
@@ -122,6 +123,7 @@ export function ScaffoldWizard({ onClose, onCreated }: ScaffoldWizardProps) {
   const [step, setStep] = useState<'form' | 'result'>('form')
   const [projectName, setProjectName] = useState('')
   const [parentDir, setParentDir] = useState('')
+  const [pinnedToolchain, setPinnedToolchain] = useState(DEFAULT_PINNED_TOOLCHAIN)
   const [tools, setTools] = useState<ScaffoldToolsSelection>(DEFAULT_TOOLS)
   const [gitInit, setGitInit] = useState(true)
   const [installToolchain, setInstallToolchain] = useState(true)
@@ -137,9 +139,50 @@ export function ScaffoldWizard({ onClose, onCreated }: ScaffoldWizardProps) {
   const dialogRef = useRef<HTMLElement>(null)
 
   useEffect(() => {
-    const focusTimer = requestAnimationFrame(() => nameInputRef.current?.focus())
+    const focusTimer = requestAnimationFrame(() => {
+      nameInputRef.current?.focus()
+      nameInputRef.current?.select()
+    })
     return () => {
       cancelAnimationFrame(focusTimer)
+    }
+  }, [])
+
+  useEffect(() => {
+    let cancelled = false
+    void (async () => {
+      try {
+        const dirRes = await window.placewright.setup.getDefaultProjectsDir()
+        if (cancelled) return
+        if (dirRes.ok && dirRes.value) {
+          setParentDir((current) => current || dirRes.value)
+          const nameRes = await window.placewright.setup.suggestProjectName(dirRes.value)
+          if (!cancelled && nameRes.ok && nameRes.value) {
+            setProjectName((current) => current || nameRes.value)
+          }
+        }
+      } catch {
+        // Default directory prefill is best-effort.
+      }
+      try {
+        const pinsRes = await window.placewright.setup.getLatestToolchainPins(false)
+        if (!cancelled && pinsRes.ok) {
+          setPinnedToolchain((prev) =>
+            prev.map((item) => {
+              const spec = pinsRes.value.pins[item.id]
+              if (!spec) return item
+              const idx = spec.lastIndexOf('@')
+              const version = idx > 0 ? spec.slice(idx + 1) : item.version
+              return { ...item, spec, version }
+            })
+          )
+        }
+      } catch {
+        // Keep baseline pins if lookup fails.
+      }
+    })()
+    return () => {
+      cancelled = true
     }
   }, [])
 
@@ -585,7 +628,7 @@ export function ScaffoldWizard({ onClose, onCreated }: ScaffoldWizardProps) {
                     Pinned versions written to rokit.toml
                   </span>
                   <ul className="wizard-pins__list">
-                    {PINNED_TOOLCHAIN.map((tool) => (
+                    {pinnedToolchain.map((tool) => (
                       <li key={tool.name} title={tool.spec}>
                         <span>{tool.name}</span>
                         <code>{tool.version}</code>

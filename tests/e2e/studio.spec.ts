@@ -50,6 +50,9 @@ function createFixture(): Fixture {
   writeFileSync(stateFile, JSON.stringify({ studioOpen: false }), 'utf8')
   const fakeMcp = createCommandWrapper(tempRoot, 'fake-studio-mcp', 'fake-studio-mcp.mjs')
   const fakeRojo = createCommandWrapper(tempRoot, 'fake-rojo', 'fake-rojo.mjs')
+  const robloxDir = path.join(tempRoot, 'Roblox')
+  mkdirSync(path.join(robloxDir, 'Plugins'), { recursive: true })
+  writeFileSync(path.join(robloxDir, 'Plugins', 'Rojo.rbxm'), 'plugin')
   return { tempRoot, userDataDir, projectDir, projectName, stateFile, fakeMcp, fakeRojo }
 }
 
@@ -73,6 +76,7 @@ async function launchApp(
   env.ELECTRON_DISABLE_SECURITY_WARNINGS = '1'
   env.PLACEWRIGHT_STUDIO_MCP_PATH = fixture.fakeMcp
   env.PLACEWRIGHT_ROJO_PATH = fixture.fakeRojo
+  env.PLACEWRIGHT_ROBLOX_DIR = path.join(fixture.tempRoot, 'Roblox')
   env.FAKE_STUDIO_STATE_FILE = fixture.stateFile
 
   const app = await electron.launch({ args: ['.'], cwd: process.cwd(), env })
