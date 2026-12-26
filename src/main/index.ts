@@ -187,6 +187,9 @@ function initializeRuntime(): Runtime {
       }
     },
     onNotify: ({ title, body }) => {
+      if (process.platform === 'win32' && !app.isPackaged) {
+        return
+      }
       if (!mainWindow?.isFocused() && Notification.isSupported()) {
         try {
           const notificationIcon = resolveAppIconPath()
@@ -500,7 +503,9 @@ if (!hasSingleInstanceLock) {
 
   app.whenReady().then(() => {
     if (process.platform === 'win32') {
-      app.setAppUserModelId('com.placewright.app')
+      app.setAppUserModelId(
+        app.isPackaged ? 'com.placewright.app' : 'com.placewright.app.dev'
+      )
     }
     const aboutIcon = resolveAppIconPath('png')
     app.setAboutPanelOptions({
