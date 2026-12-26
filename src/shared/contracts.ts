@@ -27,6 +27,78 @@ export function agentDisplayName(agentId: string): string {
   return (AGENT_PROVIDER_INFO as Record<string, { name: string }>)[agentId]?.name ?? agentId
 }
 
+export const BUILTIN_ROBLOX_MCP_ID = 'roblox-studio' as const
+
+export const MCP_TRANSPORTS = ['stdio', 'http', 'sse'] as const
+
+export type McpTransport = (typeof MCP_TRANSPORTS)[number]
+
+export function isMcpTransport(value: unknown): value is McpTransport {
+  return (
+    typeof value === 'string' &&
+    (MCP_TRANSPORTS as readonly string[]).includes(value)
+  )
+}
+
+export interface McpKeyValue {
+  name: string
+  value: string
+}
+
+export type McpServerStatus = 'ready' | 'missing' | 'broken' | 'disabled'
+
+export interface McpProbeToolSummary {
+  name: string
+  description: string | null
+}
+
+export interface McpProbeResult {
+  ok: boolean
+  serverId: string
+  transport: McpTransport
+  protocolVersion: string | null
+  serverName: string | null
+  serverVersion: string | null
+  toolCount: number
+  tools: McpProbeToolSummary[]
+  error: string | null
+  durationMs: number
+  checkedAt: string
+}
+
+export interface McpServerView {
+  id: string
+  name: string
+  displayName: string
+  description: string | null
+  transport: McpTransport
+  builtIn: boolean
+  required: boolean
+  enabled: boolean
+  status: McpServerStatus
+  statusMessage: string | null
+  command: string | null
+  resolvedCommand: string | null
+  args: string[]
+  env: McpKeyValue[]
+  url: string | null
+  headers: McpKeyValue[]
+  lastProbe: McpProbeResult | null
+  createdAt: string
+  updatedAt: string
+}
+
+export interface McpServerInput {
+  name: string
+  transport: McpTransport
+  enabled?: boolean
+  command?: string | null
+  args?: string[]
+  env?: McpKeyValue[]
+  url?: string | null
+  headers?: McpKeyValue[]
+}
+
 export type IpcResult<T> =
   | { ok: true; value: T }
   | { ok: false; error: string }
@@ -1182,6 +1254,15 @@ export interface PlacewrightApi {
     list: () => Promise<IpcResult<AgentDetection[]>>
     probe: (agentId: AgentId, projectId?: string) => Promise<IpcResult<AcpProbeResult>>
   }
+  mcp: {
+    list: (refresh?: boolean) => Promise<IpcResult<McpServerView[]>>
+    create: (input: McpServerInput) => Promise<IpcResult<McpServerView>>
+    update: (id: string, input: McpServerInput) => Promise<IpcResult<McpServerView>>
+    setEnabled: (id: string, enabled: boolean) => Promise<IpcResult<McpServerView>>
+    delete: (id: string) => Promise<IpcResult<void>>
+    probe: (id: string) => Promise<IpcResult<McpProbeResult>>
+    pickCommand: () => Promise<IpcResult<string | null>>
+  }
   files: {
     list: (projectId: string) => Promise<IpcResult<ProjectFileTree>>
     read: (projectId: string, relativePath: string) => Promise<IpcResult<TextFileContent>>
@@ -1450,6 +1531,13 @@ export const IPC_CHANNELS = {
   updaterStatusChanged: 'updater:status-changed',
   agentList: 'agent:list',
   agentProbe: 'agent:probe',
+  mcpList: 'mcp:list',
+  mcpCreate: 'mcp:create',
+  mcpUpdate: 'mcp:update',
+  mcpSetEnabled: 'mcp:set-enabled',
+  mcpDelete: 'mcp:delete',
+  mcpProbe: 'mcp:probe',
+  mcpPickCommand: 'mcp:pick-command',
   filesList: 'files:list',
   filesRead: 'files:read',
   filesWrite: 'files:write',

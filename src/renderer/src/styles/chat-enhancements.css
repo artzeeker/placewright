@@ -247,6 +247,12 @@
   color: var(--success);
 }
 
+.chat-guidance-toggle__badge.is-warning {
+  border-color: rgba(216, 155, 82, 0.38);
+  background: rgba(216, 155, 82, 0.14);
+  color: #f0b975;
+}
+
 .chat-view .chat-guidance-panel {
   flex-shrink: 0;
   margin: 0 0 14px;

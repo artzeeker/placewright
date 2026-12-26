@@ -2,6 +2,9 @@ import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
 import {
   IPC_CHANNELS,
   type AppUpdateStatus,
+  type McpProbeResult,
+  type McpServerInput,
+  type McpServerView,
   type PlacewrightApi,
   type Project,
   type Settings,
@@ -124,6 +127,18 @@ const api: PlacewrightApi = {
     list: () => invoke<AgentDetection[]>(IPC_CHANNELS.agentList),
     probe: (agentId, projectId) =>
       invoke<AcpProbeResult>(IPC_CHANNELS.agentProbe, agentId, projectId)
+  },
+  mcp: {
+    list: (refresh) => invoke<McpServerView[]>(IPC_CHANNELS.mcpList, refresh),
+    create: (input: McpServerInput) =>
+      invoke<McpServerView>(IPC_CHANNELS.mcpCreate, input),
+    update: (id, input: McpServerInput) =>
+      invoke<McpServerView>(IPC_CHANNELS.mcpUpdate, id, input),
+    setEnabled: (id, enabled) =>
+      invoke<McpServerView>(IPC_CHANNELS.mcpSetEnabled, id, enabled),
+    delete: (id) => invoke<void>(IPC_CHANNELS.mcpDelete, id),
+    probe: (id) => invoke<McpProbeResult>(IPC_CHANNELS.mcpProbe, id),
+    pickCommand: () => invoke<string | null>(IPC_CHANNELS.mcpPickCommand)
   },
   files: {
     list: (projectId) => invoke<ProjectFileTree>(IPC_CHANNELS.filesList, projectId),

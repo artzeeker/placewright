@@ -88,7 +88,7 @@ describe('AppDatabase', () => {
     const { db } = createDatabase('migration-v3.db')
     const migration = MIGRATIONS.find((entry) => entry.version === 3)
     expect(migration?.name).toBe('chat_pins_and_permission_audit')
-    expect(db.schemaVersion).toBe(3)
+    expect(db.schemaVersion).toBeGreaterThanOrEqual(3)
 
     const columns = (
       db.connection.prepare('PRAGMA table_info(chat_sessions)').all() as Array<{
@@ -150,7 +150,7 @@ describe('AppDatabase', () => {
 
     const upgraded = new AppDatabase(filePath)
     openDatabases.push(upgraded)
-    expect(upgraded.schemaVersion).toBe(3)
+    expect(upgraded.schemaVersion).toBe(MIGRATIONS[MIGRATIONS.length - 1].version)
 
     const repository = new ChatRepository(upgraded.connection)
     const session = repository.findSession('legacy-session')
@@ -159,6 +159,38 @@ describe('AppDatabase', () => {
       pinned: false
     })
     expect(repository.listPermissionAudit('legacy-project')).toEqual([])
+  })
+
+  it('includes migration v4 for mcp_servers registry and upgrades v3 databases', () => {
+    tempRoot ??= mkdtempSync(path.join(os.tmpdir(), 'placewright-db-test-'))
+    const filePath = path.join(tempRoot, 'upgrade-v3.db')
+    const raw = new DatabaseSync(filePath)
+    try {
+      for (const migration of MIGRATIONS.filter((entry) => entry.version <= 3)) {
+        raw.exec(migration.sql)
+      }
+      raw.exec('PRAGMA user_version = 3')
+    } finally {
+      raw.close()
+    }
+
+    const upgraded = new AppDatabase(filePath)
+    openDatabases.push(upgraded)
+    expect(upgraded.schemaVersion).toBe(4)
+
+    const tables = (
+      upgraded.connection
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
+        .all() as Array<{ name: string }>
+    ).map((row) => row.name)
+    expect(tables).toContain('mcp_servers')
+
+    const indexes = (
+      upgraded.connection
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'index' ORDER BY name")
+        .all() as Array<{ name: string }>
+    ).map((row) => row.name)
+    expect(indexes).toContain('idx_mcp_servers_created')
   })
 })
 

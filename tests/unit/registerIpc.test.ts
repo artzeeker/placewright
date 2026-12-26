@@ -189,6 +189,14 @@ function createServices() {
       detectAll: vi.fn(),
       getProvider: vi.fn()
     },
+    mcpService: {
+      list: vi.fn(),
+      create: vi.fn(),
+      update: vi.fn(),
+      setEnabled: vi.fn(),
+      delete: vi.fn(),
+      probeServer: vi.fn()
+    },
     supervisor: {
       terminateAll: vi.fn(async () => undefined)
     },
@@ -1044,6 +1052,115 @@ describe('registerIpcHandlers', () => {
         error: SHUTTING_DOWN_ERROR
       })
       expect(await invoke(IPC_CHANNELS.updaterInstall)).toEqual({
+        ok: false,
+        error: SHUTTING_DOWN_ERROR
+      })
+    })
+  })
+
+  describe('mcp handlers', () => {
+    it('forwards CRUD, toggle, probe, picker, and respects shutdown guard', async () => {
+      const server = {
+        id: 'srv-1',
+        name: 'context7',
+        displayName: 'context7',
+        description: null,
+        transport: 'http',
+        builtIn: false,
+        required: false,
+        enabled: true,
+        status: 'ready',
+        statusMessage: null,
+        command: null,
+        resolvedCommand: null,
+        args: [],
+        env: [],
+        url: 'http://127.0.0.1:8080/mcp',
+        headers: [],
+        lastProbe: null,
+        createdAt: '2026-01-01T00:00:00.000Z',
+        updatedAt: '2026-01-01T00:00:00.000Z'
+      }
+      const probe = {
+        ok: true,
+        serverId: 'srv-1',
+        transport: 'http',
+        protocolVersion: '2025-06-18',
+        serverName: 'context7',
+        serverVersion: '1.0.0',
+        toolCount: 1,
+        tools: [{ name: 'search', description: null }],
+        error: null,
+        durationMs: 12,
+        checkedAt: '2026-01-01T00:00:00.000Z'
+      }
+      services.mcpService.list.mockResolvedValue([server])
+      services.mcpService.create.mockReturnValue(server)
+      services.mcpService.update.mockReturnValue(server)
+      services.mcpService.setEnabled.mockReturnValue({ ...server, enabled: false })
+      services.mcpService.probeServer.mockResolvedValue(probe)
+      electronMock.dialog.showOpenDialog.mockResolvedValue({
+        canceled: false,
+        filePaths: ['C:\\tools\\mcp.exe']
+      })
+
+      expect(await invoke(IPC_CHANNELS.mcpList, true)).toEqual({
+        ok: true,
+        value: [server]
+      })
+      expect(services.mcpService.list).toHaveBeenCalledWith(true)
+
+      const input = { name: 'context7', transport: 'http', url: 'http://127.0.0.1:8080/mcp' }
+      expect(await invoke(IPC_CHANNELS.mcpCreate, input)).toEqual({
+        ok: true,
+        value: server
+      })
+      expect(services.mcpService.create).toHaveBeenCalledWith(input)
+
+      expect(await invoke(IPC_CHANNELS.mcpUpdate, 'srv-1', input)).toEqual({
+        ok: true,
+        value: server
+      })
+      expect(services.mcpService.update).toHaveBeenCalledWith('srv-1', input)
+
+      expect((await invoke(IPC_CHANNELS.mcpSetEnabled, 'srv-1', 'yes')).ok).toBe(false)
+      expect(await invoke(IPC_CHANNELS.mcpSetEnabled, 'srv-1', false)).toEqual({
+        ok: true,
+        value: { ...server, enabled: false }
+      })
+      expect(services.mcpService.setEnabled).toHaveBeenCalledWith('srv-1', false)
+
+      expect(await invoke(IPC_CHANNELS.mcpProbe, 'srv-1')).toEqual({
+        ok: true,
+        value: probe
+      })
+      expect(services.mcpService.probeServer).toHaveBeenCalledWith('srv-1')
+
+      expect(await invoke(IPC_CHANNELS.mcpDelete, 'srv-1')).toEqual({
+        ok: true,
+        value: undefined
+      })
+      expect(services.mcpService.delete).toHaveBeenCalledWith('srv-1')
+
+      expect(await invoke(IPC_CHANNELS.mcpPickCommand)).toEqual({
+        ok: true,
+        value: 'C:\\tools\\mcp.exe'
+      })
+
+      services.isShuttingDown.mockReturnValue(true)
+      expect(await invoke(IPC_CHANNELS.mcpCreate, input)).toEqual({
+        ok: false,
+        error: SHUTTING_DOWN_ERROR
+      })
+      expect(await invoke(IPC_CHANNELS.mcpUpdate, 'srv-1', input)).toEqual({
+        ok: false,
+        error: SHUTTING_DOWN_ERROR
+      })
+      expect(await invoke(IPC_CHANNELS.mcpSetEnabled, 'srv-1', false)).toEqual({
+        ok: false,
+        error: SHUTTING_DOWN_ERROR
+      })
+      expect(await invoke(IPC_CHANNELS.mcpDelete, 'srv-1')).toEqual({
         ok: false,
         error: SHUTTING_DOWN_ERROR
       })

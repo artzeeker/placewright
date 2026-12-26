@@ -20,6 +20,7 @@ import { AppDatabase } from './database/database'
 import { ProjectRepository } from './database/projectRepository'
 import { SettingsRepository } from './database/settingsRepository'
 import { ChatRepository } from './database/chatRepository'
+import { McpRepository } from './database/mcpRepository'
 import { ProjectService } from './projects/projectService'
 import { SettingsService } from './settings/settingsService'
 import { AgentService } from './agents/agentService'
@@ -41,6 +42,7 @@ import { ToolchainUpdateService } from './setup/toolchainUpdateService'
 import { AiCommitService } from './git/aiCommitService'
 import { SceneSyncService } from './studio/sceneSyncService'
 import { AutoUpdateService } from './updater/autoUpdateService'
+import { McpService } from './mcp/mcpService'
 
 interface Runtime {
   database: AppDatabase
@@ -148,15 +150,31 @@ function initializeRuntime(): Runtime {
   const projectRepository = new ProjectRepository(database.connection)
   const settingsRepository = new SettingsRepository(database.connection)
   const chatRepository = new ChatRepository(database.connection)
+  const mcpRepository = new McpRepository(database.connection)
   const projectService = new ProjectService(projectRepository)
   const settingsService = new SettingsService(settingsRepository)
   const agentService = new AgentService()
   const supervisor = new ProcessSupervisor()
+  const studioService = new StudioService({
+    projectService,
+    supervisor,
+    appVersion: app.getVersion(),
+    logger
+  })
+  const mcpService = new McpService({
+    repository: mcpRepository,
+    getStudioSnapshot: (refresh) =>
+      studioService.getInstallationSnapshot(refresh),
+    supervisor,
+    logger,
+    appVersion: app.getVersion()
+  })
   const chatService = new ChatService({
     repository: chatRepository,
     projectService,
     settingsService,
     agents: agentService,
+    mcpService,
     supervisor,
     logger,
     appVersion: app.getVersion(),
@@ -210,12 +228,6 @@ function initializeRuntime(): Runtime {
         }
       }
     }
-  })
-  const studioService = new StudioService({
-    projectService,
-    supervisor,
-    appVersion: app.getVersion(),
-    logger
   })
   const projectEnvironmentService = new ProjectEnvironmentService({
     projectService,
@@ -325,6 +337,7 @@ function initializeRuntime(): Runtime {
     projectService,
     settingsService,
     agentService,
+    mcpService,
     supervisor,
     logger,
     defaultProbeCwd: userDataPath,

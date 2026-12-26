@@ -14,6 +14,7 @@ import type {
   AppInfo,
   AppUpdateStatus,
   IpcResult,
+  McpServerView,
   Project,
   Settings
 } from '@shared/contracts'
@@ -64,6 +65,7 @@ export default function App() {
   const [activeAgentId, setActiveAgentId] = useState<AgentId>(AGENT_IDS.deepseekHarness)
   const [appInfo, setAppInfo] = useState<AppInfo | null>(null)
   const [updateStatus, setUpdateStatus] = useState<AppUpdateStatus | null>(null)
+  const [mcpServers, setMcpServers] = useState<McpServerView[]>([])
   const [dismissedUpdateVersion, setDismissedUpdateVersion] = useState<string | null>(null)
   const [activeProjectId, setActiveProjectId] = useState('')
   const [overrideInput, setOverrideInput] = useState('')
@@ -113,15 +115,13 @@ export default function App() {
           settingsResult,
           agentsResult,
           infoResult,
-          setupStateResult,
-          updateResult
+          setupStateResult
         ] = await Promise.all([
           window.placewright.projects.list(),
           window.placewright.settings.get(),
           window.placewright.agent.list(),
           window.placewright.app.info(),
-          window.placewright.setup.getState(),
-          window.placewright.updater.getStatus().catch(() => null)
+          window.placewright.setup.getState()
         ])
 
         if (cancelled) {
@@ -168,10 +168,6 @@ export default function App() {
         } else {
           setError((current) => current ?? infoResult.error)
         }
-
-        if (updateResult && updateResult.ok) {
-          setUpdateStatus(updateResult.value)
-        }
       } catch (caught) {
         if (!cancelled) {
           setError(toMessage(caught))
@@ -183,6 +179,29 @@ export default function App() {
       }
     })()
 
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  useEffect(() => {
+    let cancelled = false
+    void window.placewright.updater
+      .getStatus()
+      .then((result) => {
+        if (!cancelled && result.ok) {
+          setUpdateStatus(result.value)
+        }
+      })
+      .catch(() => undefined)
+    void window.placewright.mcp
+      .list(false)
+      .then((result) => {
+        if (!cancelled && result.ok) {
+          setMcpServers(result.value)
+        }
+      })
+      .catch(() => undefined)
     return () => {
       cancelled = true
     }
@@ -438,6 +457,14 @@ export default function App() {
     }
     setProjects(result.value)
     return result.value
+  }, [])
+
+  const refreshMcpServers = useCallback(async (refresh = false): Promise<void> => {
+    const result = await window.placewright.mcp.list(refresh)
+    if (!result.ok) {
+      throw new Error(result.error)
+    }
+    setMcpServers(result.value)
   }, [])
 
   async function handleAddProject(): Promise<void> {
@@ -888,6 +915,7 @@ export default function App() {
         if (detected.ok) {
           setAgents(detected.value)
         }
+        await refreshMcpServers(true).catch(() => undefined)
       } catch (caught) {
         setError(toMessage(caught))
       }
@@ -905,7 +933,7 @@ export default function App() {
       }
       setView('projects')
     },
-    [loadProjects]
+    [loadProjects, refreshMcpServers]
   )
 
   const refreshActiveEnvironment = useCallback((): void => {
@@ -1167,6 +1195,7 @@ export default function App() {
               agents={agents}
               activeAgentId={activeAgentId}
               onSelectAgent={(agentId) => void handleSelectAgent(agentId)}
+              mcpServers={mcpServers}
               onGoProjects={() => void handleNavigate('projects')}
               onGoSettings={() => void handleNavigate('settings')}
               onOpenCodeFile={handleOpenCodeFile}
@@ -1209,6 +1238,8 @@ export default function App() {
               onCheckForUpdates={() => void handleCheckForUpdates()}
               onDownloadUpdate={() => void handleDownloadUpdate()}
               onInstallUpdate={() => void handleInstallUpdate()}
+              mcpServers={mcpServers}
+              onRefreshMcp={refreshMcpServers}
               onOpenSetupWizard={handleOpenSetupWizard}
             />
           </ErrorBoundary>

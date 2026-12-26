@@ -31,7 +31,7 @@ import { DeepSeekHarnessDetector } from '../../src/main/agents/deepseekHarnessDe
 import { AgentService, type AgentDetectorLike } from '../../src/main/agents/agentService'
 import { ProcessSupervisor } from '../../src/main/process/processSupervisor'
 import { Logger } from '../../src/main/logging/logger'
-import { ChatService } from '../../src/main/chat/chatService'
+import { ChatService, type ChatServiceDeps } from '../../src/main/chat/chatService'
 
 const mockScript = fileURLToPath(new URL('../fixtures/mock-acp-agent.mjs', import.meta.url))
 
@@ -113,6 +113,7 @@ describe('ChatService', () => {
       cancelGraceMs?: number
       shutdownTimeoutMs?: number
       onNotify?: (notification: { title: string; body: string }) => void
+      mcpService?: ChatServiceDeps['mcpService']
     } = {}
   ): ChatService {
     return new ChatService({
@@ -120,6 +121,7 @@ describe('ChatService', () => {
       projectService,
       settingsService,
       agents: serviceAgents,
+      mcpService: options.mcpService,
       supervisor,
       logger: new Logger(),
       appVersion: '0.1.0',
@@ -1866,6 +1868,87 @@ process.stdin.on('data', (chunk) => {
       )
     }, 'second notification-free turn')
     expect(notifications).toEqual([])
+  })
+
+  it('injects shared MCP servers into both DeepSeek Harness and omp sessions', async () => {
+    const ompAgents = new AgentService({
+      detectors: {
+        [AGENT_IDS.deepseekHarness]: new DeepSeekHarnessDetector({
+          versionProbe: async () => '1.2.3'
+        }),
+        [AGENT_IDS.omp]: {
+          detect: async () => ({
+            id: AGENT_IDS.omp,
+            name: 'omp',
+            status: 'ready',
+            source: 'override',
+            commandPath: launcher,
+            version: '1.2.3',
+            message: null,
+            checkedAt: new Date().toISOString()
+          })
+        }
+      }
+    })
+    const fakeMcpService = {
+      resolveForAgent: async () => ({
+        servers: [
+          {
+            name: 'roblox-studio',
+            command: 'C:\\Roblox\\StudioMCP.exe',
+            args: ['--stdio'],
+            env: []
+          },
+          {
+            type: 'http' as const,
+            name: 'custom-http',
+            url: 'http://127.0.0.1:9999/mcp',
+            headers: []
+          }
+        ],
+        activeNames: ['roblox-studio', 'custom-http'],
+        skipped: []
+      })
+    }
+    const mcpChatService = createChatService(events, ompAgents, {
+      mcpService: fakeMcpService
+    })
+
+    try {
+      settingsService.setActiveAgentId(AGENT_IDS.deepseekHarness)
+      const dshSession = mcpChatService.createSession(projectId)
+      await mcpChatService.sendMessage(dshSession.id, 'echo-mcp')
+      await waitFor(() => {
+        const detail = mcpChatService.getSession(dshSession.id)
+        return (
+          detail.state === 'ready' &&
+          detail.parts.some((part) => part.kind === 'agent_message')
+        )
+      }, 'dsh echo-mcp reply')
+      const dshReply = mcpChatService
+        .getSession(dshSession.id)
+        .parts.find((part) => part.kind === 'agent_message')
+      expect(dshReply && 'text' in dshReply ? dshReply.text : '').toContain('roblox-studio')
+      expect(dshReply && 'text' in dshReply ? dshReply.text : '').toContain('custom-http')
+
+      settingsService.setActiveAgentId(AGENT_IDS.omp)
+      const ompSession = mcpChatService.createSession(projectId)
+      await mcpChatService.sendMessage(ompSession.id, 'echo-mcp')
+      await waitFor(() => {
+        const detail = mcpChatService.getSession(ompSession.id)
+        return (
+          detail.state === 'ready' &&
+          detail.parts.some((part) => part.kind === 'agent_message')
+        )
+      }, 'omp echo-mcp reply')
+      const ompReply = mcpChatService
+        .getSession(ompSession.id)
+        .parts.find((part) => part.kind === 'agent_message')
+      expect(ompReply && 'text' in ompReply ? ompReply.text : '').toContain('roblox-studio')
+      expect(ompReply && 'text' in ompReply ? ompReply.text : '').toContain('custom-http')
+    } finally {
+      await mcpChatService.shutdown()
+    }
   })
 
   it('rejects mutating calls once shutdown starts', async () => {

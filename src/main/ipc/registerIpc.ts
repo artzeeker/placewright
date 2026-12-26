@@ -34,6 +34,9 @@ import {
   type GitStatusResult,
   type GitWorkingTreeDiff,
   type MachineEnvironmentStatus,
+  type McpProbeResult,
+  type McpServerInput,
+  type McpServerView,
   type OnboardingState,
   type PermissionAuditEntry,
   type ProjectChangesEntry,
@@ -98,6 +101,7 @@ import type { ToolchainUpdateService } from '../setup/toolchainUpdateService'
 import type { AiCommitService } from '../git/aiCommitService'
 import type { SceneSyncService } from '../studio/sceneSyncService'
 import type { AutoUpdateService } from '../updater/autoUpdateService'
+import type { McpService } from '../mcp/mcpService'
 import {
   detectRojoPlugin,
   getDefaultProjectsDir,
@@ -129,6 +133,7 @@ export interface IpcServices {
   aiCommitService?: AiCommitService
   sceneSyncService?: SceneSyncService
   autoUpdateService?: AutoUpdateService
+  mcpService?: McpService
   toolchainService?: ToolchainService
   fileWatcher?: ProjectFileWatcher
   setUnsavedChanges?: (dirty: boolean) => void
@@ -724,6 +729,101 @@ export function registerIpcHandlers(services: IpcServices): void {
       })
     }
   )
+
+  handle<McpServerView[]>(services, IPC_CHANNELS.mcpList, (refresh) => {
+    if (!services.mcpService) {
+      throw new Error('MCP service is not available.')
+    }
+    return services.mcpService.list(refresh === true)
+  })
+
+  handle<McpServerView>(
+    services,
+    IPC_CHANNELS.mcpCreate,
+    (input) => {
+      if (!services.mcpService) {
+        throw new Error('MCP service is not available.')
+      }
+      return services.mcpService.create(input as McpServerInput)
+    },
+    { mutating: true }
+  )
+
+  handle<McpServerView>(
+    services,
+    IPC_CHANNELS.mcpUpdate,
+    (id, input) => {
+      if (!services.mcpService) {
+        throw new Error('MCP service is not available.')
+      }
+      return services.mcpService.update(
+        requireString(id, 'MCP server id'),
+        input as McpServerInput
+      )
+    },
+    { mutating: true }
+  )
+
+  handle<McpServerView>(
+    services,
+    IPC_CHANNELS.mcpSetEnabled,
+    (id, enabled) => {
+      if (!services.mcpService) {
+        throw new Error('MCP service is not available.')
+      }
+      if (typeof enabled !== 'boolean') {
+        throw new Error('Enabled must be a boolean.')
+      }
+      return services.mcpService.setEnabled(
+        requireString(id, 'MCP server id'),
+        enabled
+      )
+    },
+    { mutating: true }
+  )
+
+  handle<void>(
+    services,
+    IPC_CHANNELS.mcpDelete,
+    (id) => {
+      if (!services.mcpService) {
+        throw new Error('MCP service is not available.')
+      }
+      services.mcpService.delete(requireString(id, 'MCP server id'))
+    },
+    { mutating: true }
+  )
+
+  handle<McpProbeResult>(services, IPC_CHANNELS.mcpProbe, (id) => {
+    if (!services.mcpService) {
+      throw new Error('MCP service is not available.')
+    }
+    return services.mcpService.probeServer(requireString(id, 'MCP server id'))
+  })
+
+  handle<string | null>(services, IPC_CHANNELS.mcpPickCommand, async () => {
+    const options: Electron.OpenDialogOptions = {
+      title: 'Select MCP server executable',
+      buttonLabel: 'Use executable',
+      properties: ['openFile'],
+      ...(process.platform === 'win32'
+        ? {
+            filters: [
+              { name: 'Executables', extensions: ['exe', 'cmd', 'bat'] },
+              { name: 'All files', extensions: ['*'] }
+            ]
+          }
+        : {})
+    }
+    const parent = BrowserWindow.getFocusedWindow()
+    const result = parent
+      ? await dialog.showOpenDialog(parent, options)
+      : await dialog.showOpenDialog(options)
+    if (result.canceled || result.filePaths.length === 0) {
+      return null
+    }
+    return result.filePaths[0] ?? null
+  })
 
   handle<ProjectFileTree>(services, IPC_CHANNELS.filesList, (projectId) => {
     return services.filesService.list(requireString(projectId, 'Project id'))

@@ -9,10 +9,11 @@ import type {
   ChatSessionState,
   ChatSessionSummary,
   ChatSessionUsage,
+  McpServerView,
   PermissionAuditEntry,
   Project
 } from '@shared/contracts'
-import { agentDisplayName, isAgentId } from '@shared/contracts'
+import { agentDisplayName, BUILTIN_ROBLOX_MCP_ID, isAgentId } from '@shared/contracts'
 import { ChatComposer, getChatDraft } from './ChatComposer'
 import type { DraftOverride } from './ChatComposer'
 import { ChatTimeline } from './ChatTimeline'
@@ -29,6 +30,7 @@ interface ChatViewProps {
   agent: AgentDetection | null
   agents: AgentDetection[]
   activeAgentId: AgentId
+  mcpServers?: McpServerView[]
   onSelectAgent: (agentId: AgentId) => void
   onGoProjects: () => void
   onGoSettings: () => void
@@ -309,6 +311,7 @@ export function ChatView({
   agent,
   agents,
   activeAgentId,
+  mcpServers = [],
   onSelectAgent,
   onGoProjects,
   onGoSettings,
@@ -867,6 +870,20 @@ export function ChatView({
     : activeAgentName
   const agentOptions = agents.length > 0 ? agents : agent ? [agent] : []
   const guidanceBadge = !guidanceLoaded ? '…' : guidance ? 'AGENTS.md' : 'No AGENTS.md'
+  const robloxMcp = mcpServers.find((server) => server.id === BUILTIN_ROBLOX_MCP_ID) ?? null
+  const activeReadyMcp = mcpServers.filter(
+    (server) => server.enabled && server.status === 'ready'
+  )
+  const robloxMcpMissing = Boolean(robloxMcp && robloxMcp.status !== 'ready')
+  const mcpBadgeText = robloxMcpMissing
+    ? 'Roblox MCP missing'
+    : `${activeReadyMcp.length} active`
+  const mcpTitle = robloxMcpMissing
+    ? (robloxMcp?.statusMessage ??
+      'Roblox Studio MCP is required. Open Agent & Settings to configure it.')
+    : activeReadyMcp.length > 0
+      ? `Shared MCP servers: ${activeReadyMcp.map((server) => server.name).join(', ')}`
+      : 'No active MCP servers. Open Agent & Settings to configure MCP.'
   const visibleSessions = useMemo(() => {
     const query = sessionFilter.trim().toLowerCase()
     const sorted = sortSessions(sessions)
@@ -1742,6 +1759,30 @@ export function ChatView({
               </span>
             </button>
           ) : null}
+          <button
+            type="button"
+            className={`btn btn--secondary btn--small chat-guidance-toggle ${
+              !robloxMcpMissing && activeReadyMcp.length > 0 ? 'has-guidance' : ''
+            }`}
+            data-testid="chat-mcp-indicator"
+            aria-label={`MCP servers: ${mcpBadgeText}`}
+            title={mcpTitle}
+            onClick={onGoSettings}
+          >
+            <Icon name="plug" size={15} />
+            <span>MCP</span>
+            <span
+              className={`chat-guidance-toggle__badge ${
+                robloxMcpMissing
+                  ? 'is-warning'
+                  : activeReadyMcp.length > 0
+                    ? 'is-present'
+                    : ''
+              }`}
+            >
+              {mcpBadgeText}
+            </span>
+          </button>
           {activeProject && activeProject.exists ? (
             <button
               type="button"

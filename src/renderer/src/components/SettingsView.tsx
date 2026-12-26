@@ -7,10 +7,12 @@ import {
   type AgentId,
   type AppInfo,
   type AppUpdateStatus,
+  type McpServerView,
   type Project,
   type Settings
 } from '@shared/contracts'
 import { Icon } from './Icon'
+import { McpServersSection } from './McpServersSection'
 import { StatusPill } from './StatusPill'
 import {
   agentSourceLabel,
@@ -41,6 +43,8 @@ interface SettingsViewProps {
   onCheckForUpdates?: () => void
   onDownloadUpdate?: () => void
   onInstallUpdate?: () => void
+  mcpServers?: McpServerView[]
+  onRefreshMcp?: (refresh?: boolean) => Promise<void>
   onOpenSetupWizard?: () => void
 }
 
@@ -91,6 +95,8 @@ export function SettingsView({
   onCheckForUpdates,
   onDownloadUpdate,
   onInstallUpdate,
+  mcpServers = [],
+  onRefreshMcp,
   onOpenSetupWizard
 }: SettingsViewProps) {
   const refreshing = busyAction === 'agent-refresh'
@@ -526,6 +532,18 @@ export function SettingsView({
             prompt is sent.
           </p>
         </section>
+
+        <McpServersSection
+          servers={mcpServers}
+          busyAction={busyAction}
+          onRefresh={async (refresh) => {
+            await onRefreshMcp?.(refresh)
+          }}
+          onServersChanged={async () => {
+            await onRefreshMcp?.(false)
+          }}
+          onOpenSetupWizard={onOpenSetupWizard}
+        />
 
         <section
           className="card settings-card settings-card--wide"

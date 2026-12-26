@@ -7,6 +7,7 @@ let activeCancelledPrompt = null
 const pendingRequests = new Map()
 const isOmp = process.argv.includes('acp') && !process.argv.includes('--profile')
 let authenticated = !isOmp
+let lastSessionMcpServers = []
 
 if (process.argv.includes('--version')) {
   console.log('1.2.3')
@@ -28,6 +29,19 @@ function sendUpdate(sessionId, update) {
 async function handlePrompt(message) {
   const { sessionId, prompt } = message.params
   const text = prompt?.[0]?.text ?? ''
+
+  if (text.startsWith('echo-mcp')) {
+    sendUpdate(sessionId, {
+      sessionUpdate: 'agent_message_chunk',
+      content: { type: 'text', text: JSON.stringify(lastSessionMcpServers) }
+    })
+    send({
+      jsonrpc: '2.0',
+      id: message.id,
+      result: { stopReason: 'end_turn' }
+    })
+    return
+  }
 
   if (text.startsWith('fail-auth')) {
     send({
@@ -236,6 +250,9 @@ async function handleMessage(message) {
   }
 
   if (message.method === 'session/new') {
+    lastSessionMcpServers = Array.isArray(message.params?.mcpServers)
+      ? message.params.mcpServers
+      : []
     send({
       jsonrpc: '2.0',
       id: message.id,
@@ -251,6 +268,18 @@ async function handleMessage(message) {
           }
         ]
       }
+    })
+    return
+  }
+
+  if (message.method === 'session/load' || message.method === 'session/resume') {
+    lastSessionMcpServers = Array.isArray(message.params?.mcpServers)
+      ? message.params.mcpServers
+      : []
+    send({
+      jsonrpc: '2.0',
+      id: message.id,
+      result: { configOptions: [] }
     })
     return
   }

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { lstat, readFile } from 'node:fs/promises'
 import path from 'node:path'
 import type {
+  AgentCapabilities,
   PromptResponse,
   RequestPermissionRequest,
   RequestPermissionResponse,
@@ -45,6 +46,7 @@ import type { ProcessSupervisor } from '../process/processSupervisor'
 import type { Logger } from '../logging/logger'
 import { redactText } from '../logging/logger'
 import { AcpClient } from '../acp/acpClient'
+import type { ResolvedMcpBundle } from '../mcp/mcpService'
 import {
   ChangeTracker,
   type BaselineSnapshot,
@@ -56,6 +58,11 @@ export interface ChatServiceDeps {
   projectService: ProjectService
   settingsService: SettingsService
   agents: AgentService
+  mcpService?: {
+    resolveForAgent(
+      capabilities?: AgentCapabilities | null
+    ): Promise<ResolvedMcpBundle>
+  }
   supervisor: ProcessSupervisor
   logger: Logger
   emitEvent: (event: ChatEvent) => void
@@ -1362,6 +1369,23 @@ export class ChatService {
         assertStillActive()
       }
 
+      const mcpBundle = this.deps.mcpService
+        ? await this.deps.mcpService.resolveForAgent(initialize.agentCapabilities)
+        : { servers: [], activeNames: [], skipped: [] }
+      assertStillActive()
+      if (mcpBundle.activeNames.length > 0 || mcpBundle.skipped.length > 0) {
+        this.deps.logger.info('Resolved shared MCP servers for ACP session', {
+          sessionId: runtime.record.id,
+          agentId,
+          active: mcpBundle.activeNames,
+          skipped: mcpBundle.skipped.map((entry) => ({
+            name: entry.name,
+            required: entry.required,
+            reason: entry.reason
+          }))
+        })
+      }
+
       const resumeSessionId = options.resumeSessionId ?? null
       let sessionId: string | null = null
       let initialConfigOptions: ChatConfigOptionView[] | null = null
@@ -1373,9 +1397,14 @@ export class ChatService {
           | undefined
         if (capabilities?.loadSession) {
           try {
-            const loaded = await client.loadSession(resumeSessionId, projectPath, [], {
-              timeoutMs: SESSION_RESTORE_TIMEOUT_MS
-            })
+            const loaded = await client.loadSession(
+              resumeSessionId,
+              projectPath,
+              mcpBundle.servers,
+              {
+                timeoutMs: SESSION_RESTORE_TIMEOUT_MS
+              }
+            )
             assertStillActive()
             initialConfigOptions = mapConfigOptions(loaded.configOptions)
             sessionId = resumeSessionId
@@ -1392,7 +1421,7 @@ export class ChatService {
             const resumed = await client.resumeSession(
               resumeSessionId,
               projectPath,
-              [],
+              mcpBundle.servers,
               {
                 timeoutMs: SESSION_RESTORE_TIMEOUT_MS
               }
@@ -1412,7 +1441,11 @@ export class ChatService {
       }
 
       if (!sessionId) {
-        const session = await client.createSession(projectPath, [], { timeoutMs: 20_000 })
+        const session = await client.createSession(
+          projectPath,
+          mcpBundle.servers,
+          { timeoutMs: 20_000 }
+        )
         assertStillActive()
         initialConfigOptions = mapConfigOptions(session.configOptions)
         sessionId = session.sessionId
