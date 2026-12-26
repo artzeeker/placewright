@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { readdir as readdirAsync, stat as statAsync } from 'node:fs/promises'
 import http from 'node:http'
 import net from 'node:net'
@@ -647,10 +647,18 @@ export function isPathWithinApprovedDirectories(
 ): boolean {
   if (!targetPath || directories.length === 0) return false
   const normalize = (p: string): string => {
+    let candidate = p
+    if (platform === process.platform) {
+      try {
+        candidate = realpathSync.native(candidate)
+      } catch {
+        // Keep the original path if it does not exist yet on disk.
+      }
+    }
     const resolved =
       platform === 'win32'
-        ? path.win32.resolve(p).replace(/[\\/]+$/, '').toLowerCase()
-        : path.posix.resolve(p).replace(/\/+$/, '')
+        ? path.win32.resolve(candidate).replace(/[\\/]+$/, '').toLowerCase()
+        : path.posix.resolve(candidate).replace(/\/+$/, '')
     return resolved
   }
   const sep = platform === 'win32' ? '\\' : '/'

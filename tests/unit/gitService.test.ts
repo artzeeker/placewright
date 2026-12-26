@@ -435,7 +435,7 @@ describe('GitService', () => {
     const bareDir = path.join(tempRoot, 'origin.git')
     mkdirSync(bareDir)
     const barePath = path.join(bareDir, 'repo.git')
-    rawGit(tempRoot, ['init', '--bare', barePath])
+    rawGit(tempRoot, ['init', '--bare', '-b', 'main', barePath])
     expect(existsSync(barePath)).toBe(true)
 
     await service.addRemote(projectId, 'origin', barePath)
@@ -524,7 +524,7 @@ describe('GitService', () => {
     writeProjectFile('app.txt', 'v1\n')
     commitAll('Initial')
     const barePath = path.join(tempRoot, 'github-local.git')
-    rawGit(tempRoot, ['init', '--bare', barePath])
+    rawGit(tempRoot, ['init', '--bare', '-b', 'main', barePath])
     rawGit(projectDir, [
       'config',
       `url.${barePath.replace(/\\/g, '/')}.pushInsteadOf`,
@@ -955,7 +955,7 @@ describe('GitService', () => {
     writeProjectFile('app.txt', 'v1\n')
     commitAll('Initial')
     const barePath = path.join(tempRoot, 'github-validate.git')
-    rawGit(tempRoot, ['init', '--bare', barePath])
+    rawGit(tempRoot, ['init', '--bare', '-b', 'main', barePath])
     rawGit(projectDir, [
       'config',
       `url.${barePath.replace(/\\/g, '/')}.pushInsteadOf`,
@@ -1219,7 +1219,7 @@ describe('GitService', () => {
     createRepo()
     writeProjectFile('change.txt', 'change\n')
     const barePath = path.join(tempRoot, 'queue-origin.git')
-    rawGit(tempRoot, ['init', '--bare', barePath])
+    rawGit(tempRoot, ['init', '--bare', '-b', 'main', barePath])
     rawGit(projectDir, ['remote', 'add', 'origin', barePath])
 
     const logPath = path.join(tempRoot, 'fake-git.log')

@@ -252,7 +252,17 @@ function handle(message) {
         const files = Array.isArray(args.files) ? args.files : []
         const approvedDir = process.env.FAKE_STUDIO_APPROVED_DIR ?? ''
         const filePath = files[0]?.path ?? ''
-        if (!approvedDir || !String(filePath).toLowerCase().startsWith(approvedDir.toLowerCase())) {
+        const canon = (p) => {
+          try {
+            return fs.realpathSync.native(p)
+          } catch {
+            return p
+          }
+        }
+        if (
+          !approvedDir ||
+          !String(canon(filePath)).toLowerCase().startsWith(String(canon(approvedDir)).toLowerCase())
+        ) {
           toolError(message.id, 'File path is not inside an approved upload directory.')
           return
         }
