@@ -90,7 +90,7 @@ if (args.includes('--version')) {
     console.error('stylua failed to start')
     process.exit(1)
   }
-  const versions = { rokit: 'rokit 1.2.0', rojo: 'Rojo 7.7.1' }
+  const versions = { rokit: 'rokit 1.2.0', rojo: 'Rojo 7.7.1', lune: 'lune 0.11.2' }
   console.log(versions[tool] ?? tool + ' 1.0.0')
   process.exit(0)
 }
@@ -116,6 +116,7 @@ process.exit(1)
   writeCommandWrapper(fakeBin, 'rokit', toolScript, ['rokit'])
   writeCommandWrapper(fakeBin, 'rojo', toolScript, ['rojo'])
   writeCommandWrapper(fakeBin, 'stylua', toolScript, ['stylua'])
+  writeCommandWrapper(fakeBin, 'lune', toolScript, ['lune'])
 
   return {
     tempRoot,

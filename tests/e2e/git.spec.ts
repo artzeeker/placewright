@@ -283,7 +283,7 @@ test('adds a remote, pushes, fetches, pulls fast-forward, and removes a remote w
   try {
     const barePath = path.join(fixture.tempRoot, 'origin.git')
     mkdirSync(barePath)
-    rawGit(barePath, ['init', '--bare'])
+    rawGit(barePath, ['init', '--bare', '-b', 'main'])
     seedCommit(fixture.projectDir, 'Initial commit')
 
     ;({ app, page } = await launchApp(fixture.userDataDir))
@@ -433,7 +433,7 @@ test('publishes a repository and creates a pull request through GitHub CLI with 
     mkdirSync(fakeBin, { recursive: true })
     const barePath = path.join(fixture.tempRoot, 'fake-github.git')
     mkdirSync(barePath)
-    rawGit(barePath, ['init', '--bare'])
+    rawGit(barePath, ['init', '--bare', '-b', 'main'])
     const logPath = path.join(fixture.tempRoot, 'fake-gh.log')
     const ghScript = path.join(fakeBin, 'fake-gh.mjs')
     writeFileSync(

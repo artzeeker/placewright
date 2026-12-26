@@ -298,7 +298,7 @@ test('reviews agent changes side by side and accepts or reverts from the Review 
     await expect(page.getByTestId('chat-timeline').getByText('Files updated.')).toBeVisible({
       timeout: 15_000
     })
-    await expect(page.locator('.chat-panel__sub .pill')).toHaveText('Ready', {
+    await expect(page.locator('.chat-panel__sub .pill').first()).toHaveText('Ready', {
       timeout: 15_000
     })
 
