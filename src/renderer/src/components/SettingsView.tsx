@@ -6,6 +6,7 @@ import {
   type AgentDetection,
   type AgentId,
   type AppInfo,
+  type AppUpdateStatus,
   type Project,
   type Settings
 } from '@shared/contracts'
@@ -35,7 +36,37 @@ interface SettingsViewProps {
   onRefreshAgent: () => void
   onProbe: () => void
   onSetDesktopNotifications?: (enabled: boolean) => void
+  updateStatus?: AppUpdateStatus | null
+  onSetAutoCheckUpdates?: (enabled: boolean) => void
+  onCheckForUpdates?: () => void
+  onDownloadUpdate?: () => void
+  onInstallUpdate?: () => void
   onOpenSetupWizard?: () => void
+}
+
+function updatePhaseMeta(phase: AppUpdateStatus['phase'] | undefined): {
+  label: string
+  tone: 'neutral' | 'accent' | 'success' | 'warning' | 'danger'
+} {
+  switch (phase) {
+    case 'checking':
+      return { label: 'Checking…', tone: 'neutral' }
+    case 'available':
+      return { label: 'Update available', tone: 'accent' }
+    case 'not-available':
+      return { label: 'Up to date', tone: 'success' }
+    case 'downloading':
+      return { label: 'Downloading', tone: 'accent' }
+    case 'downloaded':
+      return { label: 'Ready to install', tone: 'success' }
+    case 'error':
+      return { label: 'Error', tone: 'danger' }
+    case 'disabled':
+      return { label: 'Unavailable', tone: 'warning' }
+    case 'idle':
+    default:
+      return { label: 'Idle', tone: 'neutral' }
+  }
 }
 
 export function SettingsView({
@@ -55,6 +86,11 @@ export function SettingsView({
   onRefreshAgent,
   onProbe,
   onSetDesktopNotifications,
+  updateStatus,
+  onSetAutoCheckUpdates,
+  onCheckForUpdates,
+  onDownloadUpdate,
+  onInstallUpdate,
   onOpenSetupWizard
 }: SettingsViewProps) {
   const refreshing = busyAction === 'agent-refresh'
@@ -70,6 +106,17 @@ export function SettingsView({
   const activeAgentName = activeAgent?.name ?? activeProviderInfo.name
   const notificationsEnabled = settings?.desktopNotifications ?? false
   const notificationsDisabled = !settings || busyAction !== null
+  const autoCheckUpdatesEnabled =
+    settings?.autoCheckUpdates ?? updateStatus?.autoCheckEnabled ?? true
+  const autoCheckToggleDisabled = !settings || busyAction !== null
+  const updateSupported = updateStatus?.supported ?? false
+  const updatePhase = updateStatus?.phase
+  const updateBadge = updatePhaseMeta(updatePhase)
+  const checkUpdatesDisabled =
+    !updateSupported ||
+    updatePhase === 'checking' ||
+    updatePhase === 'downloading' ||
+    busyAction !== null
   const [browsing, setBrowsing] = useState(false)
   const [browseError, setBrowseError] = useState<string | null>(null)
   const [defaultProjectsDir, setDefaultProjectsDir] = useState('')
@@ -549,6 +596,156 @@ export function SettingsView({
               <Icon name="folder" size={15} />
               {pickingDefaultDir ? 'Choosing…' : 'Browse…'}
             </button>
+          </div>
+        </section>
+
+        <section
+          className="card settings-card settings-card--wide"
+          data-testid="updates-card"
+        >
+          <div className="settings-card__head">
+            <div className="settings-card__icon" aria-hidden="true">
+              <Icon name="arrowDown" size={20} />
+            </div>
+            <div className="settings-card__titles">
+              <h2>Updates</h2>
+              <p>Keep Placewright up to date from GitHub Releases.</p>
+            </div>
+            <StatusPill tone={updateBadge.tone} dot>
+              {updateBadge.label}
+            </StatusPill>
+          </div>
+
+          <div className="notification-toggle-row">
+            <div className="notification-toggle-row__text">
+              <label htmlFor="auto-check-updates-toggle">Automatically check for updates</label>
+              <p id="auto-check-updates-help" className="field-hint">
+                Check GitHub Releases shortly after startup and every few hours. Updates download
+                only when you choose to install them.
+              </p>
+            </div>
+            <label className="quiet-switch">
+              <input
+                id="auto-check-updates-toggle"
+                className="quiet-switch__input"
+                type="checkbox"
+                aria-label="Automatically check for updates"
+                aria-describedby="auto-check-updates-help"
+                checked={autoCheckUpdatesEnabled}
+                onChange={(event) => onSetAutoCheckUpdates?.(event.target.checked)}
+                disabled={autoCheckToggleDisabled}
+              />
+              <span className="quiet-switch__track" aria-hidden="true">
+                <span className="quiet-switch__thumb" />
+              </span>
+            </label>
+          </div>
+
+          <dl className="detail-grid detail-grid--three update-card__details">
+            <div>
+              <dt>Current version</dt>
+              <dd>{updateStatus?.currentVersion ?? appInfo?.version ?? '—'}</dd>
+            </div>
+            <div>
+              <dt>Latest found</dt>
+              <dd>
+                {updateStatus?.availableVersion
+                  ? `v${updateStatus.availableVersion}`
+                  : updatePhase === 'not-available'
+                    ? 'Up to date'
+                    : '—'}
+              </dd>
+            </div>
+            <div>
+              <dt>Last checked</dt>
+              <dd>
+                {updateStatus?.checkedAt
+                  ? new Date(updateStatus.checkedAt).toLocaleString()
+                  : '—'}
+              </dd>
+            </div>
+          </dl>
+
+          {updatePhase === 'downloading' ? (
+            <div className="update-card__progress-block">
+              <div className="update-card__progress-meta">
+                <span>
+                  Downloading
+                  {updateStatus?.availableVersion
+                    ? ` v${updateStatus.availableVersion}`
+                    : ' update'}
+                  …
+                </span>
+                <span>{updateStatus?.downloadPercent ?? 0}%</span>
+              </div>
+              <div className="update-card__progress" aria-hidden="true">
+                <div
+                  className="update-card__progress-fill"
+                  style={{ width: `${updateStatus?.downloadPercent ?? 0}%` }}
+                />
+              </div>
+            </div>
+          ) : null}
+
+          {!updateSupported && updateStatus?.reason ? (
+            <div className="notice notice--warning update-card__notice">
+              <Icon name="info" size={16} />
+              <span>{updateStatus.reason}</span>
+            </div>
+          ) : null}
+
+          {updatePhase === 'error' && updateStatus?.error ? (
+            <div className="notice notice--danger update-card__notice" role="alert">
+              <Icon name="alert" size={16} />
+              <span>{updateStatus.error}</span>
+            </div>
+          ) : null}
+
+          {updateStatus?.releaseNotes ? (
+            <div className="update-card__notes">
+              <span className="capability-block__label">Release notes</span>
+              <pre>{updateStatus.releaseNotes}</pre>
+            </div>
+          ) : null}
+
+          <div className="update-card__actions">
+            <button
+              type="button"
+              className="btn btn--secondary"
+              disabled={checkUpdatesDisabled}
+              onClick={() => onCheckForUpdates?.()}
+            >
+              <Icon name="refresh" size={15} />
+              {updatePhase === 'checking' || busyAction === 'update-check'
+                ? 'Checking…'
+                : 'Check for updates'}
+            </button>
+            {updatePhase === 'available' ? (
+              <button
+                type="button"
+                className="btn btn--primary"
+                disabled={busyAction !== null}
+                onClick={() => onDownloadUpdate?.()}
+              >
+                <Icon name="arrowDown" size={15} />
+                {busyAction === 'update-download'
+                  ? 'Starting…'
+                  : `Download${
+                      updateStatus?.availableVersion ? ` v${updateStatus.availableVersion}` : ''
+                    }`}
+              </button>
+            ) : null}
+            {updatePhase === 'downloaded' ? (
+              <button
+                type="button"
+                className="btn btn--primary"
+                disabled={busyAction !== null}
+                onClick={() => onInstallUpdate?.()}
+              >
+                <Icon name="check" size={15} />
+                Restart &amp; install
+              </button>
+            ) : null}
           </div>
         </section>
 

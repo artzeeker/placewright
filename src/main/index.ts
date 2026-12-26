@@ -12,6 +12,7 @@ import {
 import {
   IPC_CHANNELS,
   type AppInfo,
+  type AppUpdateStatus,
   type ChatEvent,
   type FileChangedEvent
 } from '@shared/contracts'
@@ -39,6 +40,7 @@ import { ProjectInitService } from './setup/projectInitService'
 import { ToolchainUpdateService } from './setup/toolchainUpdateService'
 import { AiCommitService } from './git/aiCommitService'
 import { SceneSyncService } from './studio/sceneSyncService'
+import { AutoUpdateService } from './updater/autoUpdateService'
 
 interface Runtime {
   database: AppDatabase
@@ -49,6 +51,7 @@ interface Runtime {
   gitService: GitService
   toolInstallerService: ToolInstallerService
   sceneSyncService: SceneSyncService
+  autoUpdateService: AutoUpdateService
   fileWatcher: ProjectFileWatcher
   userDataPath: string
   databasePath: string
@@ -59,6 +62,7 @@ interface Runtime {
 let mainWindow: BrowserWindow | null = null
 let runtime: Runtime | null = null
 let cleanupStarted = false
+let cleanupPromise: Promise<void> | null = null
 let shuttingDown = false
 let hasUnsavedChanges = false
 let allowCloseWithUnsaved = false
@@ -285,6 +289,24 @@ function initializeRuntime(): Runtime {
       }
     }
   })
+  const autoUpdateService = new AutoUpdateService({
+    currentVersion: app.getVersion(),
+    isPackaged: app.isPackaged,
+    getAutoCheckEnabled: () => settingsService.getAutoCheckUpdates(),
+    emitStatus: (status: AppUpdateStatus) => {
+      for (const window of BrowserWindow.getAllWindows()) {
+        if (!window.isDestroyed()) {
+          window.webContents.send(IPC_CHANNELS.updaterStatusChanged, status)
+        }
+      }
+    },
+    logger,
+    onBeforeInstall: async () => {
+      allowCloseWithUnsaved = true
+      hasUnsavedChanges = false
+      await cleanupRuntime()
+    }
+  })
 
   const appInfo = (): AppInfo => ({
     name: app.getName(),
@@ -320,6 +342,7 @@ function initializeRuntime(): Runtime {
     toolchainUpdateService,
     aiCommitService,
     sceneSyncService,
+    autoUpdateService,
     toolchainService,
     fileWatcher,
     setUnsavedChanges: (dirty) => {
@@ -345,6 +368,7 @@ function initializeRuntime(): Runtime {
     gitService,
     toolInstallerService,
     sceneSyncService,
+    autoUpdateService,
     fileWatcher,
     userDataPath,
     databasePath,
@@ -494,6 +518,7 @@ if (!hasSingleInstanceLock) {
 
     runtime = initializeRuntime()
     createWindow()
+    void runtime.autoUpdateService.start()
 
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) {
@@ -513,62 +538,79 @@ if (!hasSingleInstanceLock) {
       return
     }
     event.preventDefault()
-    cleanupStarted = true
-    shuttingDown = true
-
-    void (async () => {
-      if (runtime) {
-        try {
-          runtime.fileWatcher.shutdown()
-        } catch (error) {
-          runtime.logger.error('Failed to stop file watcher', error)
-        }
-
-        try {
-          await runtime.chatService.shutdown()
-        } catch (error) {
-          runtime.logger.error('Failed to close chat sessions', error)
-        }
-
-        try {
-          await runtime.studioService.shutdown()
-        } catch (error) {
-          runtime.logger.error('Failed to close Studio services', error)
-        }
-
-        try {
-          await runtime.gitService.shutdown()
-        } catch (error) {
-          runtime.logger.error('Failed to close Git processes', error)
-        }
-
-        try {
-          runtime.sceneSyncService.shutdown()
-        } catch (error) {
-          runtime.logger.error('Failed to stop scene sync watcher', error)
-        }
-
-        try {
-          await runtime.toolInstallerService.cancel()
-        } catch (error) {
-          runtime.logger.error('Failed to cancel active setup operation', error)
-        }
-
-        try {
-          await runtime.supervisor.terminateAll()
-        } catch (error) {
-          runtime.logger.error('Failed to terminate child processes', error)
-        }
-
-        try {
-          runtime.logger.info('Placewright stopped')
-          runtime.database.close()
-        } catch (error) {
-          runtime.logger.error('Failed to close database', error)
-        }
-        runtime = null
-      }
+    void cleanupRuntime().finally(() => {
       app.quit()
-    })()
+    })
   })
+}
+
+function cleanupRuntime(): Promise<void> {
+  if (cleanupPromise) {
+    return cleanupPromise
+  }
+  cleanupStarted = true
+  shuttingDown = true
+  cleanupPromise = (async () => {
+    if (!runtime) {
+      return
+    }
+    const current = runtime
+    runtime = null
+
+    try {
+      current.autoUpdateService.shutdown()
+    } catch (error) {
+      current.logger.error('Failed to stop auto-update service', error)
+    }
+
+    try {
+      current.fileWatcher.shutdown()
+    } catch (error) {
+      current.logger.error('Failed to stop file watcher', error)
+    }
+
+    try {
+      await current.chatService.shutdown()
+    } catch (error) {
+      current.logger.error('Failed to close chat sessions', error)
+    }
+
+    try {
+      await current.studioService.shutdown()
+    } catch (error) {
+      current.logger.error('Failed to close Studio services', error)
+    }
+
+    try {
+      await current.gitService.shutdown()
+    } catch (error) {
+      current.logger.error('Failed to close Git processes', error)
+    }
+
+    try {
+      current.sceneSyncService.shutdown()
+    } catch (error) {
+      current.logger.error('Failed to stop scene sync watcher', error)
+    }
+
+    try {
+      await current.toolInstallerService.cancel()
+    } catch (error) {
+      current.logger.error('Failed to cancel active setup operation', error)
+    }
+
+    try {
+      await current.supervisor.terminateAll()
+    } catch (error) {
+      current.logger.error('Failed to terminate child processes', error)
+    }
+
+    try {
+      current.logger.info('Placewright stopped')
+      current.database.close()
+    } catch (error) {
+      current.logger.error('Failed to close database', error)
+    }
+  })()
+  return cleanupPromise
 }

@@ -14,7 +14,8 @@ export function Sidebar({
   onToggleCollapse,
   pendingChangesCount = 0,
   gitDirtyCount = 0,
-  studioLive = false
+  studioLive = false,
+  updateAvailable = false
 }: {
   view: View
   projectCount: number
@@ -26,6 +27,7 @@ export function Sidebar({
   pendingChangesCount?: number
   gitDirtyCount?: number
   studioLive?: boolean
+  updateAvailable?: boolean
 }): React.JSX.Element {
   const tone = agentStatusTone(agent?.status)
   const hasPendingChanges = pendingChangesCount > 0
@@ -170,10 +172,26 @@ export function Sidebar({
         </span>
       </button>
 
-      <div className="sidebar__footer">
+      <button
+        type="button"
+        className={`sidebar__footer ${updateAvailable ? 'has-update' : ''}`}
+        title={
+          updateAvailable
+            ? 'An update is available — open Agent & Settings'
+            : 'Open Agent & Settings'
+        }
+        onClick={() => onNavigate('settings')}
+      >
         <Icon name="brandMark" size={12} />
         <span>Placewright {version ? `v${version}` : ''}</span>
-      </div>
+        {updateAvailable ? (
+          <span
+            className="sidebar__update-dot"
+            aria-label="Update available"
+            data-testid="sidebar-update-dot"
+          />
+        ) : null}
+      </button>
     </aside>
   )
 }

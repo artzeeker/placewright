@@ -13,6 +13,7 @@ export const SETTING_KEYS = {
   activeAgentId: 'agent.activeId',
   activeProjectId: 'ui.activeProjectId',
   desktopNotifications: 'ui.desktopNotifications',
+  autoCheckUpdates: 'app.autoCheckUpdates',
   onboardingCompletedVersion: 'onboarding.completedVersion',
   defaultProjectsDir: 'onboarding.defaultProjectsDir'
 } as const
@@ -51,7 +52,9 @@ export class SettingsService {
       agentOverridePaths: overridePaths,
       activeProjectId: this.repository.get(SETTING_KEYS.activeProjectId) ?? '',
       desktopNotifications:
-        this.repository.get(SETTING_KEYS.desktopNotifications) !== 'false'
+        this.repository.get(SETTING_KEYS.desktopNotifications) !== 'false',
+      autoCheckUpdates:
+        this.repository.get(SETTING_KEYS.autoCheckUpdates) !== 'false'
     }
   }
 
@@ -112,6 +115,21 @@ export class SettingsService {
     }
     this.repository.set(
       SETTING_KEYS.desktopNotifications,
+      enabled ? 'true' : 'false'
+    )
+    return this.getSettings()
+  }
+
+  getAutoCheckUpdates(): boolean {
+    return this.repository.get(SETTING_KEYS.autoCheckUpdates) !== 'false'
+  }
+
+  setAutoCheckUpdates(enabled: boolean): Settings {
+    if (typeof enabled !== 'boolean') {
+      throw new Error('Automatic update checks must be enabled or disabled with a boolean.')
+    }
+    this.repository.set(
+      SETTING_KEYS.autoCheckUpdates,
       enabled ? 'true' : 'false'
     )
     return this.getSettings()

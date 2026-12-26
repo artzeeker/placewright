@@ -42,6 +42,7 @@
     "test:e2e": "npm run build && playwright test",
     "dist:win:dir": "npm run build && electron-builder --win --dir",
     "dist:win": "npm run build && electron-builder --win",
+    "dist:win:publish": "npm run build && electron-builder --win --publish always",
     "spike:acp": "node scripts/acp-spike.mjs",
     "spike:omp": "node scripts/omp-acp-spike.mjs",
     "spike:studio": "node scripts/studio-spike.mjs"
@@ -49,13 +50,15 @@
   "dependencies": {
     "@agentclientprotocol/sdk": "^2.16.0",
     "diff": "^9.0.0",
+    "electron-updater": "^6.8.11",
     "highlight.js": "^11.13.0",
     "monaco-editor": "^0.58.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-markdown": "^10.1.0",
     "rehype-highlight": "^7.0.2",
-    "remark-gfm": "^4.0.1"
+    "remark-gfm": "^4.0.1",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

@@ -144,7 +144,8 @@ function createServices() {
       [AGENT_IDS.omp]: ''
     },
     activeProjectId: '',
-    desktopNotifications: true
+    desktopNotifications: true,
+    autoCheckUpdates: true
   }
 
   const services = {
@@ -180,7 +181,8 @@ function createServices() {
       setAgentOverridePath: vi.fn(),
       setActiveAgentId: vi.fn(),
       setActiveProjectId: vi.fn(),
-      setDesktopNotifications: vi.fn()
+      setDesktopNotifications: vi.fn(),
+      setAutoCheckUpdates: vi.fn()
     },
     agentService: {
       detect: vi.fn(),
@@ -290,6 +292,13 @@ function createServices() {
       stopRojo: vi.fn(),
       handleProjectRemoved: vi.fn(async () => undefined),
       shutdown: vi.fn(async () => undefined)
+    },
+    autoUpdateService: {
+      getStatus: vi.fn(),
+      checkForUpdates: vi.fn(),
+      downloadUpdate: vi.fn(),
+      installUpdate: vi.fn(async () => undefined),
+      setAutoCheckEnabled: vi.fn()
     },
     setUnsavedChanges: vi.fn(),
     isShuttingDown: vi.fn(() => false)
@@ -931,7 +940,8 @@ describe('registerIpcHandlers', () => {
           [AGENT_IDS.omp]: ''
         },
         activeProjectId: '',
-        desktopNotifications: false
+        desktopNotifications: false,
+        autoCheckUpdates: true
       }
       services.settingsService.setDesktopNotifications.mockReturnValue(updated)
 
@@ -950,6 +960,93 @@ describe('registerIpcHandlers', () => {
       expect(services.settingsService.setDesktopNotifications).toHaveBeenCalledWith(
         false
       )
+    })
+
+    it('validates and forwards settings:set-auto-check-updates and updater IPC channels', async () => {
+      const updated: Settings = {
+        activeAgentId: AGENT_IDS.deepseekHarness,
+        agentOverridePaths: {
+          [AGENT_IDS.deepseekHarness]: '',
+          [AGENT_IDS.omp]: ''
+        },
+        activeProjectId: '',
+        desktopNotifications: true,
+        autoCheckUpdates: false
+      }
+      services.settingsService.setAutoCheckUpdates.mockReturnValue(updated)
+
+      expect(
+        (await invoke(IPC_CHANNELS.settingsSetAutoCheckUpdates, 'no')).ok
+      ).toBe(false)
+      expect(services.settingsService.setAutoCheckUpdates).not.toHaveBeenCalled()
+
+      expect(
+        await invoke<Settings>(IPC_CHANNELS.settingsSetAutoCheckUpdates, false)
+      ).toEqual({ ok: true, value: updated })
+      expect(services.settingsService.setAutoCheckUpdates).toHaveBeenCalledWith(
+        false
+      )
+      expect(
+        services.autoUpdateService.setAutoCheckEnabled
+      ).toHaveBeenCalledWith(false)
+
+      const status = {
+        phase: 'idle',
+        supported: true,
+        reason: null,
+        currentVersion: '0.1.0',
+        availableVersion: null,
+        releaseDate: null,
+        releaseNotes: null,
+        downloadPercent: null,
+        bytesPerSecond: null,
+        transferredBytes: null,
+        totalBytes: null,
+        checkedAt: null,
+        error: null,
+        autoCheckEnabled: false
+      }
+      services.autoUpdateService.getStatus.mockReturnValue(status)
+      services.autoUpdateService.checkForUpdates.mockResolvedValue({
+        ...status,
+        phase: 'not-available'
+      })
+      services.autoUpdateService.downloadUpdate.mockResolvedValue({
+        ...status,
+        phase: 'downloading',
+        downloadPercent: 0
+      })
+
+      expect(await invoke(IPC_CHANNELS.updaterGetStatus)).toEqual({
+        ok: true,
+        value: status
+      })
+      expect(await invoke(IPC_CHANNELS.updaterCheck)).toEqual({
+        ok: true,
+        value: { ...status, phase: 'not-available' }
+      })
+      expect(services.autoUpdateService.checkForUpdates).toHaveBeenCalledWith({
+        manual: true
+      })
+      expect(await invoke(IPC_CHANNELS.updaterDownload)).toEqual({
+        ok: true,
+        value: { ...status, phase: 'downloading', downloadPercent: 0 }
+      })
+      expect(await invoke(IPC_CHANNELS.updaterInstall)).toEqual({
+        ok: true,
+        value: undefined
+      })
+      expect(services.autoUpdateService.installUpdate).toHaveBeenCalledTimes(1)
+
+      services.isShuttingDown.mockReturnValue(true)
+      expect(await invoke(IPC_CHANNELS.updaterDownload)).toEqual({
+        ok: false,
+        error: SHUTTING_DOWN_ERROR
+      })
+      expect(await invoke(IPC_CHANNELS.updaterInstall)).toEqual({
+        ok: false,
+        error: SHUTTING_DOWN_ERROR
+      })
     })
   })
 
@@ -1466,7 +1563,8 @@ describe('registerIpcHandlers', () => {
           [AGENT_IDS.omp]: ''
         },
         activeProjectId: '',
-        desktopNotifications: true
+        desktopNotifications: true,
+        autoCheckUpdates: true
       }
       services.settingsService.setAgentOverridePath.mockReturnValue(settings)
       services.settingsService.setActiveAgentId.mockReturnValue(settings)

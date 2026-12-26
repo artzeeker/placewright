@@ -10,11 +10,15 @@ files:
   - build/icon.ico
   - build/icon.png
   - package.json
+publish:
+  provider: github
+  owner: artzeeker
+  repo: placewright
+  releaseType: release
 asar: true
 win:
   icon: build/icon.ico
   executableName: Placewright
-  publisherName: Placewright
   legalTrademarks: Placewright
   target:
     - target: nsis
@@ -24,6 +28,7 @@ win:
       arch:
         - x64
 nsis:
+  artifactName: ${productName}-Setup-${version}-${os}-${arch}.${ext}
   oneClick: false
   allowToChangeInstallationDirectory: true
   installerIcon: build/icon.ico
@@ -33,6 +38,8 @@ nsis:
   createStartMenuShortcut: true
   shortcutName: Placewright
   menuCategory: Developer Tools
+portable:
+  artifactName: ${productName}-Portable-${version}-${os}-${arch}.${ext}
 mac:
   icon: build/icon.png
   category: public.app-category.developer-tools

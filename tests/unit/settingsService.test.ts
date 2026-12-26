@@ -37,7 +37,8 @@ describe('SettingsService', () => {
         [AGENT_IDS.omp]: ''
       },
       activeProjectId: '',
-      desktopNotifications: true
+      desktopNotifications: true,
+      autoCheckUpdates: true
     })
   })
 
@@ -108,6 +109,26 @@ describe('SettingsService', () => {
     )
   })
 
+  it('defaults auto-check updates to true and persists toggling it', () => {
+    expect(service.getAutoCheckUpdates()).toBe(true)
+    expect(service.getSettings().autoCheckUpdates).toBe(true)
+
+    const disabled = service.setAutoCheckUpdates(false)
+    expect(disabled.autoCheckUpdates).toBe(false)
+    expect(service.getAutoCheckUpdates()).toBe(false)
+
+    const reloaded = new SettingsService(
+      new SettingsRepository(database.connection)
+    )
+    expect(reloaded.getSettings().autoCheckUpdates).toBe(false)
+    expect(reloaded.getAutoCheckUpdates()).toBe(false)
+
+    expect(service.setAutoCheckUpdates(true).autoCheckUpdates).toBe(true)
+    expect(() => service.setAutoCheckUpdates('yes' as never)).toThrow(
+      /boolean/i
+    )
+  })
+
   it('persists settings in SQLite', () => {
     service.setAgentOverridePath(AGENT_IDS.deepseekHarness, 'C:\\custom\\dsh.cmd')
     service.setAgentOverridePath(AGENT_IDS.omp, 'C:\\custom\\omp.exe')
@@ -122,7 +143,8 @@ describe('SettingsService', () => {
         [AGENT_IDS.omp]: 'C:\\custom\\omp.exe'
       },
       activeProjectId: 'abc',
-      desktopNotifications: true
+      desktopNotifications: true,
+      autoCheckUpdates: true
     })
   })
 

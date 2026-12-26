@@ -23,7 +23,8 @@ function createFakeSettings(activeAgentId = AGENT_IDS.omp): SettingsService {
         [AGENT_IDS.omp]: ''
       },
       activeProjectId: '',
-      desktopNotifications: true
+      desktopNotifications: true,
+      autoCheckUpdates: true
     }),
     getDefaultProjectsDir: () => ''
   } as unknown as SettingsService

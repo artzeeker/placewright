@@ -346,10 +346,34 @@ textarea::placeholder {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 0 8px;
+  width: 100%;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
   color: var(--faint);
   font-size: var(--text-xs);
   font-variant-numeric: tabular-nums;
+  text-align: left;
+  cursor: pointer;
+}
+
+.sidebar__footer:hover {
+  color: var(--text-soft);
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.sidebar__footer.has-update {
+  color: var(--text-soft);
+}
+
+.sidebar__update-dot {
+  width: 7px;
+  height: 7px;
+  margin-left: auto;
+  border-radius: 50%;
+  background: var(--accent);
+  flex-shrink: 0;
 }
 
 /* ---------- Main content (floating rounded obsidian canvas) ---------- */
@@ -484,6 +508,65 @@ textarea::placeholder {
 
 .global-error__close:hover {
   background: rgba(255, 255, 255, 0.08);
+}
+
+.update-banner {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: 1180px;
+  margin: 0 auto 16px;
+  padding: 10px 14px;
+  border-radius: var(--radius-md);
+  border: 1px solid rgba(216, 155, 82, 0.34);
+  background: var(--panel-2);
+  color: var(--text);
+  font-size: var(--text-sm);
+}
+
+.update-banner--downloaded {
+  border-color: rgba(78, 179, 131, 0.42);
+}
+
+.update-banner > svg {
+  color: var(--accent);
+  flex-shrink: 0;
+}
+
+.update-banner--downloaded > svg {
+  color: #6fd3a3;
+}
+
+.update-banner__body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.update-banner__progress {
+  width: 140px;
+  height: 5px;
+  border-radius: var(--radius-pill);
+  background: rgba(255, 255, 255, 0.09);
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.update-banner__progress-fill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+  transition: width 150ms ease;
+}
+
+.update-banner__actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
 }
 
 .loading-state {

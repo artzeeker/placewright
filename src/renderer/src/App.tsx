@@ -12,6 +12,7 @@ import type {
   AgentDetection,
   AgentId,
   AppInfo,
+  AppUpdateStatus,
   IpcResult,
   Project,
   Settings
@@ -62,6 +63,8 @@ export default function App() {
   const [agents, setAgents] = useState<AgentDetection[]>([])
   const [activeAgentId, setActiveAgentId] = useState<AgentId>(AGENT_IDS.deepseekHarness)
   const [appInfo, setAppInfo] = useState<AppInfo | null>(null)
+  const [updateStatus, setUpdateStatus] = useState<AppUpdateStatus | null>(null)
+  const [dismissedUpdateVersion, setDismissedUpdateVersion] = useState<string | null>(null)
   const [activeProjectId, setActiveProjectId] = useState('')
   const [overrideInput, setOverrideInput] = useState('')
   const [busyAction, setBusyAction] = useState<string | null>(null)
@@ -105,14 +108,21 @@ export default function App() {
 
     void (async () => {
       try {
-        const [projectsResult, settingsResult, agentsResult, infoResult, setupStateResult] =
-          await Promise.all([
-            window.placewright.projects.list(),
-            window.placewright.settings.get(),
-            window.placewright.agent.list(),
-            window.placewright.app.info(),
-            window.placewright.setup.getState()
-          ])
+        const [
+          projectsResult,
+          settingsResult,
+          agentsResult,
+          infoResult,
+          setupStateResult,
+          updateResult
+        ] = await Promise.all([
+          window.placewright.projects.list(),
+          window.placewright.settings.get(),
+          window.placewright.agent.list(),
+          window.placewright.app.info(),
+          window.placewright.setup.getState(),
+          window.placewright.updater.getStatus().catch(() => null)
+        ])
 
         if (cancelled) {
           return
@@ -158,6 +168,10 @@ export default function App() {
         } else {
           setError((current) => current ?? infoResult.error)
         }
+
+        if (updateResult && updateResult.ok) {
+          setUpdateStatus(updateResult.value)
+        }
       } catch (caught) {
         if (!cancelled) {
           setError(toMessage(caught))
@@ -172,6 +186,15 @@ export default function App() {
     return () => {
       cancelled = true
     }
+  }, [])
+
+  useEffect(() => {
+    return window.placewright.updater.onStatusChanged((next) => {
+      setUpdateStatus(next)
+      if (next.phase === 'downloaded') {
+        setDismissedUpdateVersion(null)
+      }
+    })
   }, [])
 
   // Keep the main process informed so closing the window can guard unsaved Code edits.
@@ -613,6 +636,94 @@ export default function App() {
     }
   }
 
+  async function handleSetAutoCheckUpdates(enabled: boolean): Promise<void> {
+    if (busyAction) {
+      return
+    }
+    const previous = settings?.autoCheckUpdates
+    setError(null)
+    setBusyAction('auto-check-updates')
+    setSettings((current) =>
+      current ? { ...current, autoCheckUpdates: enabled } : current
+    )
+    try {
+      const saved = unwrap(
+        await window.placewright.settings.setAutoCheckUpdates(enabled)
+      )
+      setSettings(saved)
+    } catch (caught) {
+      setSettings((current) =>
+        current && previous !== undefined
+          ? { ...current, autoCheckUpdates: previous }
+          : current
+      )
+      setError(toMessage(caught))
+    } finally {
+      setBusyAction(null)
+    }
+  }
+
+  async function handleCheckForUpdates(): Promise<void> {
+    if (busyAction) {
+      return
+    }
+    setError(null)
+    setBusyAction('update-check')
+    try {
+      const status = unwrap(await window.placewright.updater.check())
+      setUpdateStatus(status)
+    } catch (caught) {
+      setError(toMessage(caught))
+    } finally {
+      setBusyAction(null)
+    }
+  }
+
+  async function handleDownloadUpdate(): Promise<void> {
+    if (busyAction) {
+      return
+    }
+    setError(null)
+    setBusyAction('update-download')
+    try {
+      const status = unwrap(await window.placewright.updater.download())
+      setUpdateStatus(status)
+    } catch (caught) {
+      setError(toMessage(caught))
+    } finally {
+      setBusyAction(null)
+    }
+  }
+
+  async function handleInstallUpdate(): Promise<void> {
+    if (busyAction) {
+      return
+    }
+    if (codeDirty) {
+      const confirmed = await confirm({
+        title: 'Discard unsaved changes and restart?',
+        message: 'You have unsaved changes in the code editor.',
+        detail: 'Restarting Placewright to install the update will discard those edits.',
+        confirmLabel: 'Discard & restart',
+        cancelLabel: 'Cancel',
+        tone: 'danger'
+      })
+      if (!confirmed) {
+        return
+      }
+      setCodeDirty(false)
+    }
+    setError(null)
+    setBusyAction('update-install')
+    try {
+      unwrap(await window.placewright.updater.install())
+    } catch (caught) {
+      setError(toMessage(caught))
+    } finally {
+      setBusyAction(null)
+    }
+  }
+
   function handleOverrideInputChange(nextValue: string): void {
     setOverrideInput(nextValue)
     const saved = settings?.agentOverridePaths[activeAgentId] ?? ''
@@ -846,6 +957,18 @@ export default function App() {
       rojoLiveForActiveProject
   )
 
+  const updateAvailableHint =
+    updateStatus?.phase === 'available' || updateStatus?.phase === 'downloaded'
+  const showUpdateBanner = Boolean(
+    updateStatus &&
+      (updateStatus.phase === 'available' ||
+        updateStatus.phase === 'downloading' ||
+        updateStatus.phase === 'downloaded') &&
+      (updateStatus.phase === 'downloading' ||
+        updateStatus.phase === 'downloaded' ||
+        dismissedUpdateVersion !== updateStatus.availableVersion)
+  )
+
   return (
     <div className={`app-shell ${sidebarCollapsed ? 'app-shell--sidebar-collapsed' : ''}`}>
       <Sidebar
@@ -859,6 +982,7 @@ export default function App() {
         pendingChangesCount={pendingChangesCount}
         gitDirtyCount={gitSummary.dirtyCount}
         studioLive={studioLive}
+        updateAvailable={updateAvailableHint}
       />
 
       <div className="workspace-column">
@@ -895,6 +1019,99 @@ export default function App() {
             >
               <Icon name="close" size={15} />
             </button>
+          </div>
+        ) : null}
+
+        {showUpdateBanner && updateStatus ? (
+          <div
+            className={`update-banner update-banner--${updateStatus.phase}`}
+            role="status"
+            data-testid="update-banner"
+          >
+            <Icon
+              name={updateStatus.phase === 'downloaded' ? 'check' : 'arrowDown'}
+              size={16}
+            />
+            <div className="update-banner__body">
+              {updateStatus.phase === 'available' ? (
+                <span>
+                  Placewright{' '}
+                  <strong>
+                    {updateStatus.availableVersion
+                      ? `v${updateStatus.availableVersion}`
+                      : 'update'}
+                  </strong>{' '}
+                  is available.
+                </span>
+              ) : updateStatus.phase === 'downloading' ? (
+                <>
+                  <span>
+                    Downloading update
+                    {updateStatus.availableVersion
+                      ? ` v${updateStatus.availableVersion}`
+                      : ''}
+                    … {updateStatus.downloadPercent ?? 0}%
+                  </span>
+                  <span className="update-banner__progress" aria-hidden="true">
+                    <span
+                      className="update-banner__progress-fill"
+                      style={{ width: `${updateStatus.downloadPercent ?? 0}%` }}
+                    />
+                  </span>
+                </>
+              ) : (
+                <span>
+                  Placewright{' '}
+                  <strong>
+                    {updateStatus.availableVersion
+                      ? `v${updateStatus.availableVersion}`
+                      : 'update'}
+                  </strong>{' '}
+                  is ready to install.
+                </span>
+              )}
+            </div>
+            <div className="update-banner__actions">
+              {updateStatus.phase === 'available' ? (
+                <>
+                  <button
+                    type="button"
+                    className="btn btn--primary btn--sm"
+                    disabled={busyAction !== null}
+                    onClick={() => void handleDownloadUpdate()}
+                  >
+                    Download
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn--ghost btn--sm"
+                    onClick={() =>
+                      setDismissedUpdateVersion(updateStatus.availableVersion ?? '__dismissed__')
+                    }
+                  >
+                    Dismiss
+                  </button>
+                </>
+              ) : updateStatus.phase === 'downloaded' ? (
+                <>
+                  <button
+                    type="button"
+                    className="btn btn--primary btn--sm"
+                    disabled={busyAction !== null}
+                    onClick={() => void handleInstallUpdate()}
+                  >
+                    Restart &amp; install
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn--ghost btn--sm"
+                    onClick={() => setView('settings')}
+                  >
+                    Later
+                  </button>
+                </>
+              ) : null}
+            </div>
           </div>
         ) : null}
 
@@ -985,6 +1202,13 @@ export default function App() {
               onSetDesktopNotifications={(enabled) =>
                 void handleSetDesktopNotifications(enabled)
               }
+              updateStatus={updateStatus}
+              onSetAutoCheckUpdates={(enabled) =>
+                void handleSetAutoCheckUpdates(enabled)
+              }
+              onCheckForUpdates={() => void handleCheckForUpdates()}
+              onDownloadUpdate={() => void handleDownloadUpdate()}
+              onInstallUpdate={() => void handleInstallUpdate()}
               onOpenSetupWizard={handleOpenSetupWizard}
             />
           </ErrorBoundary>

@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
 import {
   IPC_CHANNELS,
+  type AppUpdateStatus,
   type PlacewrightApi,
   type Project,
   type Settings,
@@ -100,7 +101,24 @@ const api: PlacewrightApi = {
     pickAgentOverride: (agentId) =>
       invoke<string | null>(IPC_CHANNELS.settingsPickAgentOverride, agentId),
     setDesktopNotifications: (enabled) =>
-      invoke<Settings>(IPC_CHANNELS.settingsSetDesktopNotifications, enabled)
+      invoke<Settings>(IPC_CHANNELS.settingsSetDesktopNotifications, enabled),
+    setAutoCheckUpdates: (enabled) =>
+      invoke<Settings>(IPC_CHANNELS.settingsSetAutoCheckUpdates, enabled)
+  },
+  updater: {
+    getStatus: () => invoke<AppUpdateStatus>(IPC_CHANNELS.updaterGetStatus),
+    check: () => invoke<AppUpdateStatus>(IPC_CHANNELS.updaterCheck),
+    download: () => invoke<AppUpdateStatus>(IPC_CHANNELS.updaterDownload),
+    install: () => invoke<void>(IPC_CHANNELS.updaterInstall),
+    onStatusChanged: (listener) => {
+      const wrapped = (_event: IpcRendererEvent, payload: AppUpdateStatus): void => {
+        listener(payload)
+      }
+      ipcRenderer.on(IPC_CHANNELS.updaterStatusChanged, wrapped)
+      return () => {
+        ipcRenderer.removeListener(IPC_CHANNELS.updaterStatusChanged, wrapped)
+      }
+    }
   },
   agent: {
     list: () => invoke<AgentDetection[]>(IPC_CHANNELS.agentList),

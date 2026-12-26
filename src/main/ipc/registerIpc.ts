@@ -13,6 +13,7 @@ import {
   type AgentId,
   type AgentDetection,
   type AppInfo,
+  type AppUpdateStatus,
   type ChatExportResult,
   type FileNode,
   type FileSearchResult,
@@ -96,6 +97,7 @@ import type { ProjectInitService } from '../setup/projectInitService'
 import type { ToolchainUpdateService } from '../setup/toolchainUpdateService'
 import type { AiCommitService } from '../git/aiCommitService'
 import type { SceneSyncService } from '../studio/sceneSyncService'
+import type { AutoUpdateService } from '../updater/autoUpdateService'
 import {
   detectRojoPlugin,
   getDefaultProjectsDir,
@@ -126,6 +128,7 @@ export interface IpcServices {
   toolchainUpdateService?: ToolchainUpdateService
   aiCommitService?: AiCommitService
   sceneSyncService?: SceneSyncService
+  autoUpdateService?: AutoUpdateService
   toolchainService?: ToolchainService
   fileWatcher?: ProjectFileWatcher
   setUnsavedChanges?: (dirty: boolean) => void
@@ -620,6 +623,58 @@ export function registerIpcHandlers(services: IpcServices): void {
         throw new Error('Desktop notifications must be a boolean.')
       }
       return services.settingsService.setDesktopNotifications(enabled)
+    },
+    { mutating: true }
+  )
+
+  handle<Settings>(
+    services,
+    IPC_CHANNELS.settingsSetAutoCheckUpdates,
+    (enabled) => {
+      if (typeof enabled !== 'boolean') {
+        throw new Error('Automatic update checks must be a boolean.')
+      }
+      const updated = services.settingsService.setAutoCheckUpdates(enabled)
+      services.autoUpdateService?.setAutoCheckEnabled(updated.autoCheckUpdates)
+      return updated
+    },
+    { mutating: true }
+  )
+
+  handle<AppUpdateStatus>(services, IPC_CHANNELS.updaterGetStatus, () => {
+    if (!services.autoUpdateService) {
+      throw new Error('Auto-update service is not available.')
+    }
+    return services.autoUpdateService.getStatus()
+  })
+
+  handle<AppUpdateStatus>(services, IPC_CHANNELS.updaterCheck, () => {
+    if (!services.autoUpdateService) {
+      throw new Error('Auto-update service is not available.')
+    }
+    return services.autoUpdateService.checkForUpdates({ manual: true })
+  })
+
+  handle<AppUpdateStatus>(
+    services,
+    IPC_CHANNELS.updaterDownload,
+    () => {
+      if (!services.autoUpdateService) {
+        throw new Error('Auto-update service is not available.')
+      }
+      return services.autoUpdateService.downloadUpdate()
+    },
+    { mutating: true }
+  )
+
+  handle<void>(
+    services,
+    IPC_CHANNELS.updaterInstall,
+    async () => {
+      if (!services.autoUpdateService) {
+        throw new Error('Auto-update service is not available.')
+      }
+      await services.autoUpdateService.installUpdate()
     },
     { mutating: true }
   )

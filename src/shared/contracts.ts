@@ -46,6 +46,34 @@ export interface Settings {
   agentOverridePaths: Record<AgentId, string>
   activeProjectId: string
   desktopNotifications: boolean
+  autoCheckUpdates: boolean
+}
+
+export type AppUpdatePhase =
+  | 'disabled'
+  | 'idle'
+  | 'checking'
+  | 'available'
+  | 'not-available'
+  | 'downloading'
+  | 'downloaded'
+  | 'error'
+
+export interface AppUpdateStatus {
+  phase: AppUpdatePhase
+  supported: boolean
+  reason: string | null
+  currentVersion: string
+  availableVersion: string | null
+  releaseDate: string | null
+  releaseNotes: string | null
+  downloadPercent: number | null
+  bytesPerSecond: number | null
+  transferredBytes: number | null
+  totalBytes: number | null
+  checkedAt: string | null
+  error: string | null
+  autoCheckEnabled: boolean
 }
 
 export interface AppInfo {
@@ -1141,6 +1169,14 @@ export interface PlacewrightApi {
     setActiveAgent: (agentId: AgentId) => Promise<IpcResult<Settings>>
     pickAgentOverride: (agentId: AgentId) => Promise<IpcResult<string | null>>
     setDesktopNotifications: (enabled: boolean) => Promise<IpcResult<Settings>>
+    setAutoCheckUpdates: (enabled: boolean) => Promise<IpcResult<Settings>>
+  }
+  updater: {
+    getStatus: () => Promise<IpcResult<AppUpdateStatus>>
+    check: () => Promise<IpcResult<AppUpdateStatus>>
+    download: () => Promise<IpcResult<AppUpdateStatus>>
+    install: () => Promise<IpcResult<void>>
+    onStatusChanged: (listener: (status: AppUpdateStatus) => void) => () => void
   }
   agent: {
     list: () => Promise<IpcResult<AgentDetection[]>>
@@ -1406,6 +1442,12 @@ export const IPC_CHANNELS = {
   settingsSetActiveAgent: 'settings:set-active-agent',
   settingsPickAgentOverride: 'settings:pick-agent-override',
   settingsSetDesktopNotifications: 'settings:set-desktop-notifications',
+  settingsSetAutoCheckUpdates: 'settings:set-auto-check-updates',
+  updaterGetStatus: 'updater:get-status',
+  updaterCheck: 'updater:check',
+  updaterDownload: 'updater:download',
+  updaterInstall: 'updater:install',
+  updaterStatusChanged: 'updater:status-changed',
   agentList: 'agent:list',
   agentProbe: 'agent:probe',
   filesList: 'files:list',

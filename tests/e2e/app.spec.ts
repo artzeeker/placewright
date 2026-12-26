@@ -68,6 +68,19 @@ test('registers a project, persists it after relaunch, and exposes agent setting
     await expect(page.getByRole('heading', { name: 'DeepSeek Harness' })).toBeVisible()
     await expect(page.getByLabel('Custom launcher path (optional)')).toBeVisible()
 
+    const updatesCard = page.getByTestId('updates-card')
+    await expect(updatesCard).toBeVisible()
+    await expect(updatesCard).toContainText('Unavailable')
+    await expect(updatesCard).toContainText(
+      'Automatic updates are only available in installed Placewright builds.'
+    )
+    const autoCheckToggle = page.getByLabel('Automatically check for updates')
+    await expect(autoCheckToggle).toBeChecked()
+    await autoCheckToggle.click({ force: true })
+    await expect(autoCheckToggle).not.toBeChecked()
+    await autoCheckToggle.click({ force: true })
+    await expect(autoCheckToggle).toBeChecked()
+
     const agentCard = page.locator('.settings-card').first()
     const isReady = (await agentCard.locator('.pill--success').count()) > 0
 
