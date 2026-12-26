@@ -145,7 +145,7 @@ export class ProjectInitService {
         id: 'rokit.toml',
         relativePath: 'rokit.toml',
         label: 'Rokit toolchain config',
-        description: 'Pins Rojo, Wally, Selene, StyLua, and optional Lune versions.',
+        description: 'Pins Rojo, Wally, Lune, Selene, and StyLua versions.',
         exists: hasRokitToml,
         recommended: true
       },
@@ -249,7 +249,7 @@ export class ProjectInitService {
     const toolsSelection = request.tools ?? {
       selene: true,
       stylua: true,
-      lune: false
+      lune: true
     }
 
     const plan = buildScaffoldPlan({

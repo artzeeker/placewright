@@ -14,16 +14,19 @@ import {
   AGENT_IDS,
   agentDisplayName,
   isAgentId,
+  isChatPermissionMode,
   type AgentId,
   type AgentMessagePart,
   type ChangeFileEntry,
   type ChatEvent,
   type ChangesPart,
   type ChatConfigOptionView,
+  type ChatPermissionMode,
   type ChatSessionDetail,
   type ChatSessionState,
   type ChatSessionSummary,
   type ChatSessionUsage,
+  type CreateChatSessionOptions,
   type ErrorPart,
   type PermissionAuditDecision,
   type PermissionAuditEntry,
@@ -40,8 +43,15 @@ import {
 import type { ChatRepository, StoredChatSession } from '../database/chatRepository'
 import type { ProjectService } from '../projects/projectService'
 import type { SettingsService } from '../settings/settingsService'
-import type { AgentService } from '../agents/agentService'
-import { pickAutoAuthenticateMethod } from '../agents/agentService'
+import {
+  pickAutoAuthenticateMethod,
+  type AgentService
+} from '../agents/agentService'
+import {
+  applyDesiredEffortToAcpSession,
+  applyDesiredModelToAcpSession,
+  isEffortConfigOption
+} from '../agents/agentModelsService'
 import type { ProcessSupervisor } from '../process/processSupervisor'
 import type { Logger } from '../logging/logger'
 import { redactText } from '../logging/logger'
@@ -242,6 +252,76 @@ function resolveAgentId(record: StoredChatSession): AgentId {
   return isAgentId(record.agentId) ? record.agentId : AGENT_IDS.deepseekHarness
 }
 
+const READ_ONLY_TOOL_PATTERN =
+  /^(?:read|view|list|search|grep|find|glob|stat|inspect|get_console_output|get_studio_state|list_roblox_studios|screen_capture|get_permissions|search_asset)\b/i
+const EDIT_TOOL_PATTERN =
+  /^(?:write|edit|patch|create|update|replace|save|format|insert_text|apply_patch)\b/i
+const DANGEROUS_TOOL_PATTERN =
+  /\b(?:execute|bash|shell|terminal|powershell|cmd|sh|run_command|delete|remove|rm|rmdir|unlink|execute_luau|open_cloud_invoke|upload|publish|install|git_push|force)\b/i
+
+export function shouldAutoApprovePermission(
+  mode: ChatPermissionMode,
+  toolCall: RequestPermissionRequest['toolCall'],
+  relatedTool?: ToolCallPart | null
+): boolean {
+  if (mode === 'ask') return false
+  if (mode === 'full-auto') return true
+
+  const kind = String(toolCall.kind ?? relatedTool?.toolKind ?? '')
+    .trim()
+    .toLowerCase()
+  const nameOrTitle = String(
+    relatedTool?.toolName ?? toolCall.title ?? relatedTool?.title ?? ''
+  ).trim()
+
+  if (mode === 'auto-read') {
+    if (kind === 'read' || kind === 'search' || kind === 'fetch') {
+      return true
+    }
+    if (kind && kind !== 'other') {
+      return false
+    }
+    return (
+      READ_ONLY_TOOL_PATTERN.test(nameOrTitle) &&
+      !DANGEROUS_TOOL_PATTERN.test(nameOrTitle)
+    )
+  }
+
+  if (mode === 'auto-edit') {
+    if (
+      kind === 'read' ||
+      kind === 'search' ||
+      kind === 'fetch' ||
+      kind === 'edit' ||
+      kind === 'move'
+    ) {
+      return true
+    }
+    if (kind === 'execute' || kind === 'delete') {
+      return false
+    }
+    if (DANGEROUS_TOOL_PATTERN.test(nameOrTitle)) {
+      return false
+    }
+    return (
+      READ_ONLY_TOOL_PATTERN.test(nameOrTitle) ||
+      EDIT_TOOL_PATTERN.test(nameOrTitle)
+    )
+  }
+
+  return false
+}
+
+export function pickAutoAllowOption(
+  options: readonly PermissionOptionView[]
+): PermissionOptionView | null {
+  return (
+    options.find((option) => option.kind === 'allow_once') ??
+    options.find((option) => option.kind === 'allow_always') ??
+    null
+  )
+}
+
 const KNOWN_PERMISSION_SCOPES: ReadonlySet<string> = new Set([
   'allow_once',
   'allow_always',
@@ -421,7 +501,10 @@ export class ChatService {
     }
   }
 
-  createSession(projectId: string): ChatSessionDetail {
+  createSession(
+    projectId: string,
+    options?: CreateChatSessionOptions
+  ): ChatSessionDetail {
     this.assertNotShuttingDown()
     const project = this.deps.projectService.findById(projectId)
     if (!project) {
@@ -431,16 +514,27 @@ export class ChatService {
       throw new Error(`Project folder not found: ${project.path}`)
     }
 
+    const selection = this.deps.settingsService.resolveAgentSelection('chat', {
+      agentId: options?.agentId,
+      modelId: options?.modelId,
+      effort: options?.effort
+    })
+
     const now = new Date().toISOString()
     const record: StoredChatSession = {
       id: randomUUID(),
       projectId,
       title: 'New chat',
-      agentId: this.deps.settingsService.getActiveAgentId(),
+      agentId: selection.agentId,
       acpSessionId: null,
       createdAt: now,
       updatedAt: now,
-      pinned: false
+      pinned: false,
+      permissionMode: this.deps.settingsService.resolvePermissionModeForAgent(
+        selection.agentId
+      ),
+      modelId: selection.modelId,
+      effort: selection.effort
     }
 
     this.deps.repository.insertSession(record)
@@ -531,6 +625,54 @@ export class ChatService {
     return summary
   }
 
+  setSessionPermissionMode(
+    sessionId: string,
+    mode: ChatPermissionMode
+  ): ChatSessionSummary {
+    this.assertNotShuttingDown()
+    if (typeof sessionId !== 'string' || sessionId.trim() === '') {
+      throw new Error('Chat session id is required.')
+    }
+    if (!isChatPermissionMode(mode)) {
+      throw new Error('Invalid chat permission mode.')
+    }
+
+    const record = this.deps.repository.findSession(sessionId)
+    if (!record) {
+      throw new Error('Chat session not found.')
+    }
+
+    this.deps.repository.updateSessionPermissionMode(sessionId, mode)
+    record.permissionMode = mode
+    const runtime = this.runtimes.get(sessionId)
+    if (runtime) {
+      runtime.record.permissionMode = mode
+      const matchingPending = [...this.pendingPermissions.values()].filter(
+        (entry) => entry.runtime === runtime
+      )
+      for (const pending of matchingPending) {
+        const relatedTool = runtime.toolParts.get(pending.part.toolCallId)
+        if (
+          shouldAutoApprovePermission(
+            mode,
+            { toolCallId: pending.part.toolCallId, title: pending.part.title },
+            relatedTool
+          )
+        ) {
+          const allow = pickAutoAllowOption(pending.options)
+          if (allow) {
+            this.settlePermission(pending, allow.optionId)
+          }
+        }
+      }
+    }
+    const summary = runtime
+      ? this.summaryFromRuntime(runtime)
+      : this.detachedSummary(record)
+    this.emit({ type: 'session_updated', session: structuredClone(summary) })
+    return summary
+  }
+
   listPermissionAudit(projectId: string, limit = 100): PermissionAuditEntry[] {
     if (typeof projectId !== 'string' || projectId.trim() === '') {
       throw new Error('Project id is required.')
@@ -595,6 +737,22 @@ export class ChatService {
         trimmedValue
       )
       runtime.configOptions = mapConfigOptions(options)
+      const changedOpt = runtime.configOptions.find(
+        (entry) => entry.id === trimmedConfigId
+      )
+      if (
+        changedOpt &&
+        (changedOpt.category === 'model' || changedOpt.id === 'model')
+      ) {
+        runtime.record.modelId = trimmedValue
+        this.deps.repository.updateSessionModelId(sessionId, trimmedValue)
+      } else if (
+        changedOpt &&
+        isEffortConfigOption(changedOpt as unknown as Record<string, unknown>)
+      ) {
+        runtime.record.effort = trimmedValue
+        this.deps.repository.updateSessionEffort(sessionId, trimmedValue)
+      }
       this.emitSession(runtime)
       return this.detailFromRuntime(runtime)
     })
@@ -1182,6 +1340,11 @@ export class ChatService {
       state: runtime.state,
       error: runtime.error,
       pinned: record.pinned,
+      permissionMode: isChatPermissionMode(record.permissionMode)
+        ? record.permissionMode
+        : 'ask',
+      modelId: record.modelId ?? null,
+      effort: record.effort ?? null,
       usage: runtime.usage ? structuredClone(runtime.usage) : null,
       configOptions: structuredClone(runtime.configOptions)
     }
@@ -1198,6 +1361,11 @@ export class ChatService {
       state: 'detached',
       error: null,
       pinned: record.pinned,
+      permissionMode: isChatPermissionMode(record.permissionMode)
+        ? record.permissionMode
+        : 'ask',
+      modelId: record.modelId ?? null,
+      effort: record.effort ?? null,
       usage: null,
       configOptions: []
     }
@@ -1456,6 +1624,32 @@ export class ChatService {
       this.deps.repository.updateAcpSessionId(runtime.record.id, sessionId)
       if (initialConfigOptions !== null) {
         runtime.configOptions = initialConfigOptions
+      }
+      if (runtime.record.modelId && runtime.configOptions.length > 0) {
+        const updatedOpts = await applyDesiredModelToAcpSession(
+          client,
+          sessionId,
+          runtime.configOptions,
+          runtime.record.modelId,
+          this.deps.logger
+        )
+        assertStillActive()
+        if (updatedOpts) {
+          runtime.configOptions = mapConfigOptions(updatedOpts)
+        }
+      }
+      if (runtime.record.effort && runtime.configOptions.length > 0) {
+        const updatedEffortOpts = await applyDesiredEffortToAcpSession(
+          client,
+          sessionId,
+          runtime.configOptions,
+          runtime.record.effort,
+          this.deps.logger
+        )
+        assertStillActive()
+        if (updatedEffortOpts) {
+          runtime.configOptions = mapConfigOptions(updatedEffortOpts)
+        }
       }
       runtime.state = 'ready'
       if (!runtime.closed && !this.shuttingDown) {
@@ -2048,6 +2242,35 @@ export class ChatService {
         resolvedAt: null,
         createdAt: now,
         updatedAt: now
+      }
+
+      const mode: ChatPermissionMode = isChatPermissionMode(
+        runtime.record.permissionMode
+      )
+        ? runtime.record.permissionMode
+        : 'ask'
+      const autoOption = shouldAutoApprovePermission(mode, toolUpdate, relatedTool)
+        ? pickAutoAllowOption(options)
+        : null
+
+      if (autoOption) {
+        part.status = 'resolved'
+        part.decision = 'allow'
+        part.selectedOptionId = autoOption.optionId
+        part.selectedOptionName = `${autoOption.name} (auto)`
+        part.resolvedAt = now
+        this.appendPart(runtime, part, true)
+        const syntheticPending: PendingPermission = {
+          permissionId,
+          runtime,
+          part,
+          options,
+          resolve,
+          cleanup: () => undefined
+        }
+        this.recordPermissionAudit(syntheticPending, autoOption, now)
+        resolve({ outcome: { outcome: 'selected', optionId: autoOption.optionId } })
+        return
       }
 
       runtime.pendingPermissions.add(permissionId)

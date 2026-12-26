@@ -19,7 +19,7 @@ interface ScaffoldWizardProps {
 const DEFAULT_TOOLS: ScaffoldToolsSelection = {
   selene: true,
   stylua: true,
-  lune: false
+  lune: true
 }
 
 const TOOL_DETAILS: Array<{
@@ -29,7 +29,7 @@ const TOOL_DETAILS: Array<{
 }> = [
   { key: 'selene', name: 'Selene', description: 'Luau linter and Roblox standard library checks' },
   { key: 'stylua', name: 'StyLua', description: 'Deterministic Luau code formatter' },
-  { key: 'lune', name: 'Lune', description: 'Standalone Luau runtime for local scripts and automation' }
+  { key: 'lune', name: 'Lune', description: 'Required standalone Luau runtime for local scripts and automation' }
 ]
 
 // Fallback pins matching src/main/scaffold/toolchainPins.ts; refreshed from
@@ -43,9 +43,9 @@ const DEFAULT_PINNED_TOOLCHAIN: Array<{
 }> = [
   { id: 'rojo', name: 'Rojo', version: '7.8.1', spec: 'rojo-rbx/rojo@7.8.1', optional: false },
   { id: 'wally', name: 'Wally', version: '0.3.2', spec: 'UpliftGames/wally@0.3.2', optional: false },
+  { id: 'lune', name: 'Lune', version: '0.11.2', spec: 'lune-org/lune@0.11.2', optional: false },
   { id: 'selene', name: 'Selene', version: '0.33.0', spec: 'Kampfkarren/selene@0.33.0', optional: true },
-  { id: 'stylua', name: 'StyLua', version: '2.7.0', spec: 'JohnnyMorganz/StyLua@2.7.0', optional: true },
-  { id: 'lune', name: 'Lune', version: '0.11.2', spec: 'lune-org/lune@0.11.2', optional: true }
+  { id: 'stylua', name: 'StyLua', version: '2.7.0', spec: 'JohnnyMorganz/StyLua@2.7.0', optional: true }
 ]
 
 const FOCUSABLE_SELECTOR = [

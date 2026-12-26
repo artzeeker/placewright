@@ -10,15 +10,20 @@ import {
 import type {
   AcpProbeResult,
   AgentDetection,
+  AgentFeature,
   AgentId,
   AppInfo,
+  AppPreferencesUpdate,
   AppUpdateStatus,
+  ChatPermissionMode,
+  FeatureAgentConfig,
   IpcResult,
   McpServerView,
   Project,
   Settings
 } from '@shared/contracts'
 import { AGENT_IDS } from '@shared/contracts'
+import { AppSettingsView } from './components/AppSettingsView'
 import { CommandPalette } from './components/CommandPalette'
 import { EnvironmentDialog } from './components/EnvironmentDialog'
 import { Icon } from './components/Icon'
@@ -44,6 +49,10 @@ import { refreshEnvironment } from './lib/environment'
 // CodeView pulls in Monaco (~7 MB), so load it only when the Code view opens.
 const CodeView = lazy(() =>
   import('./components/CodeView').then((mod) => ({ default: mod.CodeView }))
+)
+// AssetsView pulls in Three.js (~1.5 MB), so load it lazily as well.
+const AssetsView = lazy(() =>
+  import('./components/AssetsView').then((mod) => ({ default: mod.AssetsView }))
 )
 
 function unwrap<T>(result: IpcResult<T>): T {
@@ -77,6 +86,7 @@ export default function App() {
   const [setupPipelineOpen, setSetupPipelineOpen] = useState(false)
   const [setupReopened, setSetupReopened] = useState(false)
   const [autoStartChatProjectId, setAutoStartChatProjectId] = useState<string | null>(null)
+  const [requestedChatDraft, setRequestedChatDraft] = useState<string | null>(null)
   const [codeDirty, setCodeDirty] = useState(false)
   const [requestedCodeFile, setRequestedCodeFile] = useState<string | null>(null)
   const [probeResult, setProbeResult] = useState<AcpProbeResult | null>(null)
@@ -146,12 +156,19 @@ export default function App() {
             settingsResult.value.agentOverridePaths[settingsResult.value.activeAgentId] ?? ''
           )
           const activeId = settingsResult.value.activeProjectId
-          if (
+          const hasValidActive = Boolean(
             activeId &&
-            projectsResult.ok &&
-            projectsResult.value.some((project) => project.id === activeId)
-          ) {
+              projectsResult.ok &&
+              projectsResult.value.some((project) => project.id === activeId)
+          )
+          if (hasValidActive) {
             setActiveProjectId(activeId)
+            if (
+              settingsResult.value.startupView &&
+              settingsResult.value.startupView !== 'projects'
+            ) {
+              setView(settingsResult.value.startupView)
+            }
           }
         } else {
           setError((current) => current ?? settingsResult.error)
@@ -636,6 +653,103 @@ export default function App() {
     }
   }
 
+  useEffect(() => {
+    const density = settings?.uiDensity ?? 'comfortable'
+    document.documentElement.dataset.density = density
+    const fontSize = settings?.editorFontSize ?? 13
+    document.documentElement.style.setProperty('--code-font-size', `${fontSize}px`)
+  }, [settings?.uiDensity, settings?.editorFontSize])
+
+  async function handleUpdatePreferences(patch: AppPreferencesUpdate): Promise<void> {
+    if (busyAction) {
+      return
+    }
+    const previous = settings
+    setError(null)
+    setBusyAction('app-preferences')
+    setSettings((current) => (current ? { ...current, ...patch } : current))
+    try {
+      const saved = unwrap(await window.placewright.settings.setAppPreferences(patch))
+      setSettings(saved)
+    } catch (caught) {
+      if (previous) setSettings(previous)
+      setError(toMessage(caught))
+    } finally {
+      setBusyAction(null)
+    }
+  }
+
+  async function handleSetDefaultAgentModel(
+    agentId: AgentId,
+    modelId: string | null
+  ): Promise<void> {
+    setError(null)
+    try {
+      const saved = unwrap(
+        await window.placewright.settings.setDefaultAgentModel(agentId, modelId)
+      )
+      setSettings(saved)
+    } catch (caught) {
+      setError(toMessage(caught))
+    }
+  }
+
+  async function handleSetDefaultAgentEffort(
+    agentId: AgentId,
+    effort: string | null
+  ): Promise<void> {
+    setError(null)
+    try {
+      const saved = unwrap(
+        await window.placewright.settings.setDefaultAgentEffort(agentId, effort)
+      )
+      setSettings(saved)
+    } catch (caught) {
+      setError(toMessage(caught))
+    }
+  }
+
+  async function handleSetDefaultAgentPermission(
+    agentId: AgentId,
+    mode: ChatPermissionMode | null
+  ): Promise<void> {
+    setError(null)
+    try {
+      const saved = unwrap(
+        await window.placewright.settings.setDefaultAgentPermission(agentId, mode)
+      )
+      setSettings(saved)
+    } catch (caught) {
+      setError(toMessage(caught))
+    }
+  }
+
+  async function handleSetFeatureAgent(
+    feature: AgentFeature,
+    config: FeatureAgentConfig
+  ): Promise<void> {
+    setError(null)
+    setSettings((current) =>
+      current
+        ? {
+            ...current,
+            featureAgents: {
+              ...current.featureAgents,
+              [feature]: config
+            }
+          }
+        : current
+    )
+    try {
+      const saved = unwrap(
+        await window.placewright.settings.setFeatureAgent(feature, config)
+      )
+      setSettings(saved)
+    } catch (caught) {
+      setError(toMessage(caught))
+    }
+  }
+
   async function handleSetDesktopNotifications(enabled: boolean): Promise<void> {
     if (busyAction) {
       return
@@ -966,6 +1080,15 @@ export default function App() {
     setAutoStartChatProjectId(null)
   }, [])
 
+  const handleSendAssetToChat = useCallback((draftText: string) => {
+    setRequestedChatDraft(draftText)
+    setView('chat')
+  }, [])
+
+  const handleRequestedChatDraftConsumed = useCallback(() => {
+    setRequestedChatDraft(null)
+  }, [])
+
   const studioCache =
     activeProject && studioCacheState.projectId === activeProject.id
       ? studioCacheState.cache
@@ -1032,7 +1155,9 @@ export default function App() {
                 ? 'content--code'
                 : view === 'git'
                   ? 'content--git'
-                  : ''
+                  : view === 'assets'
+                    ? 'content--assets'
+                    : ''
           }`}
         >
         {error ? (
@@ -1175,6 +1300,7 @@ export default function App() {
                 onDirtyChange={setCodeDirty}
                 initialFilePath={requestedCodeFile}
                 onInitialFilePathHandled={handleCodeRequestHandled}
+                editorFontSize={settings?.editorFontSize ?? 13}
               />
             </Suspense>
           </ErrorBoundary>
@@ -1182,6 +1308,10 @@ export default function App() {
           <ErrorBoundary scope="git">
             <GitView
               project={activeProject}
+              agents={agents}
+              activeAgentId={activeAgentId}
+              featureAgentConfig={settings?.featureAgents?.git}
+              onSetFeatureAgent={(cfg) => void handleSetFeatureAgent('git', cfg)}
               onGoProjects={() => void handleNavigate('projects')}
               onProjectsChanged={handleProjectsChanged}
               onOpenCodeFile={handleOpenCodeFile}
@@ -1194,20 +1324,80 @@ export default function App() {
               agent={activeAgent}
               agents={agents}
               activeAgentId={activeAgentId}
+              featureAgentConfig={settings?.featureAgents?.chat}
+              defaultModelByAgent={settings?.defaultModelByAgent}
+              defaultEffortByAgent={settings?.defaultEffortByAgent}
               onSelectAgent={(agentId) => void handleSelectAgent(agentId)}
+              onSetFeatureAgent={(cfg) => void handleSetFeatureAgent('chat', cfg)}
               mcpServers={mcpServers}
               onGoProjects={() => void handleNavigate('projects')}
               onGoSettings={() => void handleNavigate('settings')}
               onOpenCodeFile={handleOpenCodeFile}
               autoStartProjectId={autoStartChatProjectId}
               onAutoStartConsumed={handleAutoStartConsumed}
+              initialDraftText={requestedChatDraft}
+              onInitialDraftConsumed={handleRequestedChatDraftConsumed}
             />
+          </ErrorBoundary>
+        ) : view === 'assets' ? (
+          <ErrorBoundary scope="assets">
+            <Suspense fallback={<div className="view-loading">Loading 3D Asset Forge…</div>}>
+              <AssetsView
+                project={activeProject}
+                activeAgent={activeAgent}
+                agents={agents}
+                activeAgentId={activeAgentId}
+                featureAgentConfig={settings?.featureAgents?.assets}
+                defaultModelByAgent={settings?.defaultModelByAgent}
+                defaultEffortByAgent={settings?.defaultEffortByAgent}
+                onSetFeatureAgent={(cfg) => void handleSetFeatureAgent('assets', cfg)}
+                onGoProjects={() => void handleNavigate('projects')}
+                onGoSettings={() => void handleNavigate('settings')}
+                onSendToChat={handleSendAssetToChat}
+              />
+            </Suspense>
           </ErrorBoundary>
         ) : view === 'studio' ? (
           <ErrorBoundary scope="studio">
             <StudioView
               project={activeProject}
               onGoProjects={() => void handleNavigate('projects')}
+            />
+          </ErrorBoundary>
+        ) : view === 'app-settings' ? (
+          <ErrorBoundary scope="settings">
+            <AppSettingsView
+              settings={settings}
+              agents={agents}
+              activeProjectId={activeProjectId || null}
+              appInfo={appInfo}
+              busyAction={busyAction}
+              updateStatus={updateStatus}
+              onUpdatePreferences={(patch) => void handleUpdatePreferences(patch)}
+              onSelectDefaultAgent={(agentId) => void handleSelectAgent(agentId)}
+              onSetDefaultAgentModel={(agentId, modelId) =>
+                void handleSetDefaultAgentModel(agentId, modelId)
+              }
+              onSetDefaultAgentEffort={(agentId, effort) =>
+                void handleSetDefaultAgentEffort(agentId, effort)
+              }
+              onSetDefaultAgentPermission={(agentId, mode) =>
+                void handleSetDefaultAgentPermission(agentId, mode)
+              }
+              onSetFeatureAgent={(feature, cfg) =>
+                void handleSetFeatureAgent(feature, cfg)
+              }
+              onSetDesktopNotifications={(enabled) =>
+                void handleSetDesktopNotifications(enabled)
+              }
+              onSetAutoCheckUpdates={(enabled) =>
+                void handleSetAutoCheckUpdates(enabled)
+              }
+              onCheckForUpdates={() => void handleCheckForUpdates()}
+              onDownloadUpdate={() => void handleDownloadUpdate()}
+              onInstallUpdate={() => void handleInstallUpdate()}
+              onOpenAgentSettings={() => void handleNavigate('settings')}
+              onOpenSetupWizard={handleOpenSetupWizard}
             />
           </ErrorBoundary>
         ) : (
@@ -1241,6 +1431,20 @@ export default function App() {
               mcpServers={mcpServers}
               onRefreshMcp={refreshMcpServers}
               onOpenSetupWizard={handleOpenSetupWizard}
+              onOpenAppSettings={() => void handleNavigate('app-settings')}
+              onAgentsChanged={async () => {
+                const [settingsRes, agentsRes] = await Promise.all([
+                  window.placewright.settings.get(),
+                  window.placewright.agent.list()
+                ])
+                if (settingsRes.ok) {
+                  setSettings(settingsRes.value)
+                  setActiveAgentId(settingsRes.value.activeAgentId)
+                }
+                if (agentsRes.ok) {
+                  setAgents(agentsRes.value)
+                }
+              }}
             />
           </ErrorBoundary>
         )}

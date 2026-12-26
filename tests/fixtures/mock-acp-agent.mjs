@@ -88,6 +88,55 @@ async function handlePrompt(message) {
     return
   }
 
+  if (text.includes('PLACEWRIGHT_PROCEDURAL_3D_REQUEST') && text.includes('REPAIR_TEST')) {
+    sendUpdate(sessionId, {
+      sessionUpdate: 'agent_message_chunk',
+      content: {
+        type: 'text',
+        text: '```js\nfunction build(ctx, p) { throw new Error("intentional syntax fault"); }\n```'
+      }
+    })
+    send({
+      jsonrpc: '2.0',
+      id: message.id,
+      result: { stopReason: 'end_turn' }
+    })
+    return
+  }
+
+  if (
+    text.includes('PLACEWRIGHT_PROCEDURAL_3D_REQUEST') ||
+    text.includes('PLACEWRIGHT_PROCEDURAL_3D_REPAIR') ||
+    text.includes('PLACEWRIGHT_PROCEDURAL_3D_REFINE')
+  ) {
+    const heightDefault = text.includes('REFINE') ? 4.5 : 3.2
+    const code = [
+      'const params = [',
+      `  { key: 'height', label: 'Height (studs)', type: 'number', default: ${heightDefault}, min: 1.5, max: 8, step: 0.25 },`,
+      "  { key: 'color', label: 'Body Color', type: 'color', default: '#b8763e' },",
+      "  { key: 'metalCap', label: 'Metal Cap', type: 'boolean', default: true }",
+      '];',
+      'function build(ctx, p) {',
+      "  const woodMat = ctx.material({ texture: ctx.texture('woodPlanks', { color: p.color, scale: 4, roughness: 0.72 }) });",
+      "  const metalMat = ctx.material({ color: '#c4cdd6', roughness: 0.28, metalness: 0.9 });",
+      "  ctx.part('BarrelBody', ctx.lathe([[0.8, 0], [1.05, p.height * 0.5], [0.8, p.height]], 14), woodMat);",
+      '  if (p.metalCap) {',
+      "    ctx.part('TopRim', ctx.torus(0.84, 0.09, 8, 16), metalMat, { pos: [0, p.height * 0.85, 0] });",
+      '  }',
+      '}'
+    ].join('\n')
+    sendUpdate(sessionId, {
+      sessionUpdate: 'agent_message_chunk',
+      content: { type: 'text', text: '```js\n' + code + '\n```' }
+    })
+    send({
+      jsonrpc: '2.0',
+      id: message.id,
+      result: { stopReason: 'end_turn' }
+    })
+    return
+  }
+
   if (text.startsWith('edit-files')) {
     const cwd = process.cwd()
     fs.mkdirSync(path.join(cwd, 'src'), { recursive: true })

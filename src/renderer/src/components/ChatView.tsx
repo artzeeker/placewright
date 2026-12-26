@@ -5,15 +5,18 @@ import type {
   ChatConfigOptionView,
   ChatEvent,
   ChangesPart,
+  ChatPermissionMode,
   ChatSessionDetail,
   ChatSessionState,
   ChatSessionSummary,
   ChatSessionUsage,
+  FeatureAgentConfig,
   McpServerView,
   PermissionAuditEntry,
   Project
 } from '@shared/contracts'
 import { agentDisplayName, BUILTIN_ROBLOX_MCP_ID, isAgentId } from '@shared/contracts'
+import { EffortSelect, ModelSelect } from './AgentModelPicker'
 import { ChatComposer, getChatDraft } from './ChatComposer'
 import type { DraftOverride } from './ChatComposer'
 import { ChatTimeline } from './ChatTimeline'
@@ -30,13 +33,19 @@ interface ChatViewProps {
   agent: AgentDetection | null
   agents: AgentDetection[]
   activeAgentId: AgentId
+  featureAgentConfig?: FeatureAgentConfig
+  defaultModelByAgent?: Record<string, string>
+  defaultEffortByAgent?: Record<string, string>
   mcpServers?: McpServerView[]
   onSelectAgent: (agentId: AgentId) => void
+  onSetFeatureAgent?: (config: FeatureAgentConfig) => void
   onGoProjects: () => void
   onGoSettings: () => void
   onOpenCodeFile?: (relativePath: string) => void
   autoStartProjectId?: string | null
   onAutoStartConsumed?: () => void
+  initialDraftText?: string | null
+  onInitialDraftConsumed?: () => void
 }
 
 function errorMessage(error: unknown): string {
@@ -54,6 +63,9 @@ function toSummary(detail: ChatSessionDetail): ChatSessionSummary {
     state: detail.state,
     error: detail.error,
     pinned: detail.pinned,
+    permissionMode: detail.permissionMode,
+    modelId: detail.modelId,
+    effort: detail.effort,
     usage: detail.usage,
     configOptions: detail.configOptions
   }
@@ -311,13 +323,19 @@ export function ChatView({
   agent,
   agents,
   activeAgentId,
+  featureAgentConfig,
+  defaultModelByAgent,
+  defaultEffortByAgent,
   mcpServers = [],
   onSelectAgent,
+  onSetFeatureAgent,
   onGoProjects,
   onGoSettings,
   onOpenCodeFile,
   autoStartProjectId,
-  onAutoStartConsumed
+  onAutoStartConsumed,
+  initialDraftText,
+  onInitialDraftConsumed
 }: ChatViewProps) {
   const projectId = activeProject?.id ?? ''
   const [sessions, setSessions] = useState<ChatSessionSummary[]>([])
@@ -352,6 +370,7 @@ export function ChatView({
   const [headerAction, setHeaderAction] = useState<'rename' | 'pin' | 'export' | null>(null)
   const [sessionNotice, setSessionNotice] = useState<string | null>(null)
   const [configBusyId, setConfigBusyId] = useState<string | null>(null)
+  const [permissionModeBusy, setPermissionModeBusy] = useState(false)
   const [auditOpen, setAuditOpen] = useState(false)
   const [auditLoading, setAuditLoading] = useState(false)
   const [auditEntries, setAuditEntries] = useState<PermissionAuditEntry[]>([])
@@ -857,11 +876,32 @@ export function ChatView({
     agentReady,
     onAutoStartConsumed
   ])
+
+  useEffect(() => {
+    if (!initialDraftText || !selectedSessionId) {
+      return
+    }
+    draftNonceRef.current += 1
+    setDraftOverride({ text: initialDraftText, nonce: draftNonceRef.current })
+    onInitialDraftConsumed?.()
+  }, [initialDraftText, selectedSessionId, onInitialDraftConsumed])
   const changesLocked =
     detail !== null &&
     (detail.state === 'starting' || detail.state === 'running' || detail.state === 'cancelling')
   const activeProjectLabel = useMemo(() => activeProject?.name ?? '', [activeProject?.name])
-  const activeAgentName = agent?.name ?? agentDisplayName(activeAgentId)
+  const newChatAgentId = featureAgentConfig?.agentId ?? activeAgentId
+  const newChatAgent =
+    agents.find((candidate) => candidate.id === newChatAgentId) ?? agent
+  const newChatModelId =
+    featureAgentConfig?.modelId ??
+    defaultModelByAgent?.[newChatAgentId] ??
+    null
+  const newChatEffort =
+    featureAgentConfig?.effort ??
+    defaultEffortByAgent?.[newChatAgentId] ??
+    null
+  const activeAgentName = newChatAgent?.name ?? agentDisplayName(newChatAgentId)
+  const newChatAgentReady = newChatAgent?.status === 'ready'
   const sessionAgent = detail
     ? (agents.find((candidate) => candidate.id === detail.agentId) ?? null)
     : null
@@ -902,7 +942,12 @@ export function ChatView({
   }
 
   async function handleNewChat(): Promise<void> {
-    if (!activeProject || !activeProject.exists || !agentReady || creatingRef.current) {
+    if (
+      !activeProject ||
+      !activeProject.exists ||
+      !(newChatAgentReady || agentReady) ||
+      creatingRef.current
+    ) {
       return
     }
     const projectIdAtStart = projectIdRef.current
@@ -910,7 +955,11 @@ export function ChatView({
     setCreating(true)
     setComposerError(null)
     try {
-      const result = await window.placewright.chat.createSession(activeProject.id)
+      const result = await window.placewright.chat.createSession(activeProject.id, {
+        agentId: newChatAgentId,
+        modelId: newChatModelId,
+        effort: newChatEffort
+      })
       if (projectIdRef.current !== projectIdAtStart) {
         return
       }
@@ -1512,6 +1561,47 @@ export function ChatView({
     }
   }
 
+  async function handlePermissionModeChange(mode: ChatPermissionMode): Promise<void> {
+    const current = detailRef.current
+    if (!current || permissionModeBusy || current.permissionMode === mode) {
+      return
+    }
+    const sessionId = current.id
+    const projectIdAtStart = projectIdRef.current
+    setPermissionModeBusy(true)
+    setComposerError(null)
+    try {
+      const result = await window.placewright.chat.setPermissionMode(sessionId, mode)
+      if (selectedRef.current !== sessionId || projectIdRef.current !== projectIdAtStart) {
+        return
+      }
+      if (!result.ok) {
+        setComposerError(result.error)
+        return
+      }
+      const summary = result.value
+      setSessions((previous) => upsertSession(previous, summary))
+      setDetail((previous) =>
+        previous && previous.id === summary.id ? { ...previous, ...summary } : previous
+      )
+      const label =
+        mode === 'ask'
+          ? 'Ask every time'
+          : mode === 'auto-read'
+            ? 'Auto reads'
+            : mode === 'auto-edit'
+              ? 'Auto edits'
+              : 'Allow all'
+      showSessionNotice(`Permission mode set to ${label}.`)
+    } catch (caught) {
+      if (selectedRef.current === sessionId && projectIdRef.current === projectIdAtStart) {
+        setComposerError(errorMessage(caught))
+      }
+    } finally {
+      setPermissionModeBusy(false)
+    }
+  }
+
   function handleStartRename(): void {
     const current = detailRef.current
     if (!current || headerActionRef.current) {
@@ -1708,14 +1798,18 @@ export function ChatView({
           </p>
         </div>
         <div className="chat-page-header__actions">
-          <label className="chat-agent-select">
+          <div className="chat-agent-select">
             <span>New chats</span>
             <select
-              value={activeAgentId}
+              value={newChatAgentId}
               aria-label="Agent for new chats"
               onChange={(event) => {
                 if (isAgentId(event.target.value)) {
-                  onSelectAgent(event.target.value)
+                  if (onSetFeatureAgent) {
+                    onSetFeatureAgent({ agentId: event.target.value, modelId: null })
+                  } else {
+                    onSelectAgent(event.target.value)
+                  }
                 }
               }}
               disabled={agentOptions.length === 0}
@@ -1727,7 +1821,44 @@ export function ChatView({
                 </option>
               ))}
             </select>
-          </label>
+            <ModelSelect
+              agentId={newChatAgentId}
+              modelId={newChatModelId}
+              projectId={activeProject?.id}
+              disabled={!newChatAgentReady}
+              ariaLabel="Model for new chats"
+              testId="chat-new-model-select"
+              placeholder="Default model"
+              className="chat-config__select"
+              onChange={(nextModel) => {
+                onSetFeatureAgent?.({
+                  agentId: featureAgentConfig?.agentId ?? newChatAgentId,
+                  modelId: nextModel,
+                  effort: featureAgentConfig?.effort ?? null
+                })
+              }}
+              style={{ maxWidth: 170 }}
+            />
+            <EffortSelect
+              agentId={newChatAgentId}
+              effort={newChatEffort}
+              projectId={activeProject?.id}
+              disabled={!newChatAgentReady}
+              hideWhenUnsupported
+              ariaLabel="Effort for new chats"
+              testId="chat-new-effort-select"
+              placeholder="Default effort"
+              className="chat-config__select"
+              onChange={(nextEffort) => {
+                onSetFeatureAgent?.({
+                  agentId: featureAgentConfig?.agentId ?? newChatAgentId,
+                  modelId: featureAgentConfig?.modelId ?? null,
+                  effort: nextEffort
+                })
+              }}
+              style={{ maxWidth: 135 }}
+            />
+          </div>
           {activeProject ? (
             <div className="project-context" title={activeProject.path}>
               <Icon name="folder" size={16} />
@@ -2159,6 +2290,7 @@ export function ChatView({
                       <StatusPill tone={chatStateTone(detail.state)} dot>
                         {chatStateLabel(detail.state)}
                       </StatusPill>
+                      <StatusPill tone="neutral">{sessionAgentName}</StatusPill>
                       <span className="chat-panel__path" title={activeProject.path}>
                         {activeProject.name} · {activeProject.path}
                       </span>
@@ -2386,6 +2518,9 @@ export function ChatView({
                   error={composerError}
                   draftOverride={draftOverride}
                   queued={activeQueue}
+                  permissionMode={detail.permissionMode ?? 'ask'}
+                  permissionBusy={permissionModeBusy}
+                  onChangePermissionMode={(mode) => void handlePermissionModeChange(mode)}
                   onSend={sendText}
                   onQueue={handleQueueMessage}
                   onRemoveQueued={handleRemoveQueued}

@@ -30,7 +30,7 @@ describe('SettingsService', () => {
   })
 
   it('returns defaults for a new database', () => {
-    expect(service.getSettings()).toEqual({
+    expect(service.getSettings()).toMatchObject({
       activeAgentId: AGENT_IDS.deepseekHarness,
       agentOverridePaths: {
         [AGENT_IDS.deepseekHarness]: '',
@@ -38,7 +38,12 @@ describe('SettingsService', () => {
       },
       activeProjectId: '',
       desktopNotifications: true,
-      autoCheckUpdates: true
+      autoCheckUpdates: true,
+      defaultPermissionMode: 'ask',
+      uiDensity: 'comfortable',
+      editorFontSize: 13,
+      startupView: 'projects',
+      customAgents: []
     })
   })
 
@@ -136,7 +141,7 @@ describe('SettingsService', () => {
     service.setActiveProjectId('abc')
 
     const second = new SettingsService(new SettingsRepository(database.connection))
-    expect(second.getSettings()).toEqual({
+    expect(second.getSettings()).toMatchObject({
       activeAgentId: AGENT_IDS.omp,
       agentOverridePaths: {
         [AGENT_IDS.deepseekHarness]: 'C:\\custom\\dsh.cmd',
@@ -146,6 +151,41 @@ describe('SettingsService', () => {
       desktopNotifications: true,
       autoCheckUpdates: true
     })
+  })
+
+  it('persists app preferences and custom ACP agents', () => {
+    const updated = service.setAppPreferences({
+      defaultPermissionMode: 'auto-edit',
+      uiDensity: 'compact',
+      editorFontSize: 15,
+      startupView: 'chat'
+    })
+    expect(updated).toMatchObject({
+      defaultPermissionMode: 'auto-edit',
+      uiDensity: 'compact',
+      editorFontSize: 15,
+      startupView: 'chat'
+    })
+    expect(() =>
+      service.setAppPreferences({ editorFontSize: 9 })
+    ).toThrow(/between 11 and 20/i)
+
+    const launcher =
+      process.platform === 'win32' ? 'C:\\tools\\my-acp.exe' : '/usr/local/bin/my-acp'
+    const added = service.addCustomAgent({
+      name: 'My ACP Agent',
+      commandPath: launcher,
+      args: ['--acp']
+    })
+    expect(added.id).toBe('custom:my-acp-agent')
+    expect(service.getCustomAgents()).toEqual([added])
+
+    service.setActiveAgentId(added.id)
+    expect(service.getActiveAgentId()).toBe(added.id)
+
+    service.removeCustomAgent(added.id)
+    expect(service.getCustomAgents()).toEqual([])
+    expect(service.getActiveAgentId()).toBe(AGENT_IDS.deepseekHarness)
   })
 
   it('rejects invalid, UNC, relative, and oversized launcher paths', () => {
@@ -192,5 +232,90 @@ describe('SettingsService', () => {
     expect(service.getOnboardingCompletedVersion()).toBe(0)
     expect(() => service.setOnboardingCompletedVersion(-1)).toThrow()
     expect(() => service.setDefaultProjectsDir('relative/path')).toThrow()
+  })
+
+  it('persists per-agent default models, per-feature agents, resolution precedence, and custom cleanup', () => {
+    service.setActiveAgentId(AGENT_IDS.deepseekHarness)
+    service.setDefaultModelForAgent(AGENT_IDS.deepseekHarness, 'dsh-default-model')
+    service.setDefaultModelForAgent(AGENT_IDS.omp, 'omp-default-model')
+
+    expect(service.getDefaultModelForAgent(AGENT_IDS.deepseekHarness)).toBe('dsh-default-model')
+    expect(service.resolveAgentSelection('chat')).toEqual({
+      agentId: AGENT_IDS.deepseekHarness,
+      modelId: 'dsh-default-model',
+      effort: null
+    })
+
+    // Feature override beats global default
+    service.setFeatureAgent('assets', { agentId: AGENT_IDS.omp, modelId: null })
+    expect(service.resolveAgentSelection('assets')).toEqual({
+      agentId: AGENT_IDS.omp,
+      modelId: 'omp-default-model',
+      effort: null
+    })
+
+    // Explicit override beats feature override
+    expect(
+      service.resolveAgentSelection('assets', {
+        agentId: AGENT_IDS.deepseekHarness,
+        modelId: 'explicit-model'
+      })
+    ).toEqual({
+      agentId: AGENT_IDS.deepseekHarness,
+      modelId: 'explicit-model',
+      effort: null
+    })
+
+    // Per-agent effort defaults, feature effort overrides, and permission overrides
+    service.setAppPreferences({ defaultPermissionMode: 'ask' })
+    service.setDefaultEffortForAgent(AGENT_IDS.deepseekHarness, 'high')
+    service.setDefaultEffortForAgent(AGENT_IDS.omp, 'max')
+    service.setDefaultPermissionForAgent(AGENT_IDS.omp, 'auto-edit')
+    expect(service.getDefaultEffortForAgent(AGENT_IDS.deepseekHarness)).toBe('high')
+    expect(service.resolvePermissionModeForAgent(AGENT_IDS.deepseekHarness)).toBe('ask')
+    expect(service.resolvePermissionModeForAgent(AGENT_IDS.omp)).toBe('auto-edit')
+    expect(service.resolveAgentSelection('chat')).toEqual({
+      agentId: AGENT_IDS.deepseekHarness,
+      modelId: 'dsh-default-model',
+      effort: 'high'
+    })
+    service.setFeatureAgent('chat', { agentId: AGENT_IDS.omp, modelId: null, effort: 'low' })
+    expect(service.resolveAgentSelection('chat')).toEqual({
+      agentId: AGENT_IDS.omp,
+      modelId: 'omp-default-model',
+      effort: 'low'
+    })
+    expect(
+      service.resolveAgentSelection('chat', { effort: 'off' })
+    ).toEqual({
+      agentId: AGENT_IDS.omp,
+      modelId: 'omp-default-model',
+      effort: 'off'
+    })
+    service.setDefaultPermissionForAgent(AGENT_IDS.omp, null)
+    expect(service.resolvePermissionModeForAgent(AGENT_IDS.omp)).toBe('ask')
+
+    // Removing a custom agent clears its default model, effort, permission, & feature references
+    const launcher =
+      process.platform === 'win32' ? 'C:\\tools\\temp-acp.exe' : '/usr/local/bin/temp-acp'
+    const custom = service.addCustomAgent({
+      name: 'Temp ACP',
+      commandPath: launcher,
+      args: ['--acp']
+    })
+    service.setDefaultModelForAgent(custom.id, 'custom-model-1')
+    service.setDefaultEffortForAgent(custom.id, 'max')
+    service.setDefaultPermissionForAgent(custom.id, 'full-auto')
+    service.setFeatureAgent('git', { agentId: custom.id, modelId: 'custom-model-1', effort: 'max' })
+
+    service.removeCustomAgent(custom.id)
+    expect(service.getDefaultModelForAgent(custom.id)).toBe('')
+    expect(service.getDefaultEffortForAgent(custom.id)).toBe('')
+    expect(service.getDefaultPermissionForAgent(custom.id)).toBeNull()
+    expect(service.getFeatureAgent('git')).toEqual({
+      agentId: null,
+      modelId: null,
+      effort: null
+    })
   })
 })

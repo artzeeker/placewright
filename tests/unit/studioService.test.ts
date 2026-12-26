@@ -18,7 +18,8 @@ import { ProcessSupervisor } from '../../src/main/process/processSupervisor'
 import {
   StudioService,
   extractImageFromMcp,
-  inferPlayState
+  inferPlayState,
+  readRobloxVfsGrantDirectories
 } from '../../src/main/studio/studioService'
 
 vi.setConfig({ testTimeout: 30_000 })
@@ -786,6 +787,151 @@ describe('StudioService', () => {
     expect(status.rojo.state).toBe('unavailable')
     expect(status.rojo.message).toMatch(/No Rojo project file/i)
   })
+
+  it('passes datamodel_type inferred from get_studio_state to screen_capture', async () => {
+    const strictMcp = createScriptLauncher(
+      tempRoot,
+      'strict-capture-mcp',
+      'import fs from \'node:fs\'\n' + buildFakeMcpSource({
+        toolCallBody: `
+    const state = JSON.parse(fs.readFileSync(process.env.FAKE_STUDIO_STATE_FILE, 'utf8'))
+    const playing = Boolean(state.playing)
+    if (name === 'list_roblox_studios') {
+      toolText(id, JSON.stringify({ studios: [{ id: 'studio-1', name: 'Strict Place', mode: playing ? 'Play' : 'Edit' }] }))
+      return
+    }
+    if (name === 'get_studio_state') {
+      toolText(id, JSON.stringify({
+        studioId: 'studio-1',
+        mode: playing ? 'Play' : 'Edit',
+        isPlaying: playing,
+        datamodelTypes: playing ? ['Client', 'Server'] : []
+      }))
+      return
+    }
+    if (name === 'screen_capture') {
+      if (args.datamodel_type !== 'Edit' && args.datamodel_type !== 'Client') {
+        toolError(id, 'datamodel_type is required')
+        return
+      }
+      reply(id, {
+        content: [
+          { type: 'text', text: 'Captured (' + args.datamodel_type + ')' },
+          { type: 'image', mimeType: 'image/png', data: '${TINY_PNG_B64}' }
+        ]
+      })
+      return
+    }
+    toolError(id, 'Unhandled tool: ' + name)
+        `
+      })
+    )
+    const service = makeService({ PLACEWRIGHT_STUDIO_MCP_PATH: strictMcp })
+
+    writeState({ studioOpen: true, playing: false })
+    const editShot = await service.getScreenshot(projectId, 'studio-1')
+    expect(editShot.mimeType).toBe('image/png')
+    expect(editShot.note).toContain('Captured (Edit)')
+
+    writeState({ studioOpen: true, playing: true })
+    const clientShot = await service.getScreenshot(projectId, 'studio-1')
+    expect(clientShot.mimeType).toBe('image/png')
+    expect(clientShot.note).toContain('Captured (Client)')
+  })
+
+  it('retries empty list_roblox_studios during MCP warm-up, coalesces concurrent callers, and stops retrying after completion', async () => {
+    const countFile = path.join(tempRoot, 'list-calls.txt')
+    const warmupMcp = createScriptLauncher(
+      tempRoot,
+      'warmup-studio-mcp',
+      'import fs from \'node:fs\'\n' + buildFakeMcpSource({
+        toolCallBody: `
+    const countPath = ${JSON.stringify(countFile)}
+    if (name === 'list_roblox_studios') {
+      const prev = fs.existsSync(countPath) ? Number(fs.readFileSync(countPath, 'utf8')) : 0
+      const next = prev + 1
+      fs.writeFileSync(countPath, String(next), 'utf8')
+      if (next <= 2) {
+        toolText(id, JSON.stringify({ studios: [] }))
+      } else {
+        toolText(id, JSON.stringify({ studios: [{ id: 'studio-warm', name: 'Warmup Place', mode: 'Edit' }] }))
+      }
+      return
+    }
+    if (name === 'get_studio_state') {
+      toolText(id, JSON.stringify({ studioId: 'studio-warm', mode: 'Edit', isPlaying: false }))
+      return
+    }
+    toolError(id, 'Unhandled tool: ' + name)
+        `
+      })
+    )
+    const warmupService = new StudioService({
+      projectService,
+      supervisor,
+      env: createEnv({
+        PLACEWRIGHT_STUDIO_MCP_PATH: warmupMcp,
+        PLACEWRIGHT_STUDIO_VERSIONS_DIR: emptyVersionsDir,
+        PLACEWRIGHT_ROJO_PATH: fakeRojo,
+        FAKE_STUDIO_STATE_FILE: stateFile
+      }),
+      appVersion: '0.1.0',
+      studioWarmupRetryDelaysMs: [35, 35]
+    })
+    services.push(warmupService)
+
+    const [first, second] = await Promise.all([
+      warmupService.getCockpitStatus(projectId),
+      warmupService.getCockpitStatus(projectId)
+    ])
+    expect(first.studios).toHaveLength(1)
+    expect(first.studios[0]).toMatchObject({ id: 'studio-warm', name: 'Warmup Place' })
+    expect(second.studios).toHaveLength(1)
+    expect(second.studios[0]).toMatchObject({ id: 'studio-warm', name: 'Warmup Place' })
+    expect(Number(readFileSync(countFile, 'utf8'))).toBe(3)
+
+    const emptyCountFile = path.join(tempRoot, 'empty-list-calls.txt')
+    const alwaysEmptyMcp = createScriptLauncher(
+      tempRoot,
+      'empty-studio-mcp',
+      'import fs from \'node:fs\'\n' + buildFakeMcpSource({
+        toolCallBody: `
+    const countPath = ${JSON.stringify(emptyCountFile)}
+    if (name === 'list_roblox_studios') {
+      const prev = fs.existsSync(countPath) ? Number(fs.readFileSync(countPath, 'utf8')) : 0
+      fs.writeFileSync(countPath, String(prev + 1), 'utf8')
+      toolText(id, JSON.stringify({ studios: [] }))
+      return
+    }
+    toolError(id, 'No active Roblox Studio instance is connected.')
+        `
+      })
+    )
+    const emptyService = new StudioService({
+      projectService,
+      supervisor,
+      env: createEnv({
+        PLACEWRIGHT_STUDIO_MCP_PATH: alwaysEmptyMcp,
+        PLACEWRIGHT_STUDIO_VERSIONS_DIR: emptyVersionsDir,
+        PLACEWRIGHT_ROJO_PATH: fakeRojo,
+        FAKE_STUDIO_STATE_FILE: stateFile
+      }),
+      appVersion: '0.1.0',
+      studioWarmupRetryDelaysMs: [40, 40]
+    })
+    services.push(emptyService)
+
+    const firstEmpty = await emptyService.getCockpitStatus(projectId)
+    expect(firstEmpty.studios).toEqual([])
+    expect(Number(readFileSync(emptyCountFile, 'utf8'))).toBe(3)
+
+    const secondStart = Date.now()
+    const secondEmpty = await emptyService.getCockpitStatus(projectId)
+    const secondElapsedMs = Date.now() - secondStart
+    expect(secondEmpty.studios).toEqual([])
+    expect(Number(readFileSync(emptyCountFile, 'utf8'))).toBe(4)
+    expect(secondElapsedMs).toBeLessThan(60)
+  })
 })
 
 describe('StudioService screenshot parsing', () => {
@@ -916,5 +1062,53 @@ describe('inferPlayState', () => {
     expect(inferPlayState('Edit')).toBe(false)
     expect(inferPlayState({ mode: 'Play', isPlaying: true }, null, null)).toBe(true)
     expect(inferPlayState({ mode: 'Edit', isPlaying: false }, null, null)).toBe(false)
+  })
+})
+
+describe('readRobloxVfsGrantDirectories', () => {
+  it('reads agent_assistant grants and ignores markers, malformed JSON, and other plugins', () => {
+    const tempDir = mkdtempSync(path.join(os.tmpdir(), 'placewright-vfs-grants-'))
+    try {
+      const grantsDir = path.join(tempDir, 'LocalStorage', 'VirtualFileSystem', 'grants')
+      mkdirSync(grantsDir, { recursive: true })
+      writeFileSync(path.join(grantsDir, 'upload-directories.migrated'), 'hash')
+      writeFileSync(path.join(grantsDir, 'broken.json'), '{not-json')
+      writeFileSync(
+        path.join(grantsDir, 'agent.json'),
+        JSON.stringify({
+          version: 1,
+          pluginId: 'agent_assistant',
+          realPath: 'C:\\Users\\Demo\\Documents\\Placewright Projects',
+          isDirectory: true,
+          access: 'ReadWrite'
+        })
+      )
+      writeFileSync(
+        path.join(grantsDir, 'agent-dup.json'),
+        JSON.stringify({
+          version: 1,
+          pluginId: 'agent_assistant',
+          realPath: 'c:/users/demo/documents/placewright projects/'
+        })
+      )
+      writeFileSync(
+        path.join(grantsDir, 'other-plugin.json'),
+        JSON.stringify({
+          version: 1,
+          pluginId: 'some_other_plugin',
+          realPath: 'C:\\Users\\Demo\\Documents\\Ignored'
+        })
+      )
+      const dirs = readRobloxVfsGrantDirectories(
+        { PLACEWRIGHT_ROBLOX_DIR: tempDir },
+        'win32'
+      )
+      expect(dirs).toHaveLength(1)
+      expect(path.win32.resolve(dirs[0]).toLowerCase()).toBe(
+        'c:\\users\\demo\\documents\\placewright projects'
+      )
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true })
+    }
   })
 })

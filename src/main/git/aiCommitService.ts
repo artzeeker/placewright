@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type {
+  AgentId,
   AiCommitDraft,
   AiCommitExecuteRequest,
   GitStatusResult
@@ -9,6 +10,10 @@ import {
   pickAutoAuthenticateMethod,
   type AgentService
 } from '../agents/agentService'
+import {
+  applyDesiredEffortToAcpSession,
+  applyDesiredModelToAcpSession
+} from '../agents/agentModelsService'
 import { redactText, type Logger } from '../logging/logger'
 import type { ProcessSupervisor } from '../process/processSupervisor'
 import type { ProjectService } from '../projects/projectService'
@@ -81,7 +86,12 @@ export class AiCommitService {
 
   async draftCommitMessage(
     projectId: string,
-    options: { stageAllIfUnstaged?: boolean } = {}
+    options: {
+      stageAllIfUnstaged?: boolean
+      agentId?: AgentId
+      modelId?: string | null
+      effort?: string | null
+    } = {}
   ): Promise<AiCommitDraft> {
     const project = this.projectService.findById(projectId)
     if (!project) {
@@ -134,10 +144,18 @@ export class AiCommitService {
       }
     }
 
-    const activeAgentId = this.settingsService.getActiveAgentId()
-    const overridePath = this.settingsService.getAgentOverridePath(activeAgentId)
-    const provider = this.agentService.getProvider(activeAgentId)
-    const detection = await this.agentService.detect(activeAgentId, overridePath)
+    const {
+      agentId: selectedAgentId,
+      modelId: selectedModelId,
+      effort: selectedEffort
+    } = this.settingsService.resolveAgentSelection('git', {
+      agentId: options.agentId,
+      modelId: options.modelId,
+      effort: options.effort
+    })
+    const overridePath = this.settingsService.getAgentOverridePath(selectedAgentId)
+    const provider = this.agentService.getProvider(selectedAgentId)
+    const detection = await this.agentService.detect(selectedAgentId, overridePath)
     if (detection.status !== 'ready' || !detection.commandPath) {
       throw new Error(
         detection.message ??
@@ -197,6 +215,26 @@ export class AiCommitService {
       const session = await client.createSession(project.path, [], {
         timeoutMs: DRAFT_TIMEOUT_MS
       })
+      let activeOptions = session.configOptions
+      if (selectedModelId && activeOptions?.length) {
+        const updated = await applyDesiredModelToAcpSession(
+          client,
+          session.sessionId,
+          activeOptions,
+          selectedModelId,
+          this.logger
+        )
+        if (updated) activeOptions = updated
+      }
+      if (selectedEffort && activeOptions?.length) {
+        await applyDesiredEffortToAcpSession(
+          client,
+          session.sessionId,
+          activeOptions,
+          selectedEffort,
+          this.logger
+        )
+      }
       await client.prompt(session.sessionId, promptText, {
         timeoutMs: DRAFT_TIMEOUT_MS
       })
@@ -207,7 +245,9 @@ export class AiCommitService {
     const sanitized = sanitizeCommitDraft(collected.join(''))
     this.logger.info('AI commit message drafted', {
       projectId,
-      agentId: activeAgentId,
+      agentId: selectedAgentId,
+      modelId: selectedModelId,
+      effort: selectedEffort,
       fileCount: targetFiles.length,
       stagedOnly
     })

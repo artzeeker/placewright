@@ -108,6 +108,59 @@ export const MIGRATIONS: readonly Migration[] = [
 
       CREATE INDEX idx_mcp_servers_created ON mcp_servers (created_at ASC);
     `
+  },
+  {
+    version: 5,
+    name: 'project_assets',
+    sql: `
+      CREATE TABLE project_assets (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL,
+        slug TEXT NOT NULL,
+        name TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        source_format TEXT NOT NULL,
+        profile TEXT NOT NULL,
+        status TEXT NOT NULL,
+        score INTEGER NOT NULL,
+        total_triangles INTEGER NOT NULL,
+        mesh_count INTEGER NOT NULL,
+        file_size_bytes INTEGER NOT NULL,
+        dimensions_json TEXT NOT NULL,
+        roblox_asset_id TEXT,
+        prompt TEXT,
+        style TEXT,
+        meta_json TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE,
+        UNIQUE (project_id, slug)
+      );
+
+      CREATE INDEX idx_project_assets_project_updated
+        ON project_assets (project_id, updated_at DESC);
+    `
+  },
+  {
+    version: 6,
+    name: 'chat_permission_mode',
+    sql: `
+      ALTER TABLE chat_sessions ADD COLUMN permission_mode TEXT NOT NULL DEFAULT 'ask';
+    `
+  },
+  {
+    version: 7,
+    name: 'chat_session_model',
+    sql: `
+      ALTER TABLE chat_sessions ADD COLUMN model_id TEXT;
+    `
+  },
+  {
+    version: 8,
+    name: 'chat_session_effort',
+    sql: `
+      ALTER TABLE chat_sessions ADD COLUMN effort TEXT;
+    `
   }
 ]
 

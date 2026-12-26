@@ -17,7 +17,7 @@ export function redactText(text: string): string {
     .replace(/\bAIza[0-9A-Za-z_-]{20,}\b/g, '[redacted-google-key]')
     .replace(/([a-z][a-z0-9+.-]*:\/\/)([^/\s]+)@/gi, '$1[redacted]@')
     .replace(
-      /\b(api[_-]?key|access[_-]?token|auth[_-]?token|client[_-]?secret|password|passwd|roblosecurity)\b(['"]?)(\s*[:=]\s*)(['"]?)[^\s'",;}{]+/gi,
+      /\b(api[_-]?key|x-api-key|access[_-]?token|auth[_-]?token|client[_-]?secret|password|passwd|roblosecurity)\b(['"]?)(\s*[:=]\s*)(['"]?)[^\s'",;}{]+/gi,
       (
         _match,
         key: string,

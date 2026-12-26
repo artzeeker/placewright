@@ -17,7 +17,7 @@ import type {
 import { SETUP_ROKIT_TOOL_IDS } from '@shared/contracts'
 import type { ProjectEnvironmentService } from '../environment/projectEnvironmentService'
 import type { Logger } from '../logging/logger'
-import { captureCommand } from '../process/command'
+import { buildCommandInvocation, captureCommand } from '../process/command'
 import type { ProcessSupervisor } from '../process/processSupervisor'
 import {
   findOnPath,
@@ -389,8 +389,54 @@ export class ToolInstallerService {
           return this.finalizeResult(toolId, true, 'Rojo Studio plugin installed.')
         }
 
-        if (request.method === 'winget' && (toolId === 'git' || toolId === 'gh')) {
-          const packageId = toolId === 'git' ? 'Git.Git' : 'GitHub.cli'
+        if (toolId === 'studio') {
+          const wingetAvailable = Boolean(
+            findOnPath(this.env, 'winget', this.platform)
+          )
+          const useWinget =
+            request.method === 'winget' ||
+            (request.method === undefined && wingetAvailable)
+          if (useWinget) {
+            const result = await this.installWithWinget('Roblox.RobloxStudio', op)
+            if (!result.ok) {
+              return this.finalizeResult(
+                'studio',
+                false,
+                result.error,
+                [
+                  'Try "Download & Run Installer" instead, or run "winget install --id Roblox.RobloxStudio" in a terminal.'
+                ],
+                result.cancelled
+              )
+            }
+            const verified = await this.finalizeResult(
+              'studio',
+              true,
+              'Roblox Studio installed via winget.'
+            )
+            op.progress({
+              phase: 'completed',
+              message: 'Roblox Studio installed via winget.',
+              percent: 100,
+              bytesDownloaded: null,
+              bytesTotal: null,
+              logLine: 'Roblox Studio installation completed.'
+            })
+            return verified
+          }
+          const launchResult = await this.downloadAndLaunchStudioInstaller(op)
+          return this.finalizeResult('studio', launchResult.launched, launchResult.message)
+        }
+
+        if (request.method === 'winget' && (toolId === 'git' || toolId === 'gh' || toolId === 'rokit')) {
+          const packageId =
+            toolId === 'git'
+              ? 'Git.Git'
+              : toolId === 'gh'
+                ? 'GitHub.cli'
+                : 'Rojo.Rokit'
+          const label =
+            toolId === 'git' ? 'Git' : toolId === 'gh' ? 'GitHub CLI' : 'Rokit'
           const result = await this.installWithWinget(packageId, op)
           if (!result.ok) {
             return this.finalizeResult(
@@ -398,7 +444,7 @@ export class ToolInstallerService {
               false,
               result.error,
               [
-                `Retry with portable ${toolId === 'git' ? 'MinGit' : 'GitHub CLI'} or run "winget install --id ${packageId}" in a terminal.`
+                `Retry with portable ${label} or run "winget install --id ${packageId}" in a terminal.`
               ],
               result.cancelled
             )
@@ -406,7 +452,7 @@ export class ToolInstallerService {
           return this.finalizeResult(
             toolId,
             true,
-            `${toolId === 'git' ? 'Git' : 'GitHub CLI'} installed via winget.`
+            `${label} installed via winget.`
           )
         }
 
@@ -666,45 +712,64 @@ export class ToolInstallerService {
       }
     }
 
-    return this.runExclusive('studio', async (op) => {
-      const catalog = this.getCatalog()
-      const installerPath = path.join(
-        os.tmpdir(),
-        `Placewright-RobloxStudioInstaller-${randomUUID()}.exe`
-      )
-      await this.downloadFile(
-        catalog.studioInstallerUrl,
-        installerPath,
-        catalog.allowLocalhostHttp,
-        op,
-        null
-      )
-      const header = readFileSync(installerPath).subarray(0, 2)
-      if (header.length < 2 || header[0] !== 0x4d || header[1] !== 0x5a) {
-        await rm(installerPath, { force: true }).catch(() => undefined)
-        throw new Error('Downloaded Roblox Studio installer is not a valid Windows executable.')
-      }
-      if (!this.openPath) {
-        throw new Error('Installer launcher is not available.')
-      }
-      const openError = await this.openPath(installerPath)
-      if (openError) {
-        throw new Error(`Could not launch Roblox Studio installer: ${openError}`)
-      }
-      op.progress({
-        phase: 'completed',
-        message: 'Roblox Studio installer launched.',
-        percent: 100,
-        bytesDownloaded: null,
-        bytesTotal: null,
-        logLine: 'Complete the Roblox Studio installer window; Placewright will detect it automatically.'
-      })
+    if (mode === 'winget') {
+      const result = await this.installTool({ toolId: 'studio', method: 'winget' })
       return {
-        launched: true,
+        launched: result.ok,
         message:
-          'Roblox Studio installer launched. Finish installing and open Studio once so Placewright detects StudioMCP.exe.'
+          result.message ??
+          (result.ok
+            ? 'Roblox Studio installed via winget.'
+            : 'Could not install Roblox Studio via winget.')
       }
+    }
+
+    return this.runExclusive('studio', async (op) =>
+      this.downloadAndLaunchStudioInstaller(op)
+    )
+  }
+
+  private async downloadAndLaunchStudioInstaller(op: {
+    signal: AbortSignal
+    progress: (partial: Omit<SetupProgressEvent, 'operationId' | 'toolId'>) => void
+  }): Promise<SetupStudioLaunchResult> {
+    const catalog = this.getCatalog()
+    const installerPath = path.join(
+      os.tmpdir(),
+      `Placewright-RobloxStudioInstaller-${randomUUID()}.exe`
+    )
+    await this.downloadFile(
+      catalog.studioInstallerUrl,
+      installerPath,
+      catalog.allowLocalhostHttp,
+      op,
+      null
+    )
+    const header = readFileSync(installerPath).subarray(0, 2)
+    if (header.length < 2 || header[0] !== 0x4d || header[1] !== 0x5a) {
+      await rm(installerPath, { force: true }).catch(() => undefined)
+      throw new Error('Downloaded Roblox Studio installer is not a valid Windows executable.')
+    }
+    if (!this.openPath) {
+      throw new Error('Installer launcher is not available.')
+    }
+    const openError = await this.openPath(installerPath)
+    if (openError) {
+      throw new Error(`Could not launch Roblox Studio installer: ${openError}`)
+    }
+    op.progress({
+      phase: 'completed',
+      message: 'Roblox Studio installer launched.',
+      percent: 100,
+      bytesDownloaded: null,
+      bytesTotal: null,
+      logLine: 'Complete the Roblox Studio installer window; Placewright will detect it automatically.'
     })
+    return {
+      launched: true,
+      message:
+        'Roblox Studio installer launched. Finish installing and open Studio once so Placewright detects StudioMCP.exe.'
+    }
   }
 
   private assertExpectedFiles(stagingDir: string, entry: ToolCatalogEntry): void {
@@ -775,13 +840,17 @@ export class ToolInstallerService {
       '--accept-package-agreements',
       '--accept-source-agreements'
     ]
+    const invocation = buildCommandInvocation(wingetPath, args)
     const child = this.supervisor.spawn(
       SETUP_PROCESS_ID,
-      { file: wingetPath, args, display: `winget ${args.join(' ')}` },
+      invocation,
       {
         env: this.env,
         stdio: ['ignore', 'pipe', 'pipe'],
-        windowsHide: true
+        windowsHide: true,
+        ...(invocation.windowsVerbatimArguments
+          ? { windowsVerbatimArguments: true }
+          : {})
       }
     )
     let tail = ''

@@ -31,7 +31,12 @@ import { DeepSeekHarnessDetector } from '../../src/main/agents/deepseekHarnessDe
 import { AgentService, type AgentDetectorLike } from '../../src/main/agents/agentService'
 import { ProcessSupervisor } from '../../src/main/process/processSupervisor'
 import { Logger } from '../../src/main/logging/logger'
-import { ChatService, type ChatServiceDeps } from '../../src/main/chat/chatService'
+import {
+  ChatService,
+  pickAutoAllowOption,
+  shouldAutoApprovePermission,
+  type ChatServiceDeps
+} from '../../src/main/chat/chatService'
 
 const mockScript = fileURLToPath(new URL('../fixtures/mock-acp-agent.mjs', import.meta.url))
 
@@ -1964,5 +1969,68 @@ process.stdin.on('data', (chunk) => {
       /shutting down/i
     )
     await expect(chatService.deleteSession(session.id)).rejects.toThrow(/shutting down/i)
+  })
+
+  it('evaluates chat permission modes accurately and persists session permissionMode', () => {
+    const session = createSession()
+    expect(session.permissionMode).toBe('ask')
+
+    const updated = chatService.setSessionPermissionMode(session.id, 'auto-edit')
+    expect(updated.permissionMode).toBe('auto-edit')
+    expect(chatService.getSession(session.id).permissionMode).toBe('auto-edit')
+
+    expect(shouldAutoApprovePermission('ask', { toolCallId: '1', kind: 'read', title: 'Read file' })).toBe(false)
+    expect(shouldAutoApprovePermission('auto-read', { toolCallId: '1', kind: 'read', title: 'Read file' })).toBe(true)
+    expect(shouldAutoApprovePermission('auto-read', { toolCallId: '2', kind: 'edit', title: 'Edit file' })).toBe(false)
+    expect(shouldAutoApprovePermission('auto-read', { toolCallId: '3', title: 'get_console_output' })).toBe(true)
+    expect(shouldAutoApprovePermission('auto-edit', { toolCallId: '4', kind: 'edit', title: 'Write file' })).toBe(true)
+    expect(shouldAutoApprovePermission('auto-edit', { toolCallId: '5', kind: 'execute', title: 'Run shell' })).toBe(false)
+    expect(shouldAutoApprovePermission('auto-edit', { toolCallId: '6', title: 'execute_luau' })).toBe(false)
+    expect(shouldAutoApprovePermission('full-auto', { toolCallId: '7', kind: 'execute', title: 'Run shell' })).toBe(true)
+
+    expect(
+      pickAutoAllowOption([
+        { optionId: 'deny', name: 'Deny', kind: 'reject_once' },
+        { optionId: 'once', name: 'Allow once', kind: 'allow_once' },
+        { optionId: 'always', name: 'Allow always', kind: 'allow_always' }
+      ])?.optionId
+    ).toBe('once')
+    expect(
+      pickAutoAllowOption([{ optionId: 'deny', name: 'Deny', kind: 'reject_once' }])
+    ).toBeNull()
+  })
+
+  it('creates an independent-agent session with modelId without changing global activeAgentId', () => {
+    settingsService.setActiveAgentId(AGENT_IDS.deepseekHarness)
+    const session = chatService.createSession(projectId, {
+      agentId: AGENT_IDS.omp,
+      modelId: 'opencode-go/test-model'
+    })
+    expect(session.agentId).toBe(AGENT_IDS.omp)
+    expect(session.modelId).toBe('opencode-go/test-model')
+    expect(settingsService.getActiveAgentId()).toBe(AGENT_IDS.deepseekHarness)
+    expect(chatService.getSession(session.id).agentId).toBe(AGENT_IDS.omp)
+    expect(chatService.getSession(session.id).modelId).toBe('opencode-go/test-model')
+  })
+
+  it('applies per-agent permission override over global default and persists effort', () => {
+    settingsService.setAppPreferences({ defaultPermissionMode: 'ask' })
+    settingsService.setDefaultPermissionForAgent(AGENT_IDS.omp, 'auto-edit')
+    settingsService.setDefaultEffortForAgent(AGENT_IDS.omp, 'high')
+
+    const dshSession = chatService.createSession(projectId, {
+      agentId: AGENT_IDS.deepseekHarness
+    })
+    expect(dshSession.permissionMode).toBe('ask')
+    expect(dshSession.effort).toBeNull()
+
+    const ompSession = chatService.createSession(projectId, {
+      agentId: AGENT_IDS.omp,
+      effort: 'max'
+    })
+    expect(ompSession.permissionMode).toBe('auto-edit')
+    expect(ompSession.effort).toBe('max')
+    expect(chatService.getSession(ompSession.id).permissionMode).toBe('auto-edit')
+    expect(chatService.getSession(ompSession.id).effort).toBe('max')
   })
 })

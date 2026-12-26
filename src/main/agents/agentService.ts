@@ -2,10 +2,16 @@ import {
   AGENT_IDS,
   AGENT_PROVIDER_INFO,
   type AgentDetection,
-  type AgentId
+  type AgentId,
+  type CustomAgentConfig
 } from '@shared/contracts'
 import { DeepSeekHarnessDetector } from './deepseekHarnessDetector'
 import { OmpDetector } from './ompDetector'
+import {
+  CliAgentDetector,
+  scanDynamicAcpBinaries,
+  type DiscoveredAcpBinary
+} from './cliAgentDetector'
 
 export interface AgentProviderDefinition {
   id: AgentId
@@ -13,9 +19,117 @@ export interface AgentProviderDefinition {
   description: string
   args: string[]
   authenticateMethodId: string | null
+  custom?: boolean
+  discovered?: boolean
+  fixedCommandPath?: string | null
 }
 
-export const AGENT_PROVIDERS: Record<AgentId, AgentProviderDefinition> = {
+interface ExtraBuiltInSpec {
+  id: AgentId
+  binaryNames: { win32: string[]; posix: string[] }
+  acpArgs: string[]
+  authenticateMethodId?: string | null
+}
+
+const EXTRA_BUILTIN_SPECS: ExtraBuiltInSpec[] = [
+  {
+    id: AGENT_IDS.claudeAcp,
+    binaryNames: {
+      win32: [
+        'claude-agent-acp.exe',
+        'claude-agent-acp.cmd',
+        'claude-code-acp.exe',
+        'claude-code-acp.cmd',
+        'claude-acp.exe',
+        'claude-acp.cmd'
+      ],
+      posix: ['claude-agent-acp', 'claude-code-acp', 'claude-acp']
+    },
+    acpArgs: []
+  },
+  {
+    id: AGENT_IDS.codexAcp,
+    binaryNames: {
+      win32: ['codex-acp.exe', 'codex-acp.cmd', 'codex-acp.bat'],
+      posix: ['codex-acp']
+    },
+    acpArgs: []
+  },
+  {
+    id: AGENT_IDS.gemini,
+    binaryNames: {
+      win32: ['gemini.exe', 'gemini.cmd', 'gemini.bat'],
+      posix: ['gemini']
+    },
+    acpArgs: ['--acp']
+  },
+  {
+    id: AGENT_IDS.opencode,
+    binaryNames: {
+      win32: ['opencode.exe', 'opencode.cmd', 'opencode.bat'],
+      posix: ['opencode']
+    },
+    acpArgs: ['acp']
+  },
+  {
+    id: AGENT_IDS.goose,
+    binaryNames: {
+      win32: ['goose.exe', 'goose.cmd'],
+      posix: ['goose']
+    },
+    acpArgs: ['acp']
+  },
+  {
+    id: AGENT_IDS.kiro,
+    binaryNames: {
+      win32: ['kiro-cli.exe', 'kiro-cli.cmd'],
+      posix: ['kiro-cli']
+    },
+    acpArgs: ['acp']
+  },
+  {
+    id: AGENT_IDS.copilot,
+    binaryNames: {
+      win32: ['copilot.exe', 'copilot.cmd'],
+      posix: ['copilot']
+    },
+    acpArgs: ['--acp']
+  },
+  {
+    id: AGENT_IDS.qwen,
+    binaryNames: {
+      win32: ['qwen.exe', 'qwen.cmd', 'qwen.bat'],
+      posix: ['qwen']
+    },
+    acpArgs: ['--acp']
+  },
+  {
+    id: AGENT_IDS.auggie,
+    binaryNames: {
+      win32: ['auggie.exe', 'auggie.cmd', 'auggie.bat'],
+      posix: ['auggie']
+    },
+    acpArgs: ['--acp']
+  }
+]
+
+const KNOWN_BINARY_STEMS: ReadonlySet<string> = new Set([
+  'dsh',
+  'omp',
+  'claude-agent-acp',
+  'claude-code-acp',
+  'claude-acp',
+  'codex-acp',
+  'gemini',
+  'opencode',
+  'goose',
+  'kiro-cli',
+  'copilot',
+  'qwen',
+  'auggie'
+])
+
+export const AGENT_PROVIDERS: Record<string, AgentProviderDefinition> = {
   [AGENT_IDS.deepseekHarness]: {
     id: AGENT_IDS.deepseekHarness,
     name: AGENT_PROVIDER_INFO[AGENT_IDS.deepseekHarness].name,
@@ -29,7 +143,20 @@ export const AGENT_PROVIDERS: Record<AgentId, AgentProviderDefinition> = {
     description: AGENT_PROVIDER_INFO[AGENT_IDS.omp].description,
     args: ['acp'],
     authenticateMethodId: 'agent'
-  }
+  },
+  ...Object.fromEntries(
+    EXTRA_BUILTIN_SPECS.map((spec) => [
+      spec.id,
+      {
+        id: spec.id,
+        name: AGENT_PROVIDER_INFO[spec.id]?.name ?? spec.id,
+        description:
+          AGENT_PROVIDER_INFO[spec.id]?.description ?? 'ACP agent installed on your PC',
+        args: [...spec.acpArgs],
+        authenticateMethodId: spec.authenticateMethodId ?? null
+      } satisfies AgentProviderDefinition
+    ])
+  )
 }
 
 export interface AgentDetectorLike {
@@ -40,73 +167,281 @@ export interface AgentServiceOptions {
   detectors?: Partial<Record<AgentId, AgentDetectorLike>>
   env?: NodeJS.ProcessEnv
   platform?: NodeJS.Platform
+  getCustomAgents?: () => CustomAgentConfig[]
+  enableAutoDiscovery?: boolean
 }
 
 export class AgentService {
-  private readonly detectors: Record<AgentId, AgentDetectorLike>
+  private readonly detectors: Record<string, AgentDetectorLike>
+  private readonly env: NodeJS.ProcessEnv
+  private readonly platform: NodeJS.Platform
+  private readonly getCustomAgentsFn?: () => CustomAgentConfig[]
+  private readonly autoDiscoveryEnabled: boolean
+  private readonly discoveredCache = new Map<string, DiscoveredAcpBinary>()
 
   constructor(options: AgentServiceOptions = {}) {
+    this.env = options.env ?? process.env
+    this.platform = options.platform ?? process.platform
+    this.getCustomAgentsFn = options.getCustomAgents
+    // Keep unit tests that inject detectors strictly scoped unless they opt in.
+    this.autoDiscoveryEnabled =
+      options.enableAutoDiscovery ?? options.detectors === undefined
+
     this.detectors = {
       [AGENT_IDS.deepseekHarness]:
         options.detectors?.[AGENT_IDS.deepseekHarness] ??
         new DeepSeekHarnessDetector({
-          env: options.env,
-          platform: options.platform
+          env: this.env,
+          platform: this.platform
         }),
       [AGENT_IDS.omp]:
         options.detectors?.[AGENT_IDS.omp] ??
         new OmpDetector({
-          env: options.env,
-          platform: options.platform
+          env: this.env,
+          platform: this.platform
         })
     }
+
+    if (options.detectors) {
+      for (const [id, detector] of Object.entries(options.detectors)) {
+        if (detector) this.detectors[id] = detector
+      }
+    }
+
+    if (this.autoDiscoveryEnabled) {
+      for (const spec of EXTRA_BUILTIN_SPECS) {
+        if (!this.detectors[spec.id]) {
+          const info = AGENT_PROVIDER_INFO[spec.id]
+          this.detectors[spec.id] = new CliAgentDetector({
+            id: spec.id,
+            name: info?.name ?? spec.id,
+            description: info?.description ?? 'ACP agent installed on your PC',
+            binaryNames: spec.binaryNames,
+            acpArgs: spec.acpArgs,
+            env: this.env,
+            platform: this.platform
+          })
+        }
+      }
+    }
+  }
+
+  private customProviders(): AgentProviderDefinition[] {
+    const custom = this.getCustomAgentsFn?.() ?? []
+    return custom.map((entry) => ({
+      id: entry.id,
+      name: entry.name,
+      description: entry.description ?? `Custom ACP agent (${entry.commandPath})`,
+      args: [...entry.args],
+      authenticateMethodId: null,
+      custom: true,
+      fixedCommandPath: entry.commandPath
+    }))
   }
 
   listProviders(): AgentProviderDefinition[] {
-    return Object.values(AGENT_PROVIDERS)
+    const base = Object.keys(this.detectors)
+      .map((id) => AGENT_PROVIDERS[id])
+      .filter((item): item is AgentProviderDefinition => Boolean(item))
+    const discovered = [...this.discoveredCache.values()].map((item) => ({
+      id: item.id,
+      name: item.name,
+      description: item.description,
+      args: [...item.acpArgs],
+      authenticateMethodId: null,
+      discovered: true,
+      fixedCommandPath: item.commandPath
+    }))
+    return [...base, ...discovered, ...this.customProviders()]
   }
 
   getProvider(agentId: AgentId): AgentProviderDefinition {
-    const provider = AGENT_PROVIDERS[agentId]
-    if (!provider) {
-      throw new Error(`Unknown agent: ${String(agentId)}`)
+    const builtin = AGENT_PROVIDERS[agentId]
+    if (builtin) {
+      return builtin
     }
-    return provider
+    const discovered = this.discoveredCache.get(agentId)
+    if (discovered) {
+      return {
+        id: discovered.id,
+        name: discovered.name,
+        description: discovered.description,
+        args: [...discovered.acpArgs],
+        authenticateMethodId: null,
+        discovered: true,
+        fixedCommandPath: discovered.commandPath
+      }
+    }
+    const custom = this.customProviders().find((entry) => entry.id === agentId)
+    if (custom) {
+      return custom
+    }
+    throw new Error(`Unknown agent: ${String(agentId)}`)
   }
 
   async detect(agentId: AgentId, overridePath: string): Promise<AgentDetection> {
     const detector = this.detectors[agentId]
-    if (!detector) {
-      throw new Error(`No detector is registered for agent: ${String(agentId)}`)
+    if (detector) {
+      const result = await detector.detect(overridePath)
+      const info = AGENT_PROVIDER_INFO[agentId]
+      return {
+        ...result,
+        description: result.description ?? info?.description,
+        acpArgs: result.acpArgs ?? AGENT_PROVIDERS[agentId]?.args
+      }
     }
-    return detector.detect(overridePath)
+
+    const custom = this.customProviders().find((entry) => entry.id === agentId)
+    if (custom) {
+      const customDetector = new CliAgentDetector({
+        id: custom.id,
+        name: custom.name,
+        description: custom.description,
+        binaryNames: { win32: [], posix: [] },
+        acpArgs: custom.args,
+        custom: true,
+        env: this.env,
+        platform: this.platform
+      })
+      return customDetector.detect(overridePath.trim() || custom.fixedCommandPath || '')
+    }
+
+    if (agentId.startsWith('discovered:')) {
+      if (!this.discoveredCache.has(agentId) && this.autoDiscoveryEnabled) {
+        const scanned = await scanDynamicAcpBinaries(
+          this.env,
+          this.platform,
+          KNOWN_BINARY_STEMS
+        )
+        for (const item of scanned) {
+          this.discoveredCache.set(item.id, item)
+        }
+      }
+      const discovered = this.discoveredCache.get(agentId)
+      if (discovered) {
+        return {
+          id: discovered.id,
+          name: discovered.name,
+          description: discovered.description,
+          acpArgs: [...discovered.acpArgs],
+          discovered: true,
+          status: 'ready',
+          source: overridePath.trim() ? 'override' : 'path',
+          commandPath: overridePath.trim() || discovered.commandPath,
+          version: discovered.version,
+          message: null,
+          checkedAt: new Date().toISOString()
+        }
+      }
+    }
+
+    throw new Error(`No detector is registered for agent: ${String(agentId)}`)
   }
 
-  async detectAll(overrides: Partial<Record<AgentId, string>>): Promise<AgentDetection[]> {
-    const providers = this.listProviders()
-    const results = await Promise.allSettled(
-      providers.map((provider) =>
-        this.detect(provider.id, overrides[provider.id] ?? '')
-      )
-    )
-    return results.map((result, index) => {
-      const provider = providers[index]
+  async detectAll(
+    overrides: Partial<Record<AgentId, string>>,
+    activeAgentId?: AgentId
+  ): Promise<AgentDetection[]> {
+    const detectorIds = Object.keys(this.detectors)
+    const customList = this.customProviders()
+
+    const [builtInSettled, customSettled, dynamicFound] = await Promise.all([
+      Promise.allSettled(
+        detectorIds.map((id) => this.detect(id, overrides[id] ?? ''))
+      ),
+      Promise.allSettled(
+        customList.map((entry) => this.detect(entry.id, overrides[entry.id] ?? ''))
+      ),
+      this.autoDiscoveryEnabled
+        ? scanDynamicAcpBinaries(this.env, this.platform, KNOWN_BINARY_STEMS).catch(
+            () => [] as DiscoveredAcpBinary[]
+          )
+        : Promise.resolve([] as DiscoveredAcpBinary[])
+    ])
+
+    const baselineIds = new Set<string>([
+      AGENT_IDS.deepseekHarness,
+      AGENT_IDS.omp
+    ])
+
+    const out: AgentDetection[] = []
+    builtInSettled.forEach((result, index) => {
+      const id = detectorIds[index]
+      const provider = AGENT_PROVIDERS[id]
       if (result.status === 'fulfilled') {
-        return result.value
+        const detection = result.value
+        const hasOverride = Boolean(overrides[id]?.trim())
+        const shouldInclude =
+          !this.autoDiscoveryEnabled ||
+          baselineIds.has(id) ||
+          detection.status === 'ready' ||
+          hasOverride ||
+          id === activeAgentId
+        if (shouldInclude) {
+          out.push(detection)
+        }
+        return
       }
       const error = result.reason
-      return {
-        id: provider.id,
-        name: provider.name,
-        status: 'error',
-        source: 'none',
-        commandPath: null,
-        version: null,
-        message:
-          error instanceof Error ? error.message : String(error),
-        checkedAt: new Date().toISOString()
+      if (baselineIds.has(id) || !this.autoDiscoveryEnabled || id === activeAgentId) {
+        out.push({
+          id,
+          name: provider?.name ?? id,
+          description: provider?.description,
+          status: 'error',
+          source: 'none',
+          commandPath: null,
+          version: null,
+          message: error instanceof Error ? error.message : String(error),
+          checkedAt: new Date().toISOString()
+        })
       }
     })
+
+    this.discoveredCache.clear()
+    const checkedAt = new Date().toISOString()
+    for (const item of dynamicFound) {
+      this.discoveredCache.set(item.id, item)
+      out.push({
+        id: item.id,
+        name: item.name,
+        description: item.description,
+        acpArgs: [...item.acpArgs],
+        discovered: true,
+        status: 'ready',
+        source: 'path',
+        commandPath: overrides[item.id]?.trim() || item.commandPath,
+        version: item.version,
+        message: null,
+        checkedAt
+      })
+    }
+
+    customSettled.forEach((result, index) => {
+      const entry = customList[index]
+      if (result.status === 'fulfilled') {
+        out.push(result.value)
+      } else {
+        out.push({
+          id: entry.id,
+          name: entry.name,
+          description: entry.description,
+          acpArgs: [...entry.args],
+          custom: true,
+          status: 'error',
+          source: 'none',
+          commandPath: entry.fixedCommandPath ?? null,
+          version: null,
+          message:
+            result.reason instanceof Error
+              ? result.reason.message
+              : String(result.reason),
+          checkedAt
+        })
+      }
+    })
+
+    return out
   }
 }
 

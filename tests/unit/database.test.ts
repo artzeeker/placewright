@@ -4,6 +4,7 @@ import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { DatabaseSync } from 'node:sqlite'
 import { AppDatabase, MIGRATIONS } from '../../src/main/database/database'
+import { AssetRepository } from '../../src/main/database/assetRepository'
 import {
   ChatRepository,
   type StoredChatSession
@@ -176,7 +177,7 @@ describe('AppDatabase', () => {
 
     const upgraded = new AppDatabase(filePath)
     openDatabases.push(upgraded)
-    expect(upgraded.schemaVersion).toBe(4)
+    expect(upgraded.schemaVersion).toBe(MIGRATIONS[MIGRATIONS.length - 1].version)
 
     const tables = (
       upgraded.connection
@@ -191,6 +192,66 @@ describe('AppDatabase', () => {
         .all() as Array<{ name: string }>
     ).map((row) => row.name)
     expect(indexes).toContain('idx_mcp_servers_created')
+  })
+
+  it('includes migration v5 for project_assets, upgrades v4 databases, and supports AssetRepository CRUD', () => {
+    tempRoot ??= mkdtempSync(path.join(os.tmpdir(), 'placewright-db-test-'))
+    const filePath = path.join(tempRoot, 'upgrade-v4.db')
+    const raw = new DatabaseSync(filePath)
+    try {
+      for (const migration of MIGRATIONS.filter((entry) => entry.version <= 4)) {
+        raw.exec(migration.sql)
+      }
+      raw.exec('PRAGMA user_version = 4')
+      raw
+        .prepare(
+          'INSERT INTO projects (id, name, path, created_at) VALUES (?, ?, ?, ?)'
+        )
+        .run('asset-proj', 'Asset Demo', 'C:/projects/asset-demo', '2026-01-01T00:00:00.000Z')
+    } finally {
+      raw.close()
+    }
+
+    const upgraded = new AppDatabase(filePath)
+    openDatabases.push(upgraded)
+    expect(upgraded.schemaVersion).toBeGreaterThanOrEqual(5)
+
+    const tables = (
+      upgraded.connection
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
+        .all() as Array<{ name: string }>
+    ).map((row) => row.name)
+    expect(tables).toContain('project_assets')
+
+    const repo = new AssetRepository(upgraded.connection)
+    repo.upsert({
+      id: 'asset-1',
+      projectId: 'asset-proj',
+      slug: 'wooden-crate',
+      name: 'Wooden Crate',
+      kind: 'procedural',
+      sourceFormat: 'procedural',
+      profile: 'prop',
+      status: 'ready',
+      score: 96,
+      totalTriangles: 120,
+      meshCount: 2,
+      fileSizeBytes: 8192,
+      dimensionsStuds: { x: 3, y: 3, z: 3 },
+      robloxAssetId: null,
+      prompt: 'crate',
+      style: 'low-poly',
+      metaJson: '{}',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:01.000Z'
+    })
+
+    expect(repo.listByProject('asset-proj')).toHaveLength(1)
+    expect(repo.findBySlug('asset-proj', 'wooden-crate')?.name).toBe('Wooden Crate')
+    expect(repo.findById('asset-1')?.dimensionsStuds).toEqual({ x: 3, y: 3, z: 3 })
+
+    upgraded.connection.prepare('DELETE FROM projects WHERE id = ?').run('asset-proj')
+    expect(repo.listByProject('asset-proj')).toEqual([])
   })
 })
 
@@ -432,5 +493,85 @@ describe('ChatRepository', () => {
 
     db.connection.prepare('DELETE FROM projects WHERE id = ?').run('project-1')
     expect(repository.listPermissionAudit('project-1')).toEqual([])
+  })
+
+  it('includes migration v6 for chat permission_mode defaulting to ask', () => {
+    const { db } = createDatabase('migration-v6.db')
+    const migration = MIGRATIONS.find((entry) => entry.version === 6)
+    expect(migration?.name).toBe('chat_permission_mode')
+    expect(db.schemaVersion).toBeGreaterThanOrEqual(6)
+
+    const columns = db.connection.prepare('PRAGMA table_info(chat_sessions)').all() as Array<{
+      name: string
+      dflt_value: string | null
+    }>
+    const col = columns.find((entry) => entry.name === 'permission_mode')
+    expect(col).toMatchObject({ name: 'permission_mode', dflt_value: "'ask'" })
+  })
+
+  it('includes migration v7 for chat_sessions.model_id', () => {
+    const { db } = createDatabase('migration-v7.db')
+    const migration = MIGRATIONS.find((entry) => entry.version === 7)
+    expect(migration?.name).toBe('chat_session_model')
+    expect(db.schemaVersion).toBeGreaterThanOrEqual(7)
+
+    const columns = db.connection.prepare('PRAGMA table_info(chat_sessions)').all() as Array<{
+      name: string
+      dflt_value: string | null
+    }>
+    expect(columns.some((entry) => entry.name === 'model_id')).toBe(true)
+
+    db.connection
+      .prepare('INSERT INTO projects (id, name, path, created_at) VALUES (?, ?, ?, ?)')
+      .run('proj-m7', 'Model Demo', 'C:/projects/m7', '2026-01-01T00:00:00.000Z')
+    const repo = new ChatRepository(db.connection)
+    repo.insertSession({
+      id: 'sess-m7',
+      projectId: 'proj-m7',
+      title: 'Model chat',
+      agentId: 'omp',
+      acpSessionId: null,
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+      pinned: false,
+      modelId: 'opencode-go/model-a'
+    })
+    expect(repo.findSession('sess-m7')?.modelId).toBe('opencode-go/model-a')
+    repo.updateSessionModelId('sess-m7', null)
+    expect(repo.findSession('sess-m7')?.modelId).toBeNull()
+  })
+
+  it('includes migration v8 for chat_sessions.effort', () => {
+    const { db } = createDatabase('migration-v8.db')
+    const migration = MIGRATIONS.find((entry) => entry.version === 8)
+    expect(migration?.name).toBe('chat_session_effort')
+    expect(db.schemaVersion).toBeGreaterThanOrEqual(8)
+
+    const columns = db.connection.prepare('PRAGMA table_info(chat_sessions)').all() as Array<{
+      name: string
+    }>
+    expect(columns.some((entry) => entry.name === 'effort')).toBe(true)
+
+    db.connection
+      .prepare('INSERT INTO projects (id, name, path, created_at) VALUES (?, ?, ?, ?)')
+      .run('proj-m8', 'Effort Demo', 'C:/projects/m8', '2026-01-01T00:00:00.000Z')
+    const repo = new ChatRepository(db.connection)
+    repo.insertSession({
+      id: 'sess-m8',
+      projectId: 'proj-m8',
+      title: 'Effort chat',
+      agentId: 'deepseek-harness',
+      acpSessionId: null,
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+      pinned: false,
+      modelId: 'model-1',
+      effort: 'max'
+    })
+    expect(repo.findSession('sess-m8')?.effort).toBe('max')
+    repo.updateSessionEffort('sess-m8', 'low')
+    expect(repo.findSession('sess-m8')?.effort).toBe('low')
+    repo.updateSessionEffort('sess-m8', null)
+    expect(repo.findSession('sess-m8')?.effort).toBeNull()
   })
 })

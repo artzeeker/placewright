@@ -42,6 +42,9 @@ export type IconName =
   | 'brandMark'
   | 'cpu'
   | 'globe'
+  | 'cube'
+  | 'wand'
+  | 'download'
 
 const PATHS: Record<IconName, ReactNode> = {
   folder: (
@@ -228,6 +231,25 @@ const PATHS: Record<IconName, ReactNode> = {
     <>
       <circle cx="12" cy="12" r="8.5" />
       <path d="M3.8 12h16.4M12 3.5c2.6 2.4 4 5.3 4 8.5s-1.4 6.1-4 8.5c-2.6-2.4-4-5.3-4-8.5s1.4-6.1 4-8.5Z" />
+    </>
+  ),
+  cube: (
+    <>
+      <path d="m12 3 8 4.5v9L12 21l-8-4.5v-9L12 3Z" />
+      <path d="m12 12 8-4.5M12 12v9M12 12 4 7.5" />
+    </>
+  ),
+  wand: (
+    <>
+      <path d="m4 20 11-11" />
+      <path d="m15 5 4 4-2 2-4-4 2-2Z" />
+      <path d="M6 4v2M5 5h2M19 14v2M18 15h2M10 3v1.5M9.25 3.75h1.5" />
+    </>
+  ),
+  download: (
+    <>
+      <path d="M12 4v11M7.5 10.5 12 15l4.5-4.5" />
+      <path d="M5 19h14" />
     </>
   )
 }

@@ -38,6 +38,7 @@ interface CodeViewProps {
   onDirtyChange?: (dirty: boolean) => void
   initialFilePath?: string | null
   onInitialFilePathHandled?: () => void
+  editorFontSize?: number
 }
 
 type CodeMode = 'editor' | 'review'
@@ -425,7 +426,8 @@ export function CodeView({
   onGoChat,
   onDirtyChange,
   initialFilePath,
-  onInitialFilePathHandled
+  onInitialFilePathHandled,
+  editorFontSize = 13
 }: CodeViewProps): React.JSX.Element {
   const projectId = project?.id ?? ''
   const projectExists = project?.exists ?? false
@@ -2934,6 +2936,7 @@ export function CodeView({
                     defaultValue={activeTab.draftContent}
                     savedValue={activeTab.loadedFile.content}
                     languageId={languageId}
+                    fontSize={editorFontSize}
                     onDirtyChange={(nextDirty) =>
                       handleEditorDirtyChange(activeTab.path, nextDirty)
                     }

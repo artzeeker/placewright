@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import type {
+  AgentDetection,
+  AgentId,
   ChangeFileEntry,
+  FeatureAgentConfig,
   GitBranchInfo,
   GitFileEntry,
   GitHistory,
@@ -39,6 +42,10 @@ type ChangeSection = 'staged' | 'unstaged'
 
 interface GitViewProps {
   project: Project | null
+  agents?: AgentDetection[]
+  activeAgentId?: AgentId
+  featureAgentConfig?: FeatureAgentConfig
+  onSetFeatureAgent?: (config: FeatureAgentConfig) => void
   onGoProjects: () => void
   onProjectsChanged?: () => void
   onOpenCodeFile?: (relativePath: string) => void
@@ -342,6 +349,10 @@ function GitChangeRow({
 
 export function GitView({
   project,
+  agents = [],
+  activeAgentId = '',
+  featureAgentConfig,
+  onSetFeatureAgent,
   onGoProjects,
   onProjectsChanged,
   onOpenCodeFile
@@ -871,8 +882,14 @@ export function GitView({
   async function handleAiDraft(): Promise<void> {
     const pid = projectId
     if (!pid || busy) return
+    const gitAgentId = featureAgentConfig?.agentId ?? (activeAgentId || undefined)
+    const gitModelId = featureAgentConfig?.modelId ?? undefined
     const result = await perform('ai-draft', () =>
-      window.placewright.git.aiDraftCommit(pid, { stageAllIfUnstaged: true })
+      window.placewright.git.aiDraftCommit(pid, {
+        stageAllIfUnstaged: true,
+        ...(gitAgentId ? { agentId: gitAgentId } : {}),
+        ...(gitModelId !== undefined ? { modelId: gitModelId } : {})
+      })
     )
     if (!result || !result.ok || !isActiveProject(pid)) return
     updateCommitMessage(result.value.message)
@@ -887,8 +904,14 @@ export function GitView({
       setActionError('Resolve merge conflicts before running AI Commit.')
       return
     }
+    const gitAgentId = featureAgentConfig?.agentId ?? (activeAgentId || undefined)
+    const gitModelId = featureAgentConfig?.modelId ?? undefined
     const draftRes = await perform('ai-draft', () =>
-      window.placewright.git.aiDraftCommit(pid, { stageAllIfUnstaged: true })
+      window.placewright.git.aiDraftCommit(pid, {
+        stageAllIfUnstaged: true,
+        ...(gitAgentId ? { agentId: gitAgentId } : {}),
+        ...(gitModelId !== undefined ? { modelId: gitModelId } : {})
+      })
     )
     if (!draftRes || !draftRes.ok || !isActiveProject(pid)) return
     const draft = draftRes.value
@@ -1862,7 +1885,28 @@ export function GitView({
                   >
                     <div className="git-commit-form__head">
                       <label htmlFor="git-commit-message">Commit message</label>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                        {agents.length > 0 && onSetFeatureAgent ? (
+                          <select
+                            aria-label="Agent for Git AI commit"
+                            data-testid="git-agent-select"
+                            className="assets-select"
+                            style={{ height: 24, fontSize: 11, maxWidth: 135 }}
+                            value={featureAgentConfig?.agentId ?? activeAgentId}
+                            onChange={(e) =>
+                              onSetFeatureAgent({
+                                agentId: e.target.value as AgentId,
+                                modelId: null
+                              })
+                            }
+                          >
+                            {agents.map((candidate) => (
+                              <option key={candidate.id} value={candidate.id}>
+                                {candidate.name}
+                              </option>
+                            ))}
+                          </select>
+                        ) : null}
                         <button
                           type="button"
                           className="link-btn"

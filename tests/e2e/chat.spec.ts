@@ -132,7 +132,7 @@ test('chats with an ACP agent, approves tool permission, and persists the transc
     await expect(timeline.getByText('hello agent')).toBeVisible()
     await expect(timeline.getByText('Run test command').first()).toBeVisible()
     await expect(timeline.getByText('Permission required')).toBeVisible()
-    await expect(page.locator('.chat-panel__sub .pill')).toHaveText('Working')
+    await expect(page.locator('.chat-panel__sub .pill').first()).toHaveText('Working')
 
     await timeline.getByRole('button', { name: 'Allow once' }).click()
     await expect(timeline.getByText('Allowed!')).toBeVisible({ timeout: 15_000 })
@@ -142,7 +142,7 @@ test('chats with an ACP agent, approves tool permission, and persists the transc
       page.locator('.chat-tool').filter({ hasText: 'Run test command' }).getByText('Completed')
     ).toBeVisible()
     await expect(textarea).toBeEnabled()
-    await expect(page.locator('.chat-panel__sub .pill')).toHaveText('Ready')
+    await expect(page.locator('.chat-panel__sub .pill').first()).toHaveText('Ready')
     await expect(page.locator('.chat-session__title')).toHaveText('hello agent')
 
     // Leaving and re-entering Chat should resubscribe cleanly and restore the
@@ -202,11 +202,11 @@ test('rejects permission and cancels an in-flight turn from the chat composer', 
     await textarea.fill('slow task')
     await page.getByRole('button', { name: 'Send' }).click()
     await expect(timeline.getByText('Working')).toBeVisible()
-    await expect(page.locator('.chat-panel__sub .pill')).toHaveText('Working')
+    await expect(page.locator('.chat-panel__sub .pill').first()).toHaveText('Working')
 
     await page.getByRole('button', { name: 'Stop' }).click()
     await expect(textarea).toBeEnabled({ timeout: 15_000 })
-    await expect(page.locator('.chat-panel__sub .pill')).toHaveText('Ready')
+    await expect(page.locator('.chat-panel__sub .pill').first()).toHaveText('Ready')
     await expect(timeline.getByText('Working')).toBeVisible()
     await expect(page.locator('.chat-error-part')).toHaveCount(0)
 

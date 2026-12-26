@@ -209,6 +209,14 @@ export function CommandPalette({
       run: () => onNavigate('chat')
     },
     {
+      id: 'nav-assets',
+      group: 'Navigate',
+      title: 'Assets (3D Forge)',
+      keywords: 'assets 3d model procedural generate glb roblox mesh viewport lod budget upload',
+      icon: 'cube',
+      run: () => onNavigate('assets')
+    },
+    {
       id: 'nav-code',
       group: 'Navigate',
       title: 'Code',
@@ -237,8 +245,16 @@ export function CommandPalette({
       group: 'Navigate',
       title: 'Agent & Settings',
       keywords: 'agent settings preferences configuration acp override',
-      icon: 'settings',
+      icon: 'cpu',
       run: () => onNavigate('settings')
+    },
+    {
+      id: 'nav-app-settings',
+      group: 'Navigate',
+      title: 'App Settings',
+      keywords: 'app settings preferences density font startup permission default updates',
+      icon: 'settings',
+      run: () => onNavigate('app-settings')
     },
     {
       id: 'workspace-new-project',

@@ -14,6 +14,7 @@ import {
   type SetupGhInstallMethod,
   type SetupGitInstallMethod,
   type SetupProgressEvent,
+  type SetupRokitInstallMethod,
   type SetupRokitToolId,
   type SetupToolCheck
 } from '@shared/contracts'
@@ -49,9 +50,9 @@ const STEPS: Array<{ id: SetupStepId; title: string; subtitle: string }> = [
 const ROKIT_TOOL_LABELS: Record<SetupRokitToolId, { name: string; required: boolean; desc: string }> = {
   rojo: { name: 'Rojo', required: true, desc: 'Syncs project files with Roblox Studio and builds .rbxlx' },
   wally: { name: 'Wally', required: true, desc: 'Package manager for Luau dependencies' },
+  lune: { name: 'Lune', required: true, desc: 'Required standalone Luau runtime for scripts and automation' },
   selene: { name: 'Selene', required: false, desc: 'Luau static analysis & linting' },
-  stylua: { name: 'StyLua', required: false, desc: 'Deterministic Luau formatter' },
-  lune: { name: 'Lune', required: false, desc: 'Standalone Luau runtime for scripts' }
+  stylua: { name: 'StyLua', required: false, desc: 'Deterministic Luau formatter' }
 }
 
 function toolTone(tool: SetupToolCheck | undefined): Tone {
@@ -92,13 +93,15 @@ export function SetupPipeline({
 
   const [gitMethod, setGitMethod] = useState<SetupGitInstallMethod>('managed-mingit')
   const [ghMethod, setGhMethod] = useState<SetupGhInstallMethod>('managed-zip')
+  const [rokitMethod, setRokitMethod] = useState<SetupRokitInstallMethod>('managed-zip')
   const [rokitHome, setRokitHome] = useState('')
+  const [expressIncludeStudio, setExpressIncludeStudio] = useState(true)
   const [selectedRokitTools, setSelectedRokitTools] = useState<Record<SetupRokitToolId, boolean>>({
     rojo: true,
     wally: true,
+    lune: true,
     selene: true,
-    stylua: true,
-    lune: false
+    stylua: true
   })
   const [rokitTrustApproved, setRokitTrustApproved] = useState(false)
   const [studioPolling, setStudioPolling] = useState(false)
@@ -112,7 +115,7 @@ export function SetupPipeline({
   const [projectName, setProjectName] = useState('My Roblox Game')
   const [defaultProjectsDir, setDefaultProjectsDir] = useState('')
   const [parentDir, setParentDir] = useState('')
-  const [createTools, setCreateTools] = useState({ selene: true, stylua: true, lune: false })
+  const [createTools, setCreateTools] = useState({ selene: true, stylua: true, lune: true })
   const [createGitInit, setCreateGitInit] = useState(true)
   const [createRunRokit, setCreateRunRokit] = useState(true)
   const [cloneUrl, setCloneUrl] = useState('')
@@ -226,7 +229,7 @@ export function SetupPipeline({
   const anyAgentReady = agentList.some((candidate) => candidate.status === 'ready')
 
   const missingExpressRokitTools = useMemo(() => {
-    return (['rojo', 'wally', 'selene', 'stylua'] as SetupRokitToolId[]).filter(
+    return (['rojo', 'wally', 'lune', 'selene', 'stylua'] as SetupRokitToolId[]).filter(
       (id) => toolById.get(id)?.status !== 'ready'
     )
   }, [toolById])
@@ -241,7 +244,8 @@ export function SetupPipeline({
       case 'toolchain':
         return rokitTool?.status === 'ready' &&
           toolById.get('rojo')?.status === 'ready' &&
-          toolById.get('wally')?.status === 'ready'
+          toolById.get('wally')?.status === 'ready' &&
+          toolById.get('lune')?.status === 'ready'
           ? 'success'
           : 'warning'
       case 'studio':
@@ -310,6 +314,7 @@ export function SetupPipeline({
     try {
       const res = await window.placewright.setup.installTool({
         toolId: 'rokit',
+        method: rokitMethod,
         rokitHome: rokitHome.trim() || undefined
       })
       if (!res.ok) {
@@ -383,11 +388,13 @@ export function SetupPipeline({
     }
   }
 
-  async function handleLaunchStudio(modeChoice: 'download-and-run' | 'open-browser'): Promise<void> {
+  async function handleLaunchStudio(
+    modeChoice: 'winget' | 'download-and-run' | 'open-browser'
+  ): Promise<void> {
     setError(null)
     setStudioMessage(null)
     setBusy('studio')
-    if (modeChoice === 'download-and-run') {
+    if (modeChoice === 'download-and-run' || modeChoice === 'winget') {
       setDrawerOpen(true)
     }
     try {
@@ -397,7 +404,14 @@ export function SetupPipeline({
         return
       }
       setStudioMessage(res.value.message)
-      setStudioPolling(true)
+      if (modeChoice === 'winget') {
+        await runScan(true)
+        if (!res.value.launched) {
+          setError(res.value.message)
+        }
+      } else {
+        setStudioPolling(true)
+      }
     } catch (caught) {
       setError(errMsg(caught))
     } finally {
@@ -448,7 +462,7 @@ export function SetupPipeline({
         }
       }
 
-      const toolsToInstall = (['rojo', 'wally', 'selene', 'stylua'] as SetupRokitToolId[]).filter(
+      const toolsToInstall = (['rojo', 'wally', 'lune', 'selene', 'stylua'] as SetupRokitToolId[]).filter(
         (id) => current!.tools.find((t) => t.id === id)?.status !== 'ready'
       )
       if (toolsToInstall.length > 0) {
@@ -466,6 +480,29 @@ export function SetupPipeline({
           setError(res.value.message ?? 'Rokit tools installation failed.')
           setStep('toolchain')
           return
+        }
+      }
+
+      if (
+        expressIncludeStudio &&
+        current.wingetAvailable &&
+        current.tools.find((t) => t.id === 'studio')?.status !== 'ready'
+      ) {
+        const res = await window.placewright.setup.installTool({
+          toolId: 'studio',
+          method: 'winget'
+        })
+        if (res.ok) {
+          current = res.value.machine
+          setMachine(current)
+          if (!res.value.ok && !res.value.cancelled) {
+            setError(
+              res.value.message ??
+                'Roblox Studio winget install failed. You can use Download & Run Installer below.'
+            )
+            setStep('studio')
+            return
+          }
         }
       }
 
@@ -680,7 +717,7 @@ export function SetupPipeline({
         tools: {
           selene: files.includes('selene.toml') || inspection.files.some((f) => f.id === 'selene.toml' && f.exists),
           stylua: files.includes('stylua.toml') || inspection.files.some((f) => f.id === 'stylua.toml' && f.exists),
-          lune: false
+          lune: true
         },
         gitInit: expressAllRecommended ? !inspection.isGitRepo && gitTool?.status === 'ready' : initGit,
         runRokitInstall: expressAllRecommended ? rokitTool?.status === 'ready' : initRunRokit,
@@ -864,7 +901,8 @@ export function SetupPipeline({
                     </div>
                     <p>
                       Rokit: {toolStatusLabel(rokitTool)} · Rojo: {toolStatusLabel(toolById.get('rojo'))}{' '}
-                      · Wally: {toolStatusLabel(toolById.get('wally'))}
+                      · Wally: {toolStatusLabel(toolById.get('wally'))} · Lune:{' '}
+                      {toolStatusLabel(toolById.get('lune'))}
                     </p>
                   </div>
                   <div className="setup-summary-card">
@@ -887,7 +925,9 @@ export function SetupPipeline({
                       </StatusPill>
                     </div>
                     <p>
-                      Bring your own agent: DeepSeek Harness or omp over ACP.
+                      Auto-detects installed ACP agents on your PC (DeepSeek Harness, omp, Claude
+                      Code ACP, Codex ACP, Gemini CLI, OpenCode, Goose, Kiro CLI, Copilot CLI, and
+                      custom launchers).
                     </p>
                   </div>
                 </div>
@@ -913,6 +953,18 @@ export function SetupPipeline({
                       ) : null}
                       {rojoPluginTool?.status !== 'ready' ? (
                         <li>Run <code>rojo plugin install</code> into your Roblox Plugins folder.</li>
+                      ) : null}
+                      {studioTool?.status !== 'ready' && machine?.wingetAvailable ? (
+                        <li>
+                          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                            <input
+                              type="checkbox"
+                              checked={expressIncludeStudio}
+                              onChange={(e) => setExpressIncludeStudio(e.target.checked)}
+                            />
+                            Also install Roblox Studio inside Placewright via winget (<code>Roblox.RobloxStudio</code>)
+                          </label>
+                        </li>
                       ) : null}
                     </ul>
                     <div className="setup-card__actions">
@@ -1149,15 +1201,43 @@ export function SetupPipeline({
                     </div>
                   ) : null}
                   {mode === 'custom' && rokitTool?.status !== 'ready' ? (
-                    <div className="setup-field">
-                      <label htmlFor="setup-rokit-home">Custom ROKIT_HOME (optional)</label>
-                      <input
-                        id="setup-rokit-home"
-                        type="text"
-                        value={rokitHome}
-                        onChange={(e) => setRokitHome(e.target.value)}
-                        placeholder="Leave blank for default (~/.rokit)"
-                      />
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                      {machine?.wingetAvailable ? (
+                        <div className="setup-options-row">
+                          <label
+                            className={`setup-radio-chip ${rokitMethod === 'managed-zip' ? 'is-selected' : ''}`}
+                          >
+                            <input
+                              type="radio"
+                              name="rokit-method"
+                              checked={rokitMethod === 'managed-zip'}
+                              onChange={() => setRokitMethod('managed-zip')}
+                            />
+                            Official zip + self-install
+                          </label>
+                          <label
+                            className={`setup-radio-chip ${rokitMethod === 'winget' ? 'is-selected' : ''}`}
+                          >
+                            <input
+                              type="radio"
+                              name="rokit-method"
+                              checked={rokitMethod === 'winget'}
+                              onChange={() => setRokitMethod('winget')}
+                            />
+                            Install via winget (Rojo.Rokit)
+                          </label>
+                        </div>
+                      ) : null}
+                      <div className="setup-field">
+                        <label htmlFor="setup-rokit-home">Custom ROKIT_HOME (optional)</label>
+                        <input
+                          id="setup-rokit-home"
+                          type="text"
+                          value={rokitHome}
+                          onChange={(e) => setRokitHome(e.target.value)}
+                          placeholder="Leave blank for default (~/.rokit)"
+                        />
+                      </div>
                     </div>
                   ) : null}
                   <div className="setup-card__actions">
@@ -1306,9 +1386,23 @@ export function SetupPipeline({
                   <div className="setup-card__actions">
                     {studioTool?.status !== 'ready' ? (
                       <>
+                        {machine?.wingetAvailable ? (
+                          <button
+                            type="button"
+                            className="btn btn--primary btn--small"
+                            onClick={() => void handleLaunchStudio('winget')}
+                            disabled={busy !== null}
+                            data-testid="setup-studio-winget"
+                          >
+                            <Icon name="arrowDown" size={14} />
+                            {busy === 'studio'
+                              ? 'Installing Roblox Studio…'
+                              : 'Install Roblox Studio (winget)'}
+                          </button>
+                        ) : null}
                         <button
                           type="button"
-                          className="btn btn--primary btn--small"
+                          className={`btn ${machine?.wingetAvailable ? 'btn--secondary' : 'btn--primary'} btn--small`}
                           onClick={() => void handleLaunchStudio('download-and-run')}
                           disabled={busy !== null}
                           data-testid="setup-studio-download"
@@ -1408,9 +1502,10 @@ export function SetupPipeline({
                     <p className="eyebrow">Step 5 of 6</p>
                     <h2>AI agent (BYO ACP)</h2>
                     <p>
-                      Placewright connects to AI agents installed separately on your machine over
-                      ACP (DeepSeek Harness or omp). Pick your active agent, test the handshake, or
-                      skip for now.
+                      Placewright automatically detects ACP-compatible agents installed on your
+                      machine (DeepSeek Harness, omp, Claude Code ACP, Codex ACP, Gemini CLI,
+                      OpenCode, Goose, Kiro CLI, Copilot CLI, Qwen, Auggie, and custom launchers).
+                      Pick your active agent, test the handshake, or skip for now.
                     </p>
                   </div>
                   <button

@@ -1,16 +1,22 @@
-import { existsSync, readdirSync, statSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { readdir as readdirAsync, stat as statAsync } from 'node:fs/promises'
 import http from 'node:http'
 import net from 'node:net'
 import path from 'node:path'
 import type {
   Project,
+  RobloxAssetPreset,
+  RobloxCreatorType,
   RojoServerStatus,
+  StudioAssetInsertCapabilities,
+  StudioAssetUploadCapabilities,
   StudioCockpitStatus,
   StudioConsoleResult,
+  StudioInsertAssetResult,
   StudioInstallationInfo,
   StudioInstanceSummary,
   StudioMcpInfo,
+  StudioPermissionRequestResult,
   StudioScreenshotResult
 } from '@shared/contracts'
 import type { Logger } from '../logging/logger'
@@ -43,6 +49,7 @@ const MAX_STUDIO_STATE_LOOKUPS = 6
 const MAX_IMAGE_DATA_CHARS = 25_000_000
 const MIN_IMAGE_BYTES = 16
 const STUDIO_CACHE_TTL_MS = 15_000
+const DEFAULT_STUDIO_WS_WARMUP_RETRY_DELAYS_MS = [900, 1200, 1400] as const
 
 export interface StudioServiceOptions {
   projectService: ProjectService
@@ -51,6 +58,7 @@ export interface StudioServiceOptions {
   platform?: NodeJS.Platform
   appVersion?: string
   logger?: Logger
+  studioWarmupRetryDelaysMs?: number[]
 }
 
 interface StudioDiscovery {
@@ -285,6 +293,38 @@ function mergeStudioState(
     state,
     isPlaying
   }
+}
+
+function inferScreenshotDatamodelType(result: McpCallToolResult): 'Edit' | 'Client' {
+  const text = extractMcpText(result)
+  let parsed = parseJsonLoose(text)
+  if (parsed === null) parsed = result.structuredContent
+  if (typeof parsed === 'string') parsed = parseJsonLoose(parsed)
+  const record = asRecord(parsed)
+  if (!record) return 'Edit'
+
+  const datamodelTypes = findArrayField(record, [
+    'datamodelTypes',
+    'datamodel_types',
+    'dataModelTypes'
+  ])
+  if (datamodelTypes) {
+    const normalized = datamodelTypes
+      .filter((entry): entry is string => typeof entry === 'string')
+      .map((entry) => entry.trim().toLowerCase())
+    if (normalized.includes('client')) return 'Client'
+    if (normalized.includes('edit')) return 'Edit'
+  }
+
+  const mode = stringField(record, ['mode', 'playMode', 'play_mode', 'currentMode'])
+  const state = stringField(record, [
+    'state',
+    'playState',
+    'play_state',
+    'status',
+    'studioState'
+  ])
+  return inferPlayState(record, mode, state) === true ? 'Client' : 'Edit'
 }
 
 function parseConsoleText(result: McpCallToolResult): string {
@@ -569,6 +609,150 @@ function emptyRojoStatus(overrides: Partial<RojoServerStatus> = {}): RojoServerS
   }
 }
 
+export interface ParsedOpenCloudInvokeResponse {
+  statusCode: number | null
+  bodyText: string
+  json: Record<string, unknown> | null
+}
+
+export function parseOpenCloudInvokeText(text: string): ParsedOpenCloudInvokeResponse {
+  const trimmed = text.trim()
+  const headerMatch = /^(?:GET|POST|PUT|PATCH|DELETE)\s+\S+\s*->\s*(\d{3})\b[^\r\n]*(?:\r?\n){1,2}([\s\S]*)$/i.exec(
+    trimmed
+  )
+  let statusCode: number | null = null
+  let bodyText = trimmed
+  if (headerMatch) {
+    statusCode = Number(headerMatch[1])
+    bodyText = headerMatch[2].trim()
+  }
+  let json: Record<string, unknown> | null = null
+  if (bodyText) {
+    try {
+      const parsed: unknown = JSON.parse(bodyText)
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        json = parsed as Record<string, unknown>
+      }
+    } catch {
+      json = null
+    }
+  }
+  return { statusCode, bodyText, json }
+}
+
+export function isPathWithinApprovedDirectories(
+  targetPath: string,
+  directories: string[],
+  platform: NodeJS.Platform = process.platform
+): boolean {
+  if (!targetPath || directories.length === 0) return false
+  const normalize = (p: string): string => {
+    const resolved =
+      platform === 'win32'
+        ? path.win32.resolve(p).replace(/[\\/]+$/, '').toLowerCase()
+        : path.posix.resolve(p).replace(/\/+$/, '')
+    return resolved
+  }
+  const sep = platform === 'win32' ? '\\' : '/'
+  const normalizedTarget = normalize(targetPath)
+  for (const rawDir of directories) {
+    if (typeof rawDir !== 'string' || !rawDir.trim()) continue
+    const normalizedDir = normalize(rawDir.trim())
+    if (
+      normalizedTarget === normalizedDir ||
+      normalizedTarget.startsWith(`${normalizedDir}${sep}`)
+    ) {
+      return true
+    }
+  }
+  return false
+}
+
+export function readRobloxVfsGrantDirectories(
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform
+): string[] {
+  const overrideDir = envValue(env, 'PLACEWRIGHT_ROBLOX_DIR')?.trim()
+  const localAppData = envValue(env, 'LOCALAPPDATA')?.trim()
+  const robloxDir = overrideDir
+    ? path.resolve(overrideDir)
+    : platform === 'win32' && localAppData
+      ? path.join(path.resolve(localAppData), 'Roblox')
+      : null
+  if (!robloxDir) return []
+
+  const grantsDir = path.join(robloxDir, 'LocalStorage', 'VirtualFileSystem', 'grants')
+  let entries: string[]
+  try {
+    entries = readdirSync(grantsDir)
+  } catch {
+    return []
+  }
+
+  const normalizeKey = (value: string): string =>
+    platform === 'win32'
+      ? path.win32.resolve(value).replace(/[\\/]+$/, '').toLowerCase()
+      : path.posix.resolve(value).replace(/\/+$/, '')
+
+  const seen = new Set<string>()
+  const directories: string[] = []
+  for (const entry of entries) {
+    if (!entry.toLowerCase().endsWith('.json')) continue
+    try {
+      const parsed: unknown = JSON.parse(
+        readFileSync(path.join(grantsDir, entry), 'utf8')
+      )
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) continue
+      const record = parsed as Record<string, unknown>
+      if (record.pluginId !== undefined && record.pluginId !== 'agent_assistant') {
+        continue
+      }
+      if (typeof record.realPath !== 'string' || !record.realPath.trim()) continue
+      const dir = record.realPath.trim()
+      const key = normalizeKey(dir)
+      if (seen.has(key)) continue
+      seen.add(key)
+      directories.push(dir)
+    } catch {
+      // Ignore malformed grant files.
+    }
+  }
+  return directories
+}
+
+function sleepWithAbort(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new Error('Upload cancelled.'))
+      return
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    const onAbort = (): void => {
+      clearTimeout(timer)
+      reject(new Error('Upload cancelled.'))
+    }
+    signal?.addEventListener('abort', onAbort, { once: true })
+  })
+}
+
+function sleepCancelable(ms: number, signal?: AbortSignal): Promise<boolean> {
+  if (signal?.aborted) return Promise.resolve(false)
+  return new Promise((resolve) => {
+    const onAbort = (): void => {
+      clearTimeout(timer)
+      resolve(false)
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort)
+      resolve(true)
+    }, ms)
+    signal?.addEventListener('abort', onAbort, { once: true })
+  })
+}
+
 export class StudioService {
   private readonly env: NodeJS.ProcessEnv
   private readonly platform: NodeJS.Platform
@@ -581,6 +765,12 @@ export class StudioService {
     path: string
     promise: Promise<StudioMcpClient>
   } | null = null
+  private mcpWarmupCompleted = false
+  private mcpWarmupInFlight: {
+    client: StudioMcpClient
+    promise: Promise<StudioInstanceSummary[]>
+  } | null = null
+  private mcpWarmupAbort: AbortController | null = null
   private rojoStatus: RojoServerStatus = emptyRojoStatus()
   private rojoChild: ReturnType<ProcessSupervisor['spawn']> | null = null
   private rojoProbes = new Map<string, RojoProbe>()
@@ -684,11 +874,27 @@ export class StudioService {
     studioId: string
   ): Promise<StudioScreenshotResult> {
     const client = await this.requireStudioClient(projectId)
+    let datamodelType: 'Edit' | 'Client' = 'Edit'
+    try {
+      const stateResult = await this.callStudioTool(
+        client,
+        'get_studio_state',
+        { studio_id: studioId },
+        8_000
+      )
+      datamodelType = inferScreenshotDatamodelType(stateResult)
+    } catch (error) {
+      if (isStudioMcpTransportError(error)) {
+        throw error
+      }
+      datamodelType = 'Edit'
+    }
     const result = await this.callStudioTool(
       client,
       'screen_capture',
       {
         studio_id: studioId,
+        datamodel_type: datamodelType,
         capture_id: `PlacewrightCapture_${Date.now()}`
       },
       25_000
@@ -1208,8 +1414,7 @@ export class StudioService {
         return { mcp, studios: [] }
       }
 
-      const listResult = await activeClient.callTool('list_roblox_studios', {}, 10_000)
-      let studios = parseStudioList(listResult)
+      let studios = await this.listStudiosWithWarmup(activeClient)
       if (studios.length > 0) {
         const detailed = await Promise.all(
           studios.slice(0, MAX_STUDIO_STATE_LOOKUPS).map(async (studio) => {
@@ -1242,6 +1447,542 @@ export class StudioService {
         studios: []
       }
     }
+  }
+
+  async getAssetInsertCapabilities(
+    projectId: string
+  ): Promise<StudioAssetInsertCapabilities> {
+    this.requireProject(projectId)
+    let client: StudioMcpClient
+    try {
+      client = await this.requireStudioClient(projectId)
+    } catch (error) {
+      return {
+        ready: false,
+        studios: [],
+        supportsInsertAsset: false,
+        supportsExecuteLuau: false,
+        message: error instanceof Error ? error.message : String(error)
+      }
+    }
+
+    const toolNames = new Set((client.info?.tools ?? []).map((t) => t.name))
+    const supportsInsertAsset = toolNames.has('insert_asset')
+    const supportsExecuteLuau = toolNames.has('execute_luau')
+    let studios: StudioInstanceSummary[] = []
+    try {
+      studios = await this.listStudiosWithWarmup(client)
+    } catch (error) {
+      return {
+        ready: false,
+        studios: [],
+        supportsInsertAsset,
+        supportsExecuteLuau,
+        message: error instanceof Error ? error.message : String(error)
+      }
+    }
+
+    if (!supportsInsertAsset) {
+      return {
+        ready: false,
+        studios: studios.map((s) => ({
+          id: s.id,
+          name: s.name,
+          mode: s.mode,
+          isPlaying: s.isPlaying
+        })),
+        supportsInsertAsset,
+        supportsExecuteLuau,
+        message: 'Connected Roblox Studio MCP does not advertise the insert_asset tool.'
+      }
+    }
+
+    if (studios.length === 0) {
+      return {
+        ready: false,
+        studios: [],
+        supportsInsertAsset,
+        supportsExecuteLuau,
+        message: 'No active Roblox Studio instance is open. Open a place in Studio first.'
+      }
+    }
+
+    return {
+      ready: true,
+      studios: studios.map((s) => ({
+        id: s.id,
+        name: s.name,
+        mode: s.mode,
+        isPlaying: s.isPlaying
+      })),
+      supportsInsertAsset,
+      supportsExecuteLuau,
+      message: null
+    }
+  }
+
+  async insertAssetIntoStudio(
+    projectId: string,
+    options: {
+      studioId: string
+      numericAssetId: string
+      assetName: string
+      parentPath: string
+      applyPreset: boolean
+      preset: RobloxAssetPreset
+    }
+  ): Promise<StudioInsertAssetResult> {
+    if (!/^\d+$/.test(options.numericAssetId)) {
+      throw new Error('Roblox Asset ID must be numeric digits only.')
+    }
+    const parentPath = options.parentPath.trim() || 'game.Workspace'
+    if (
+      !/^game\.(Workspace|ReplicatedStorage|ServerStorage|Lighting)(\.[A-Za-z_][A-Za-z0-9_]*)*$/.test(
+        parentPath
+      )
+    ) {
+      throw new Error(
+        'Invalid target parentPath. Use game.Workspace, game.ReplicatedStorage, game.ServerStorage, or game.Lighting.'
+      )
+    }
+    const safeName =
+      options.assetName
+        .replace(/[^A-Za-z0-9 _-]/g, '')
+        .trim()
+        .slice(0, 64) || 'PlacewrightAsset'
+
+    const client = await this.requireStudioClient(projectId)
+    const toolNames = new Set((client.info?.tools ?? []).map((t) => t.name))
+    if (!toolNames.has('insert_asset')) {
+      throw new Error('Connected Roblox Studio MCP does not expose insert_asset.')
+    }
+
+    const studios = await this.listStudiosWithWarmup(client)
+    const targetStudio = studios.find((s) => s.id === options.studioId)
+    if (!targetStudio) {
+      throw new Error('Selected Roblox Studio instance is no longer available.')
+    }
+
+    await this.callStudioTool(
+      client,
+      'insert_asset',
+      {
+        studio_id: targetStudio.id,
+        datamodel_type: 'Edit',
+        assetId: options.numericAssetId,
+        assetName: safeName,
+        assetType: 'Model',
+        parentPath
+      },
+      30_000
+    )
+
+    let presetApplied = false
+    if (options.applyPreset && toolNames.has('execute_luau')) {
+      const luauName = safeName.replace(/\\/g, '\\\\').replace(/"/g, '\\"')
+      const renderEnum =
+        options.preset.renderFidelity === 'Performance' ||
+        options.preset.renderFidelity === 'Precise'
+          ? options.preset.renderFidelity
+          : 'Automatic'
+      const luauCode = [
+        'local ChangeHistoryService = game:GetService("ChangeHistoryService")',
+        'local recording = ChangeHistoryService:TryBeginRecording("Placewright Insert Asset")',
+        'local ok, err = pcall(function()',
+        `  local root = ${parentPath}`,
+        `  local target = root:FindFirstChild("${luauName}")`,
+        '  if not target then return end',
+        '  local function apply(inst)',
+        '    if inst:IsA("BasePart") then',
+        `      inst.Anchored = ${options.preset.anchored ? 'true' : 'false'}`,
+        `      inst.CanCollide = ${options.preset.canCollide ? 'true' : 'false'}`,
+        `      inst.CastShadow = ${options.preset.castShadow ? 'true' : 'false'}`,
+        '    end',
+        '    if inst:IsA("MeshPart") then',
+        `      inst.DoubleSided = ${options.preset.doubleSided ? 'true' : 'false'}`,
+        `      inst.RenderFidelity = Enum.RenderFidelity.${renderEnum}`,
+        '    end',
+        '  end',
+        '  apply(target)',
+        '  for _, child in ipairs(target:GetDescendants()) do',
+        '    apply(child)',
+        '  end',
+        'end)',
+        'if recording then ChangeHistoryService:FinishRecording(recording, Enum.FinishRecordingOperation.Commit) end',
+        'if not ok then error(err) end'
+      ].join('\n')
+
+      await this.callStudioTool(
+        client,
+        'execute_luau',
+        {
+          studio_id: targetStudio.id,
+          datamodel_type: 'Edit',
+          code: luauCode,
+          timeout: 30
+        },
+        35_000
+      )
+      presetApplied = true
+    }
+
+    return {
+      inserted: true,
+      studioId: targetStudio.id,
+      studioName: targetStudio.name,
+      parentPath,
+      robloxAssetId: `rbxassetid://${options.numericAssetId}`,
+      presetApplied,
+      message: `Inserted "${safeName}" (rbxassetid://${options.numericAssetId}) into ${parentPath} in ${targetStudio.name}${presetApplied ? ' with Roblox preset applied.' : '.'}`
+    }
+  }
+
+  async getAssetUploadCapabilities(
+    projectId: string,
+    modelFilePath?: string
+  ): Promise<StudioAssetUploadCapabilities> {
+    const project = this.requireProject(projectId)
+    const emptyCaps = (reason: string): StudioAssetUploadCapabilities => ({
+      mcpReady: false,
+      studioId: null,
+      studioName: null,
+      hasOpenCloudInvoke: false,
+      hasAssetRead: false,
+      hasAssetWrite: false,
+      requestsEnabled: false,
+      uploadDirectories: [],
+      pathApproved: false,
+      creatorType: 'user',
+      creatorId: null,
+      reason
+    })
+
+    let client: StudioMcpClient
+    try {
+      client = await this.requireStudioClient(projectId)
+    } catch (error) {
+      return emptyCaps(error instanceof Error ? error.message : String(error))
+    }
+
+    const toolNames = new Set((client.info?.tools ?? []).map((t) => t.name))
+    const hasOpenCloudInvoke = toolNames.has('open_cloud_invoke')
+    if (!hasOpenCloudInvoke) {
+      return emptyCaps('Connected Roblox Studio MCP does not advertise open_cloud_invoke.')
+    }
+
+    let studios: StudioInstanceSummary[] = []
+    try {
+      studios = await this.listStudiosWithWarmup(client)
+    } catch (error) {
+      return emptyCaps(error instanceof Error ? error.message : String(error))
+    }
+    if (studios.length === 0) {
+      return {
+        ...emptyCaps('No active Roblox Studio instance is open. Open a place in Studio to upload via MCP.'),
+        hasOpenCloudInvoke: true
+      }
+    }
+
+    const studio = studios[0]
+    let hasAssetRead = false
+    let hasAssetWrite = false
+    let requestsEnabled = false
+    let uploadDirectories: string[] = []
+
+    if (toolNames.has('get_permissions')) {
+      try {
+        const permRes = await this.callStudioTool(
+          client,
+          'get_permissions',
+          { studio_id: studio.id },
+          10_000
+        )
+        const parsed = parseJsonLoose(extractMcpText(permRes)) as Record<string, unknown> | null
+        if (parsed) {
+          requestsEnabled = Boolean(parsed.requests_enabled)
+          if (Array.isArray(parsed.upload_directories)) {
+            uploadDirectories = parsed.upload_directories.filter(
+              (entry): entry is string => typeof entry === 'string' && entry.trim().length > 0
+            )
+          }
+          const exp = asRecord(parsed.experience)
+          const perms = Array.isArray(exp?.permissions) ? exp.permissions : []
+          for (const rawPerm of perms) {
+            const p = asRecord(rawPerm)
+            if (!p) continue
+            const scope = stringField(p, ['scope'])
+            const allowed = booleanField(p, ['allowed']) === true
+            if (scope === 'asset:read') hasAssetRead = allowed
+            if (scope === 'asset:write') hasAssetWrite = allowed
+          }
+        }
+      } catch {
+        // Leave permission flags false so reason guides the user clearly.
+      }
+    } else {
+      // Older MCP without get_permissions: assume open_cloud_invoke will enforce scopes itself.
+      hasAssetRead = true
+      hasAssetWrite = true
+    }
+
+    let creatorType: RobloxCreatorType = 'user'
+    let creatorId: string | null = null
+    if (toolNames.has('search_asset')) {
+      try {
+        const searchRes = await this.callStudioTool(
+          client,
+          'search_asset',
+          { studio_id: studio.id, scope: 'user', maxResults: 1 },
+          10_000
+        )
+        const parsed = parseJsonLoose(extractMcpText(searchRes)) as Record<string, unknown> | null
+        const ctx = asRecord(parsed?.context)
+        if (ctx) {
+          const ctxType = stringField(ctx, ['creatorType'])
+          const ctxCreatorId = stringField(ctx, ['creatorId'])
+          const ctxUserId = stringField(ctx, ['userId'])
+          if (ctxType === 'Group' && ctxCreatorId && /^\d+$/.test(ctxCreatorId) && ctxCreatorId !== '0') {
+            creatorType = 'group'
+            creatorId = ctxCreatorId
+          } else if (ctxCreatorId && /^\d+$/.test(ctxCreatorId) && ctxCreatorId !== '0') {
+            creatorType = 'user'
+            creatorId = ctxCreatorId
+          } else if (ctxUserId && /^\d+$/.test(ctxUserId) && ctxUserId !== '0') {
+            creatorType = 'user'
+            creatorId = ctxUserId
+          }
+        }
+      } catch {
+        // Leave creatorId null if search_asset failed.
+      }
+    }
+
+    const checkPath = modelFilePath ?? project.path
+    const hasMcpOverride = Boolean(envValue(this.env, 'PLACEWRIGHT_STUDIO_MCP_PATH')?.trim())
+    const hasRobloxDirOverride = Boolean(envValue(this.env, 'PLACEWRIGHT_ROBLOX_DIR')?.trim())
+    if (!hasMcpOverride || hasRobloxDirOverride) {
+      const normalizeDirKey = (value: string): string =>
+        this.platform === 'win32'
+          ? path.win32.resolve(value).replace(/[\\/]+$/, '').toLowerCase()
+          : path.posix.resolve(value).replace(/\/+$/, '')
+      const seen = new Set(uploadDirectories.map(normalizeDirKey))
+      for (const grantedDir of readRobloxVfsGrantDirectories(this.env, this.platform)) {
+        const key = normalizeDirKey(grantedDir)
+        if (!seen.has(key)) {
+          seen.add(key)
+          uploadDirectories.push(grantedDir)
+        }
+      }
+    }
+    const pathApproved = isPathWithinApprovedDirectories(checkPath, uploadDirectories, this.platform)
+
+    let reason: string | null = null
+    if (!hasAssetRead || !hasAssetWrite) {
+      reason = 'Roblox Studio MCP lacks asset:read / asset:write permissions for this experience.'
+    } else if (!pathApproved) {
+      reason = `Project folder is not listed in Studio's Local file access upload directories. Add "${project.path}" in Studio → Assistant Settings → MCP Permissions → Local file access.`
+    } else if (!creatorId) {
+      reason = 'Could not detect signed-in Roblox Creator ID from Studio MCP.'
+    }
+
+    return {
+      mcpReady: hasAssetRead && hasAssetWrite && pathApproved && Boolean(creatorId),
+      studioId: studio.id,
+      studioName: studio.name,
+      hasOpenCloudInvoke: true,
+      hasAssetRead,
+      hasAssetWrite,
+      requestsEnabled,
+      uploadDirectories,
+      pathApproved,
+      creatorType,
+      creatorId,
+      reason
+    }
+  }
+
+  async requestAssetUploadPermissions(
+    projectId: string,
+    studioId: string
+  ): Promise<StudioPermissionRequestResult> {
+    const client = await this.requireStudioClient(projectId)
+    const toolNames = new Set((client.info?.tools ?? []).map((t) => t.name))
+    if (!toolNames.has('request_permission_change')) {
+      return {
+        granted: false,
+        message: 'Connected Roblox Studio MCP does not support request_permission_change. Enable asset:read and asset:write manually in Studio Assistant Settings.'
+      }
+    }
+    try {
+      await this.callStudioTool(
+        client,
+        'request_permission_change',
+        {
+          studio_id: studioId,
+          reason: 'Allow Placewright to upload generated 3D models to your Roblox account via Studio MCP.',
+          changes: [
+            { permission: 'open-cloud:asset:read', allowed: true },
+            { permission: 'open-cloud:asset:write', allowed: true }
+          ]
+        },
+        60_000
+      )
+      const caps = await this.getAssetUploadCapabilities(projectId)
+      const granted = caps.hasAssetRead && caps.hasAssetWrite
+      return {
+        granted,
+        message: granted
+          ? 'Studio MCP asset:read and asset:write permissions are granted.'
+          : (caps.reason ?? 'Permissions were not granted.')
+      }
+    } catch (error) {
+      return {
+        granted: false,
+        message: error instanceof Error ? error.message : String(error)
+      }
+    }
+  }
+
+  async uploadAssetViaMcp(
+    projectId: string,
+    options: {
+      studioId: string
+      filePath: string
+      displayName: string
+      description: string
+      creatorType: RobloxCreatorType
+      creatorId: string
+      pollIntervalMs?: number
+      onPhase?: (phase: 'uploading' | 'polling', message: string) => void
+      signal?: AbortSignal
+    }
+  ): Promise<{ robloxAssetId: string; operationId: string | null }> {
+    const client = await this.requireStudioClient(projectId)
+    const toolNames = new Set((client.info?.tools ?? []).map((t) => t.name))
+    if (!toolNames.has('open_cloud_invoke')) {
+      throw new Error('Connected Roblox Studio MCP does not expose open_cloud_invoke.')
+    }
+    if (options.signal?.aborted) {
+      throw new Error('Upload cancelled.')
+    }
+
+    const creator =
+      options.creatorType === 'group'
+        ? { groupId: options.creatorId }
+        : { userId: options.creatorId }
+    const requestPayload = {
+      request: {
+        assetType: 'Model',
+        displayName: options.displayName.slice(0, 50),
+        description: options.description.slice(0, 1000) || 'Uploaded from Placewright 3D Asset Forge',
+        creationContext: { creator }
+      }
+    }
+
+    options.onPhase?.('uploading', `Uploading "${options.displayName}" via Roblox Studio MCP…`)
+    const uploadRes = await this.callStudioTool(
+      client,
+      'open_cloud_invoke',
+      {
+        studio_id: options.studioId,
+        method: 'POST',
+        endpoint: '/assets/v1/assets',
+        body: JSON.stringify(requestPayload),
+        files: [
+          {
+            name: 'fileContent',
+            path: path.resolve(options.filePath),
+            contentType: 'model/gltf-binary'
+          }
+        ],
+        scopes: ['asset:read', 'asset:write']
+      },
+      60_000
+    )
+
+    const parsedUpload = parseOpenCloudInvokeText(extractMcpText(uploadRes))
+    if (parsedUpload.statusCode !== null && parsedUpload.statusCode >= 400) {
+      const errObj = asRecord(parsedUpload.json?.error)
+      const msg =
+        stringField(errObj ?? {}, ['message']) ??
+        parsedUpload.bodyText.slice(0, 240) ??
+        `Studio MCP upload returned HTTP ${parsedUpload.statusCode}.`
+      throw new Error(msg)
+    }
+
+    const extractId = (obj: Record<string, unknown> | null): string | null => {
+      const resp = asRecord(obj?.response)
+      const rawId = resp?.assetId
+      if (typeof rawId === 'number' && Number.isFinite(rawId)) return String(Math.trunc(rawId))
+      if (typeof rawId === 'string' && /^\d+$/.test(rawId.trim())) return rawId.trim()
+      return null
+    }
+
+    let currentJson = parsedUpload.json
+    let operationId = currentJson ? stringField(currentJson, ['operationId']) : null
+    const immediateId = extractId(currentJson)
+    if (immediateId && currentJson?.done !== false) {
+      return { robloxAssetId: `rbxassetid://${immediateId}`, operationId }
+    }
+
+    const rawPath = currentJson ? stringField(currentJson, ['path']) : null
+    let pollEndpoint: string | null = null
+    if (operationId) {
+      pollEndpoint = `/assets/v1/operations/${encodeURIComponent(operationId)}`
+    } else if (rawPath) {
+      const clean = rawPath.replace(/^\/+/, '')
+      pollEndpoint = clean.startsWith('assets/v1/')
+        ? `/${clean}`
+        : clean.startsWith('operations/')
+          ? `/assets/v1/${clean}`
+          : `/assets/v1/${clean}`
+    }
+    if (!pollEndpoint) {
+      throw new Error(
+        `Studio MCP upload did not return an operation ID or asset ID: ${parsedUpload.bodyText.slice(0, 240)}`
+      )
+    }
+
+    const intervalMs = options.pollIntervalMs ?? 1500
+    for (let attempt = 1; attempt <= 45; attempt += 1) {
+      options.onPhase?.('polling', `Processing on Roblox Cloud via Studio MCP (${attempt}/45)…`)
+      await sleepWithAbort(intervalMs, options.signal)
+
+      const pollRes = await this.callStudioTool(
+        client,
+        'open_cloud_invoke',
+        {
+          studio_id: options.studioId,
+          method: 'GET',
+          endpoint: pollEndpoint,
+          scopes: ['asset:read']
+        },
+        20_000
+      )
+      const parsedPoll = parseOpenCloudInvokeText(extractMcpText(pollRes))
+      if (parsedPoll.statusCode !== null && parsedPoll.statusCode >= 400) {
+        const errObj = asRecord(parsedPoll.json?.error)
+        throw new Error(
+          stringField(errObj ?? {}, ['message']) ??
+            `Studio MCP operation poll failed (HTTP ${parsedPoll.statusCode}).`
+        )
+      }
+      currentJson = parsedPoll.json
+      operationId = operationId ?? (currentJson ? stringField(currentJson, ['operationId']) : null)
+      const pollErr = asRecord(currentJson?.error)
+      if (pollErr && stringField(pollErr, ['message'])) {
+        throw new Error(`Roblox asset processing failed: ${stringField(pollErr, ['message'])}`)
+      }
+      if (currentJson?.done === true) {
+        const finalId = extractId(currentJson)
+        if (!finalId) {
+          throw new Error('Roblox operation completed without returning an assetId.')
+        }
+        return { robloxAssetId: `rbxassetid://${finalId}`, operationId }
+      }
+    }
+
+    throw new Error('Timed out waiting for Roblox Cloud to finish processing the asset via Studio MCP.')
   }
 
   private ensureMcpClient(mcpPath: string): Promise<StudioMcpClient> {
@@ -1294,6 +2035,10 @@ export class StudioService {
     })
     this.mcpClient = client
     this.mcpPath = mcpPath
+    this.mcpWarmupCompleted = false
+    this.mcpWarmupInFlight = null
+    this.mcpWarmupAbort?.abort()
+    this.mcpWarmupAbort = new AbortController()
     try {
       await client.connect()
       return client
@@ -1301,6 +2046,10 @@ export class StudioService {
       if (this.mcpClient === client) {
         this.mcpClient = null
         this.mcpPath = null
+        this.mcpWarmupAbort?.abort()
+        this.mcpWarmupAbort = null
+        this.mcpWarmupInFlight = null
+        this.mcpWarmupCompleted = false
       }
       try {
         await client.close()
@@ -1311,10 +2060,94 @@ export class StudioService {
     }
   }
 
+  private async resolveWarmupRetryDelaysMs(): Promise<number[]> {
+    if (Array.isArray(this.options.studioWarmupRetryDelaysMs)) {
+      return this.options.studioWarmupRetryDelaysMs
+    }
+    if (envValue(this.env, 'PLACEWRIGHT_STUDIO_MCP_PATH')?.trim()) {
+      return []
+    }
+    const studioRunning = await this.detectStudioProcess(false, 0)
+    if (studioRunning === false) {
+      return []
+    }
+    return [...DEFAULT_STUDIO_WS_WARMUP_RETRY_DELAYS_MS]
+  }
+
+  private async listStudiosWithWarmup(
+    client: StudioMcpClient
+  ): Promise<StudioInstanceSummary[]> {
+    if (this.mcpWarmupInFlight && this.mcpWarmupInFlight.client === client) {
+      return this.mcpWarmupInFlight.promise
+    }
+    const listResult = await this.callStudioTool(client, 'list_roblox_studios', {}, 10_000)
+    const initial = parseStudioList(listResult)
+    if (initial.length > 0) {
+      if (this.mcpClient === client) {
+        this.mcpWarmupCompleted = true
+      }
+      return initial
+    }
+    if (this.mcpWarmupCompleted || this.mcpClient !== client || !client.isAlive) {
+      return initial
+    }
+    if (this.mcpWarmupInFlight && this.mcpWarmupInFlight.client === client) {
+      return this.mcpWarmupInFlight.promise
+    }
+
+    const entry: {
+      client: StudioMcpClient
+      promise: Promise<StudioInstanceSummary[]>
+    } = {
+      client,
+      promise: Promise.resolve([])
+    }
+    const signal = this.mcpWarmupAbort?.signal
+    const promise = (async (): Promise<StudioInstanceSummary[]> => {
+      try {
+        const delays = await this.resolveWarmupRetryDelaysMs()
+        for (const delayMs of delays) {
+          if (delayMs > 0) {
+            const completed = await sleepCancelable(delayMs, signal)
+            if (!completed) return []
+          }
+          if (this.mcpClient !== client || !client.isAlive) {
+            return []
+          }
+          const retryResult = await this.callStudioTool(
+            client,
+            'list_roblox_studios',
+            {},
+            10_000
+          )
+          const retryStudios = parseStudioList(retryResult)
+          if (retryStudios.length > 0) {
+            return retryStudios
+          }
+        }
+        return []
+      } finally {
+        if (this.mcpClient === client) {
+          this.mcpWarmupCompleted = true
+        }
+        if (this.mcpWarmupInFlight === entry) {
+          this.mcpWarmupInFlight = null
+        }
+      }
+    })()
+    entry.promise = promise
+    this.mcpWarmupInFlight = entry
+    return promise
+  }
+
   private async resetMcp(expected?: StudioMcpClient | null): Promise<void> {
     if (expected && this.mcpClient !== expected) {
       return
     }
+    this.mcpWarmupAbort?.abort()
+    this.mcpWarmupAbort = null
+    this.mcpWarmupInFlight = null
+    this.mcpWarmupCompleted = false
     const client = this.mcpClient
     this.mcpClient = null
     this.mcpPath = null

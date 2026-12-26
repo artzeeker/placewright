@@ -393,4 +393,43 @@ describe('ToolInstallerService', () => {
     expect(calls.some((call) => call.args[0] === 'add' && call.args[1] === '--global' && call.args[2].includes('rojo-rbx/rojo'))).toBe(true)
     expect(calls.some((call) => call.args[0] === 'add' && call.args[1] === '--global' && call.args[2].includes('UpliftGames/wally'))).toBe(true)
   })
+
+  it('installs Roblox Studio in-app via winget when requested', async () => {
+    const fakeBin = path.join(tempRoot, 'fake-winget-bin')
+    mkdirSync(fakeBin, { recursive: true })
+    const logFile = path.join(tempRoot, 'winget-args.txt')
+    if (process.platform === 'win32') {
+      writeFileSync(
+        path.join(fakeBin, 'winget.cmd'),
+        `@echo off\r\necho %*>"${logFile}"\r\nexit /b 0\r\n`
+      )
+    }
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      PATH: fakeBin
+    }
+    const machineService = {
+      scan: vi.fn(async () => makeMachine([]))
+    } as unknown as MachineEnvironmentService
+    const toolchainService = new ToolchainService({
+      env,
+      platform: 'win32'
+    })
+    const installer = new ToolInstallerService({
+      machineService,
+      toolchainService,
+      supervisor,
+      logger,
+      env,
+      platform: 'win32',
+      catalog: buildCatalog()
+    })
+
+    const res = await installer.installTool({ toolId: 'studio', method: 'winget' })
+    expect(res.ok).toBe(true)
+    if (process.platform === 'win32') {
+      const invoked = readFileSync(logFile, 'utf8')
+      expect(invoked).toContain('Roblox.RobloxStudio')
+    }
+  })
 })

@@ -8,6 +8,7 @@ if (process.env.FAKE_STUDIO_CRASH === '1') {
 
 const stateFile = process.env.FAKE_STUDIO_STATE_FILE
 const minimal = process.env.FAKE_STUDIO_TOOL_SET === 'minimal'
+const enableAssetTools = process.env.FAKE_STUDIO_ENABLE_ASSET_TOOLS === '1'
 const toolNames = minimal
   ? ['list_roblox_studios']
   : [
@@ -15,7 +16,17 @@ const toolNames = minimal
       'get_studio_state',
       'start_stop_play',
       'get_console_output',
-      'screen_capture'
+      'screen_capture',
+      ...(enableAssetTools
+        ? [
+            'insert_asset',
+            'execute_luau',
+            'get_permissions',
+            'request_permission_change',
+            'search_asset',
+            'open_cloud_invoke'
+          ]
+        : [])
     ]
 const tools = toolNames.map((name) => ({
   name,
@@ -155,6 +166,128 @@ function handle(message) {
           ]
         }
       })
+      return
+    }
+    if (name === 'insert_asset') {
+      if (args.datamodel_type !== 'Edit' || !/^\d+$/.test(String(args.assetId ?? ''))) {
+        toolError(message.id, 'Invalid insert_asset arguments.')
+        return
+      }
+      const next = {
+        ...state,
+        insertedAssets: [
+          ...(Array.isArray(state.insertedAssets) ? state.insertedAssets : []),
+          {
+            assetId: args.assetId,
+            assetName: args.assetName,
+            parentPath: args.parentPath,
+            assetType: args.assetType
+          }
+        ]
+      }
+      writeState(next)
+      toolResult(message.id, JSON.stringify({ ok: true, assetId: args.assetId }))
+      return
+    }
+    if (name === 'execute_luau') {
+      if (args.datamodel_type !== 'Edit' || typeof args.code !== 'string') {
+        toolError(message.id, 'Invalid execute_luau arguments.')
+        return
+      }
+      const next = {
+        ...state,
+        executedLuau: [
+          ...(Array.isArray(state.executedLuau) ? state.executedLuau : []),
+          args.code
+        ]
+      }
+      writeState(next)
+      toolResult(message.id, JSON.stringify({ ok: true }))
+      return
+    }
+    if (name === 'get_permissions') {
+      const approved = process.env.FAKE_STUDIO_APPROVED_DIR
+        ? [process.env.FAKE_STUDIO_APPROVED_DIR]
+        : []
+      const allowAssetWrite = state.assetWriteAllowed !== false
+      toolResult(
+        message.id,
+        JSON.stringify({
+          requests_enabled: true,
+          elicitation_supported: false,
+          upload_directories: approved,
+          experience: {
+            permissions: [
+              { scope: 'asset:read', allowed: allowAssetWrite },
+              { scope: 'asset:write', allowed: allowAssetWrite }
+            ]
+          }
+        })
+      )
+      return
+    }
+    if (name === 'request_permission_change') {
+      const next = { ...state, assetWriteAllowed: true }
+      writeState(next)
+      toolResult(message.id, JSON.stringify({ approved: true }))
+      return
+    }
+    if (name === 'search_asset') {
+      toolResult(
+        message.id,
+        JSON.stringify({
+          results: [],
+          context: {
+            userId: '2345687063',
+            creatorId: '0',
+            creatorType: 'User',
+            isPublished: true
+          }
+        })
+      )
+      return
+    }
+    if (name === 'open_cloud_invoke') {
+      if (args.method === 'POST' && args.endpoint === '/assets/v1/assets') {
+        const files = Array.isArray(args.files) ? args.files : []
+        const approvedDir = process.env.FAKE_STUDIO_APPROVED_DIR ?? ''
+        const filePath = files[0]?.path ?? ''
+        if (!approvedDir || !String(filePath).toLowerCase().startsWith(approvedDir.toLowerCase())) {
+          toolError(message.id, 'File path is not inside an approved upload directory.')
+          return
+        }
+        const next = {
+          ...state,
+          mcpUploads: [
+            ...(Array.isArray(state.mcpUploads) ? state.mcpUploads : []),
+            { endpoint: args.endpoint, filePath }
+          ]
+        }
+        writeState(next)
+        toolResult(
+          message.id,
+          'POST https://apis.roblox.com/assets/v1/assets -> 200 OK\n\n' +
+            JSON.stringify({
+              operationId: 'mcp-op-1',
+              path: 'assets/v1/operations/mcp-op-1',
+              done: false
+            })
+        )
+        return
+      }
+      if (args.method === 'GET' && String(args.endpoint).includes('/operations/mcp-op-1')) {
+        toolResult(
+          message.id,
+          'GET https://apis.roblox.com/assets/v1/operations/mcp-op-1 -> 200 OK\n\n' +
+            JSON.stringify({
+              operationId: 'mcp-op-1',
+              done: true,
+              response: { assetId: '9911223344' }
+            })
+        )
+        return
+      }
+      toolError(message.id, `Unhandled fake open_cloud_invoke: ${args.method} ${args.endpoint}`)
     }
   }
 }

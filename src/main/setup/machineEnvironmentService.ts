@@ -169,7 +169,7 @@ export class MachineEnvironmentService {
           } as StudioInstallationInfo,
           error: error instanceof Error ? error.message : String(error)
         })),
-      this.agentService.detectAll(settings.agentOverridePaths)
+      this.agentService.detectAll(settings.agentOverridePaths, settings.activeAgentId)
     ])
 
     const rojoPlugin = detectRojoPlugin(this.env, this.platform)
@@ -191,7 +191,9 @@ export class MachineEnvironmentService {
     const coreReady =
       byId.get('git')?.status === 'ready' &&
       byId.get('rokit')?.status === 'ready' &&
-      byId.get('rojo')?.status === 'ready'
+      byId.get('rojo')?.status === 'ready' &&
+      byId.get('wally')?.status === 'ready' &&
+      byId.get('lune')?.status === 'ready'
     const studioReady =
       studioCheck.status === 'ready' && rojoPluginCheck.status === 'ready'
     const agentReady = agents.some((candidate) => candidate.status === 'ready')
@@ -467,7 +469,7 @@ export class MachineEnvironmentService {
       stylua: 'https://github.com/JohnnyMorganz/StyLua',
       lune: 'https://github.com/lune-org/lune'
     }
-    const required = tool === 'rojo' || tool === 'wally'
+    const required = tool === 'rojo' || tool === 'wally' || tool === 'lune'
     const base = {
       id: tool,
       name: displayNames[tool],
@@ -570,7 +572,7 @@ export class MachineEnvironmentService {
       name: 'Roblox Studio',
       category: 'studio' as const,
       required: true,
-      installableInApp: false,
+      installableInApp: true,
       pinned: null,
       installUrl: ROBLOX_CREATOR_HUB_URL
     }
@@ -595,10 +597,10 @@ export class MachineEnvironmentService {
         version: null,
         path: null,
         message:
-          'Roblox Studio was not found. Download and run the official Roblox Studio installer, then Placewright will detect it automatically.',
+          'Roblox Studio was not found. Install it directly inside Placewright via winget (Roblox.RobloxStudio) or download the official installer.',
         guidance: [
-          'Click Download & Run Installer or open Roblox Creator Hub.',
-          'Sign in and open Studio once so StudioMCP.exe is ready.'
+          'Click Install Roblox Studio (winget) for one-click in-app installation.',
+          'Or use Download & Run Installer / open Roblox Creator Hub as a fallback.'
         ]
       }
     }
@@ -706,10 +708,10 @@ export class MachineEnvironmentService {
       path: active?.commandPath ?? null,
       message:
         active?.message ??
-        'No installed AI agent was detected. Install DeepSeek Harness or omp separately, or browse to a custom launcher path.',
+        'No installed AI agent was detected. Install any ACP-compatible coding agent (DeepSeek Harness, omp, Claude Code ACP, Codex ACP, Gemini CLI, OpenCode, Goose, Kiro CLI, Copilot CLI, Qwen, Auggie) or add a custom launcher.',
       guidance: [
-        'Placewright connects to BYO agents over ACP (DeepSeek Harness or omp).',
-        'After installing, click Re-check or browse directly to the launcher binary.'
+        'Placewright automatically detects ACP-compatible agents installed on your PC.',
+        'After installing, click Re-check or add a custom ACP agent in Agent & Settings.'
       ]
     }
   }

@@ -13,6 +13,8 @@ import {
   IPC_CHANNELS,
   type AppInfo,
   type AppUpdateStatus,
+  type AssetGenerationEvent,
+  type AssetUploadEvent,
   type ChatEvent,
   type FileChangedEvent
 } from '@shared/contracts'
@@ -21,9 +23,14 @@ import { ProjectRepository } from './database/projectRepository'
 import { SettingsRepository } from './database/settingsRepository'
 import { ChatRepository } from './database/chatRepository'
 import { McpRepository } from './database/mcpRepository'
+import { AssetRepository } from './database/assetRepository'
+import { AssetsService } from './assets/assetsService'
+import { RobloxUploadService } from './assets/robloxUploadService'
+import { SecretVault } from './security/secretVault'
 import { ProjectService } from './projects/projectService'
 import { SettingsService } from './settings/settingsService'
 import { AgentService } from './agents/agentService'
+import { AgentModelsService } from './agents/agentModelsService'
 import { ProcessSupervisor } from './process/processSupervisor'
 import { Logger } from './logging/logger'
 import { registerIpcHandlers } from './ipc/registerIpc'
@@ -54,6 +61,7 @@ interface Runtime {
   toolInstallerService: ToolInstallerService
   sceneSyncService: SceneSyncService
   autoUpdateService: AutoUpdateService
+  assetsService: AssetsService
   fileWatcher: ProjectFileWatcher
   userDataPath: string
   databasePath: string
@@ -97,9 +105,9 @@ function buildContentSecurityPolicy(): string {
       "default-src 'self'",
       "script-src 'self'",
       "style-src 'self' 'unsafe-inline'",
-      "img-src 'self' data:",
+      "img-src 'self' data: blob:",
       "font-src 'self'",
-      "connect-src 'self'",
+      "connect-src 'self' blob: data:",
       "worker-src 'self' blob:",
       "frame-src 'none'",
       "object-src 'none'",
@@ -113,9 +121,9 @@ function buildContentSecurityPolicy(): string {
     "default-src 'self'",
     `script-src 'self' 'unsafe-inline' ${devOrigin}`,
     "style-src 'self' 'unsafe-inline'",
-    "img-src 'self' data:",
+    "img-src 'self' data: blob:",
     "font-src 'self'",
-    `connect-src 'self' ${devOrigin} ${wsOrigin} ws: http:`,
+    `connect-src 'self' blob: data: ${devOrigin} ${wsOrigin} ws: http:`,
     "worker-src 'self' blob:",
     "frame-src 'none'",
     "object-src 'none'",
@@ -151,10 +159,21 @@ function initializeRuntime(): Runtime {
   const settingsRepository = new SettingsRepository(database.connection)
   const chatRepository = new ChatRepository(database.connection)
   const mcpRepository = new McpRepository(database.connection)
+  const assetRepository = new AssetRepository(database.connection)
   const projectService = new ProjectService(projectRepository)
   const settingsService = new SettingsService(settingsRepository)
-  const agentService = new AgentService()
+  const agentService = new AgentService({
+    getCustomAgents: () => settingsService.getCustomAgents()
+  })
   const supervisor = new ProcessSupervisor()
+  const agentModelsService = new AgentModelsService({
+    agentService,
+    settingsService,
+    supervisor,
+    logger,
+    defaultCwd: userDataPath,
+    appVersion: app.getVersion()
+  })
   const studioService = new StudioService({
     projectService,
     supervisor,
@@ -304,6 +323,40 @@ function initializeRuntime(): Runtime {
       }
     }
   })
+  const secretVault = new SecretVault(path.join(userDataPath, 'secrets.vault.json'))
+  const emitUploadEvent = (event: AssetUploadEvent): void => {
+    for (const window of BrowserWindow.getAllWindows()) {
+      if (!window.isDestroyed()) {
+        window.webContents.send(IPC_CHANNELS.assetsUploadEvent, event)
+      }
+    }
+  }
+  const robloxUploadService = new RobloxUploadService({
+    vault: secretVault,
+    settingsService,
+    logger,
+    emitEvent: emitUploadEvent
+  })
+  const assetsService = new AssetsService({
+    repository: assetRepository,
+    projectService,
+    agentService,
+    settingsService,
+    supervisor,
+    logger,
+    appVersion: app.getVersion(),
+    robloxUploadService,
+    studioService,
+    emitUploadEvent,
+    emitGenerationEvent: (event: AssetGenerationEvent) => {
+      for (const window of BrowserWindow.getAllWindows()) {
+        if (!window.isDestroyed()) {
+          window.webContents.send(IPC_CHANNELS.assetsGenerationEvent, event)
+        }
+      }
+    }
+  })
+
   const autoUpdateService = new AutoUpdateService({
     currentVersion: app.getVersion(),
     isPackaged: app.isPackaged,
@@ -340,6 +393,7 @@ function initializeRuntime(): Runtime {
     projectService,
     settingsService,
     agentService,
+    agentModelsService,
     mcpService,
     supervisor,
     logger,
@@ -359,6 +413,8 @@ function initializeRuntime(): Runtime {
     aiCommitService,
     sceneSyncService,
     autoUpdateService,
+    assetsService,
+    robloxUploadService,
     toolchainService,
     fileWatcher,
     setUnsavedChanges: (dirty) => {
@@ -385,6 +441,7 @@ function initializeRuntime(): Runtime {
     toolInstallerService,
     sceneSyncService,
     autoUpdateService,
+    assetsService,
     fileWatcher,
     userDataPath,
     databasePath,
@@ -585,6 +642,12 @@ function cleanupRuntime(): Promise<void> {
       current.fileWatcher.shutdown()
     } catch (error) {
       current.logger.error('Failed to stop file watcher', error)
+    }
+
+    try {
+      await current.assetsService.shutdown()
+    } catch (error) {
+      current.logger.error('Failed to stop assets service', error)
     }
 
     try {

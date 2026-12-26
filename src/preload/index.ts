@@ -1,8 +1,43 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
 import {
   IPC_CHANNELS,
+  type AddCustomAgentInput,
+  type AgentFeature,
+  type AgentId,
+  type AgentModelsResult,
+  type AppPreferencesUpdate,
   type AppUpdateStatus,
+  type ChatPermissionMode,
+  type CreateChatSessionOptions,
+  type CustomAgentConfig,
+  type FeatureAgentConfig,
+  type AssetBinaryPayload,
+  type AssetCatalogSyncResult,
+  type AssetEditParams,
+  type AssetExportResult,
+  type AssetGenerateRequest,
+  type AssetGenerationEvent,
+  type AssetImportBufferInput,
+  type AssetLodReport,
+  type AssetMetaUpdateInput,
+  type AssetRefineRequest,
+  type AssetSplitResult,
+  type AssetTemplateSummary,
+  type AssetUploadEvent,
+  type AssetUploadResult,
+  type AssetUploadRouteStatus,
   type McpProbeResult,
+  type ProceduralParamValues,
+  type ProjectAssetBudgetSummary,
+  type ProjectAssetDetail,
+  type ProjectAssetSummary,
+  type RobloxAssetProfile,
+  type RobloxOpenCloudStatus,
+  type RobloxOpenCloudUpdateInput,
+  type StudioAssetInsertCapabilities,
+  type StudioInsertAssetRequest,
+  type StudioInsertAssetResult,
+  type StudioPermissionRequestResult,
   type McpServerInput,
   type McpServerView,
   type PlacewrightApi,
@@ -106,7 +141,21 @@ const api: PlacewrightApi = {
     setDesktopNotifications: (enabled) =>
       invoke<Settings>(IPC_CHANNELS.settingsSetDesktopNotifications, enabled),
     setAutoCheckUpdates: (enabled) =>
-      invoke<Settings>(IPC_CHANNELS.settingsSetAutoCheckUpdates, enabled)
+      invoke<Settings>(IPC_CHANNELS.settingsSetAutoCheckUpdates, enabled),
+    setAppPreferences: (input: AppPreferencesUpdate) =>
+      invoke<Settings>(IPC_CHANNELS.settingsSetAppPreferences, input),
+    setDefaultAgentModel: (agentId, modelId) =>
+      invoke<Settings>(IPC_CHANNELS.settingsSetDefaultAgentModel, agentId, modelId),
+    setDefaultAgentEffort: (agentId, effort) =>
+      invoke<Settings>(IPC_CHANNELS.settingsSetDefaultAgentEffort, agentId, effort),
+    setDefaultAgentPermission: (agentId, mode) =>
+      invoke<Settings>(IPC_CHANNELS.settingsSetDefaultAgentPermission, agentId, mode),
+    setFeatureAgent: (feature: AgentFeature, config: FeatureAgentConfig) =>
+      invoke<Settings>(IPC_CHANNELS.settingsSetFeatureAgent, feature, config),
+    getRobloxOpenCloud: () =>
+      invoke<RobloxOpenCloudStatus>(IPC_CHANNELS.settingsGetRobloxOpenCloud),
+    setRobloxOpenCloud: (input: RobloxOpenCloudUpdateInput) =>
+      invoke<RobloxOpenCloudStatus>(IPC_CHANNELS.settingsSetRobloxOpenCloud, input)
   },
   updater: {
     getStatus: () => invoke<AppUpdateStatus>(IPC_CHANNELS.updaterGetStatus),
@@ -126,7 +175,18 @@ const api: PlacewrightApi = {
   agent: {
     list: () => invoke<AgentDetection[]>(IPC_CHANNELS.agentList),
     probe: (agentId, projectId) =>
-      invoke<AcpProbeResult>(IPC_CHANNELS.agentProbe, agentId, projectId)
+      invoke<AcpProbeResult>(IPC_CHANNELS.agentProbe, agentId, projectId),
+    listModels: (agentId, projectId, refresh) =>
+      invoke<AgentModelsResult>(
+        IPC_CHANNELS.agentListModels,
+        agentId,
+        projectId,
+        refresh
+      ),
+    addCustom: (input: AddCustomAgentInput) =>
+      invoke<CustomAgentConfig>(IPC_CHANNELS.agentAddCustom, input),
+    removeCustom: (agentId) =>
+      invoke<void>(IPC_CHANNELS.agentRemoveCustom, agentId)
   },
   mcp: {
     list: (refresh) => invoke<McpServerView[]>(IPC_CHANNELS.mcpList, refresh),
@@ -299,7 +359,12 @@ const api: PlacewrightApi = {
       invoke<GitCloneResult>(IPC_CHANNELS.gitClone, input),
     aiDraftCommit: (
       projectId: string,
-      options?: { stageAllIfUnstaged?: boolean }
+      options?: {
+        stageAllIfUnstaged?: boolean
+        agentId?: AgentId
+        modelId?: string | null
+        effort?: string | null
+      }
     ) =>
       invoke<AiCommitDraft>(IPC_CHANNELS.gitAiDraftCommit, projectId, options),
     aiCommit: (projectId: string, request: AiCommitExecuteRequest) =>
@@ -352,8 +417,8 @@ const api: PlacewrightApi = {
   chat: {
     listSessions: (projectId) =>
       invoke<ChatSessionSummary[]>(IPC_CHANNELS.chatListSessions, projectId),
-    createSession: (projectId) =>
-      invoke<ChatSessionDetail>(IPC_CHANNELS.chatCreateSession, projectId),
+    createSession: (projectId, options?: CreateChatSessionOptions) =>
+      invoke<ChatSessionDetail>(IPC_CHANNELS.chatCreateSession, projectId, options),
     getSession: (sessionId) =>
       invoke<ChatSessionDetail>(IPC_CHANNELS.chatGetSession, sessionId),
     sendMessage: (sessionId, text) =>
@@ -388,6 +453,12 @@ const api: PlacewrightApi = {
         IPC_CHANNELS.chatSetSessionPinned,
         sessionId,
         pinned
+      ),
+    setPermissionMode: (sessionId, mode: ChatPermissionMode) =>
+      invoke<ChatSessionSummary>(
+        IPC_CHANNELS.chatSetPermissionMode,
+        sessionId,
+        mode
       ),
     exportSession: (sessionId) =>
       invoke<ChatExportResult>(IPC_CHANNELS.chatExportSession, sessionId),
@@ -512,6 +583,213 @@ const api: PlacewrightApi = {
       ipcRenderer.on(IPC_CHANNELS.sceneUpdated, wrapped)
       return () => {
         ipcRenderer.removeListener(IPC_CHANNELS.sceneUpdated, wrapped)
+      }
+    }
+  },
+  assets: {
+    list: (projectId: string) =>
+      invoke<ProjectAssetSummary[]>(IPC_CHANNELS.assetsList, projectId),
+    get: (projectId: string, assetId: string) =>
+      invoke<ProjectAssetDetail>(IPC_CHANNELS.assetsGet, projectId, assetId),
+    readBinary: (
+      projectId: string,
+      assetId: string,
+      variant?: 'model' | 'source' | 'lod1' | 'lod2'
+    ) =>
+      invoke<AssetBinaryPayload>(
+        IPC_CHANNELS.assetsReadBinary,
+        projectId,
+        assetId,
+        variant
+      ),
+    pickImportFile: () =>
+      invoke<string | null>(IPC_CHANNELS.assetsPickImportFile),
+    importFile: (
+      projectId: string,
+      filePath: string,
+      profile?: RobloxAssetProfile
+    ) =>
+      invoke<ProjectAssetDetail>(
+        IPC_CHANNELS.assetsImportFile,
+        projectId,
+        filePath,
+        profile
+      ),
+    importBuffer: (input: AssetImportBufferInput) =>
+      invoke<ProjectAssetDetail>(IPC_CHANNELS.assetsImportBuffer, input),
+    templates: () => invoke<AssetTemplateSummary[]>(IPC_CHANNELS.assetsTemplates),
+    createFromTemplate: (
+      projectId: string,
+      templateId: string,
+      name?: string
+    ) =>
+      invoke<ProjectAssetDetail>(
+        IPC_CHANNELS.assetsCreateFromTemplate,
+        projectId,
+        templateId,
+        name
+      ),
+    generate: (request: AssetGenerateRequest) =>
+      invoke<ProjectAssetDetail>(IPC_CHANNELS.assetsGenerate, request),
+    cancelGenerate: (jobId?: string) =>
+      invoke<void>(IPC_CHANNELS.assetsCancelGenerate, jobId),
+    refine: (request: AssetRefineRequest) =>
+      invoke<ProjectAssetDetail>(IPC_CHANNELS.assetsRefine, request),
+    restoreRevision: (projectId, assetId, revisionId) =>
+      invoke<ProjectAssetDetail>(
+        IPC_CHANNELS.assetsRestoreRevision,
+        projectId,
+        assetId,
+        revisionId
+      ),
+    updateParams: (
+      projectId: string,
+      assetId: string,
+      paramValues: ProceduralParamValues
+    ) =>
+      invoke<ProjectAssetDetail>(
+        IPC_CHANNELS.assetsUpdateParams,
+        projectId,
+        assetId,
+        paramValues
+      ),
+    updateCode: (projectId: string, assetId: string, code: string) =>
+      invoke<ProjectAssetDetail>(
+        IPC_CHANNELS.assetsUpdateCode,
+        projectId,
+        assetId,
+        code
+      ),
+    applyEdits: (
+      projectId: string,
+      assetId: string,
+      editParams: AssetEditParams
+    ) =>
+      invoke<ProjectAssetDetail>(
+        IPC_CHANNELS.assetsApplyEdits,
+        projectId,
+        assetId,
+        editParams
+      ),
+    autoFix: (projectId: string, assetId: string) =>
+      invoke<ProjectAssetDetail>(IPC_CHANNELS.assetsAutoFix, projectId, assetId),
+    resetEdits: (projectId: string, assetId: string) =>
+      invoke<ProjectAssetDetail>(
+        IPC_CHANNELS.assetsResetEdits,
+        projectId,
+        assetId
+      ),
+    updateMeta: (
+      projectId: string,
+      assetId: string,
+      patch: AssetMetaUpdateInput
+    ) =>
+      invoke<ProjectAssetDetail>(
+        IPC_CHANNELS.assetsUpdateMeta,
+        projectId,
+        assetId,
+        patch
+      ),
+    saveThumbnail: (projectId: string, assetId: string, dataUrl: string) =>
+      invoke<ProjectAssetDetail>(
+        IPC_CHANNELS.assetsSaveThumbnail,
+        projectId,
+        assetId,
+        dataUrl
+      ),
+    delete: (projectId: string, assetId: string) =>
+      invoke<void>(IPC_CHANNELS.assetsDelete, projectId, assetId),
+    exportGlb: (projectId: string, assetId: string) =>
+      invoke<AssetExportResult>(IPC_CHANNELS.assetsExportGlb, projectId, assetId),
+    exportObj: (projectId: string, assetId: string) =>
+      invoke<AssetExportResult>(IPC_CHANNELS.assetsExportObj, projectId, assetId),
+    exportPbrPack: (projectId: string, assetId: string) =>
+      invoke<AssetExportResult>(
+        IPC_CHANNELS.assetsExportPbrPack,
+        projectId,
+        assetId
+      ),
+    reveal: (projectId: string, assetId: string) =>
+      invoke<void>(IPC_CHANNELS.assetsReveal, projectId, assetId),
+    syncCatalog: (projectId: string) =>
+      invoke<AssetCatalogSyncResult>(IPC_CHANNELS.assetsSyncCatalog, projectId),
+    uploadRoblox: (projectId: string, assetId: string) =>
+      invoke<AssetUploadResult>(
+        IPC_CHANNELS.assetsUploadRoblox,
+        projectId,
+        assetId
+      ),
+    uploadRouteStatus: (projectId: string, assetId?: string) =>
+      invoke<AssetUploadRouteStatus>(
+        IPC_CHANNELS.assetsUploadRouteStatus,
+        projectId,
+        assetId
+      ),
+    requestStudioUploadPerms: (projectId: string, studioId: string) =>
+      invoke<StudioPermissionRequestResult>(
+        IPC_CHANNELS.assetsRequestStudioUploadPerms,
+        projectId,
+        studioId
+      ),
+    cancelUpload: (jobId?: string) =>
+      invoke<void>(IPC_CHANNELS.assetsCancelUpload, jobId),
+    onUploadEvent: (listener) => {
+      const wrapped = (
+        _event: IpcRendererEvent,
+        payload: AssetUploadEvent
+      ): void => {
+        listener(payload)
+      }
+      ipcRenderer.on(IPC_CHANNELS.assetsUploadEvent, wrapped)
+      return () => {
+        ipcRenderer.removeListener(IPC_CHANNELS.assetsUploadEvent, wrapped)
+      }
+    },
+    studioInsertCapabilities: (projectId: string) =>
+      invoke<StudioAssetInsertCapabilities>(
+        IPC_CHANNELS.assetsStudioInsertCapabilities,
+        projectId
+      ),
+    insertIntoStudio: (request: StudioInsertAssetRequest) =>
+      invoke<StudioInsertAssetResult>(IPC_CHANNELS.assetsInsertIntoStudio, request),
+    generateLods: (projectId: string, assetId: string) =>
+      invoke<AssetLodReport>(IPC_CHANNELS.assetsGenerateLods, projectId, assetId),
+    exportLodPack: (projectId: string, assetId: string) =>
+      invoke<AssetExportResult>(IPC_CHANNELS.assetsExportLodPack, projectId, assetId),
+    splitPart: (projectId: string, assetId: string, partName: string) =>
+      invoke<AssetSplitResult>(
+        IPC_CHANNELS.assetsSplitPart,
+        projectId,
+        assetId,
+        partName
+      ),
+    splitAllParts: (projectId: string, assetId: string) =>
+      invoke<AssetSplitResult>(
+        IPC_CHANNELS.assetsSplitAllParts,
+        projectId,
+        assetId
+      ),
+    exportSplitParts: (projectId: string, assetId: string) =>
+      invoke<AssetExportResult>(
+        IPC_CHANNELS.assetsExportSplitParts,
+        projectId,
+        assetId
+      ),
+    projectBudget: (projectId: string) =>
+      invoke<ProjectAssetBudgetSummary>(
+        IPC_CHANNELS.assetsProjectBudget,
+        projectId
+      ),
+    onGenerationEvent: (listener) => {
+      const wrapped = (
+        _event: IpcRendererEvent,
+        payload: AssetGenerationEvent
+      ): void => {
+        listener(payload)
+      }
+      ipcRenderer.on(IPC_CHANNELS.assetsGenerationEvent, wrapped)
+      return () => {
+        ipcRenderer.removeListener(IPC_CHANNELS.assetsGenerationEvent, wrapped)
       }
     }
   }

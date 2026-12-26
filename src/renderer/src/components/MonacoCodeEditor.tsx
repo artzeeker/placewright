@@ -28,6 +28,7 @@ interface MonacoCodeEditorProps {
   /** Last saved content used as the dirty baseline; defaults to defaultValue. */
   savedValue?: string
   languageId: string
+  fontSize?: number
   /** Optional legacy hook. CodeView no longer passes it to avoid per-keystroke string copies. */
   onChange?: (value: string) => void
   onDirtyChange?: (dirty: boolean) => void
@@ -88,6 +89,7 @@ export const MonacoCodeEditor = forwardRef<MonacoCodeEditorHandle, MonacoCodeEdi
       defaultValue,
       savedValue,
       languageId,
+      fontSize = 13,
       onChange,
       onDirtyChange,
       onCursorChange,
@@ -242,8 +244,8 @@ export const MonacoCodeEditor = forwardRef<MonacoCodeEditorHandle, MonacoCodeEdi
         glyphMargin: false,
         lineNumbersMinChars: 3,
         lineDecorationsWidth: 12,
-        fontSize: 13,
-        lineHeight: 21,
+        fontSize,
+        lineHeight: Math.round(fontSize * 1.6),
         fontFamily: "'Cascadia Code', 'JetBrains Mono', Consolas, 'Courier New', monospace",
         fontLigatures: false,
         padding: { top: 12, bottom: 12 },

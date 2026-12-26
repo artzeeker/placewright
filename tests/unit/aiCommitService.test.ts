@@ -72,7 +72,12 @@ describe('AiCommitService', () => {
     const agentService = new AgentService()
     const settingsService = {
       getActiveAgentId: () => AGENT_IDS.deepseekHarness,
-      getAgentOverridePath: () => launcher
+      getAgentOverridePath: () => launcher,
+      resolveAgentSelection: () => ({
+        agentId: AGENT_IDS.deepseekHarness,
+        modelId: null,
+        effort: null
+      })
     } as unknown as SettingsService
 
     const service = new AiCommitService({

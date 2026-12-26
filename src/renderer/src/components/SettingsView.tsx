@@ -9,6 +9,8 @@ import {
   type AppUpdateStatus,
   type McpServerView,
   type Project,
+  type RobloxCreatorType,
+  type RobloxOpenCloudStatus,
   type Settings
 } from '@shared/contracts'
 import { Icon } from './Icon'
@@ -46,6 +48,8 @@ interface SettingsViewProps {
   mcpServers?: McpServerView[]
   onRefreshMcp?: (refresh?: boolean) => Promise<void>
   onOpenSetupWizard?: () => void
+  onOpenAppSettings?: () => void
+  onAgentsChanged?: () => Promise<void>
 }
 
 function updatePhaseMeta(phase: AppUpdateStatus['phase'] | undefined): {
@@ -97,12 +101,17 @@ export function SettingsView({
   onInstallUpdate,
   mcpServers = [],
   onRefreshMcp,
-  onOpenSetupWizard
+  onOpenSetupWizard,
+  onOpenAppSettings,
+  onAgentsChanged
 }: SettingsViewProps) {
   const refreshing = busyAction === 'agent-refresh'
   const saving = busyAction === 'save-override'
   const probing = busyAction === 'probe'
-  const activeProviderInfo = AGENT_PROVIDER_INFO[activeAgentId]
+  const activeProviderInfo = AGENT_PROVIDER_INFO[activeAgentId] ?? {
+    name: activeAgent?.name ?? activeAgentId,
+    description: activeAgent?.description ?? 'ACP agent installed on your PC'
+  }
   const savedOverridePath = settings?.agentOverridePaths[activeAgentId] ?? ''
   const overrideDirty = overrideInput.trim() !== savedOverridePath
   const probeCwd = activeProject?.exists ? activeProject.path : appInfo?.userDataPath ?? '—'
@@ -127,8 +136,63 @@ export function SettingsView({
   const [browseError, setBrowseError] = useState<string | null>(null)
   const [defaultProjectsDir, setDefaultProjectsDir] = useState('')
   const [pickingDefaultDir, setPickingDefaultDir] = useState(false)
+  const [openCloudStatus, setOpenCloudStatus] = useState<RobloxOpenCloudStatus | null>(null)
+  const [ocCreatorType, setOcCreatorType] = useState<RobloxCreatorType>('user')
+  const [ocCreatorId, setOcCreatorId] = useState('')
+  const [ocApiKey, setOcApiKey] = useState('')
+  const [ocSaving, setOcSaving] = useState(false)
+  const [ocNotice, setOcNotice] = useState<string | null>(null)
+  const [ocError, setOcError] = useState<string | null>(null)
+  const [customFormOpen, setCustomFormOpen] = useState(false)
+  const [customName, setCustomName] = useState('')
+  const [customPath, setCustomPath] = useState('')
+  const [customArgs, setCustomArgs] = useState('acp')
+  const [customBusy, setCustomBusy] = useState(false)
+  const [customError, setCustomError] = useState<string | null>(null)
   const activeAgentIdRef = useRef(activeAgentId)
   activeAgentIdRef.current = activeAgentId
+
+  useEffect(() => {
+    let cancelled = false
+    void window.placewright.settings
+      .getRobloxOpenCloud()
+      .then((res) => {
+        if (!cancelled && res.ok) {
+          setOpenCloudStatus(res.value)
+          setOcCreatorType(res.value.creatorType)
+          setOcCreatorId(res.value.creatorId)
+        }
+      })
+      .catch(() => undefined)
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  async function handleSaveOpenCloud(clearKey = false): Promise<void> {
+    if (ocSaving) return
+    setOcSaving(true)
+    setOcNotice(null)
+    setOcError(null)
+    try {
+      const res = await window.placewright.settings.setRobloxOpenCloud({
+        creatorType: ocCreatorType,
+        creatorId: ocCreatorId,
+        ...(clearKey ? { clearApiKey: true } : ocApiKey.trim() ? { apiKey: ocApiKey.trim() } : {})
+      })
+      if (!res.ok) {
+        setOcError(res.error)
+        return
+      }
+      setOpenCloudStatus(res.value)
+      setOcApiKey('')
+      setOcNotice(clearKey ? 'Cleared stored Roblox Open Cloud API key.' : 'Saved Roblox Open Cloud settings securely.')
+    } catch (caught) {
+      setOcError(caught instanceof Error ? caught.message : 'Could not save Open Cloud settings.')
+    } finally {
+      setOcSaving(false)
+    }
+  }
 
   useEffect(() => {
     let cancelled = false
@@ -162,6 +226,61 @@ export function SettingsView({
     setBrowsing(false)
     setBrowseError(null)
   }, [activeAgentId])
+
+  async function handleAddCustomAgent(): Promise<void> {
+    if (customBusy) return
+    setCustomBusy(true)
+    setCustomError(null)
+    try {
+      const parsedArgs = customArgs
+        .split(/\s+/)
+        .map((part) => part.trim())
+        .filter((part) => part.length > 0)
+      const res = await window.placewright.agent.addCustom({
+        name: customName,
+        commandPath: customPath,
+        args: parsedArgs
+      })
+      if (!res.ok) {
+        setCustomError(res.error)
+        return
+      }
+      setCustomName('')
+      setCustomPath('')
+      setCustomArgs('acp')
+      setCustomFormOpen(false)
+      await onAgentsChanged?.()
+    } catch (caught) {
+      setCustomError(caught instanceof Error ? caught.message : 'Could not add custom agent.')
+    } finally {
+      setCustomBusy(false)
+    }
+  }
+
+  async function handleRemoveCustomAgent(agentId: AgentId): Promise<void> {
+    if (customBusy) return
+    setCustomBusy(true)
+    setCustomError(null)
+    try {
+      const res = await window.placewright.agent.removeCustom(agentId)
+      if (!res.ok) {
+        setCustomError(res.error)
+        return
+      }
+      await onAgentsChanged?.()
+    } catch (caught) {
+      setCustomError(caught instanceof Error ? caught.message : 'Could not remove custom agent.')
+    } finally {
+      setCustomBusy(false)
+    }
+  }
+
+  async function handlePickCustomPath(): Promise<void> {
+    const res = await window.placewright.settings.pickAgentOverride(AGENT_IDS.omp)
+    if (res.ok && res.value) {
+      setCustomPath(res.value)
+    }
+  }
 
   async function handleBrowseOverride(): Promise<void> {
     if (browsing || saving || busyAction !== null) {
@@ -209,6 +328,16 @@ export function SettingsView({
           </p>
         </div>
         <div className="page-header__actions">
+          {onOpenAppSettings ? (
+            <button
+              type="button"
+              className="btn btn--secondary"
+              onClick={onOpenAppSettings}
+            >
+              <Icon name="settings" size={16} />
+              App Settings
+            </button>
+          ) : null}
           {onOpenSetupWizard ? (
             <button
               type="button"
@@ -242,10 +371,22 @@ export function SettingsView({
             <div className="settings-card__titles">
               <h2>AI agents</h2>
               <p>
-                Choose which installed agent Placewright uses for new chats. Each chat keeps the
-                agent it was created with.
+                Automatically detects installed ACP coding agents on your PC. Choose which one
+                Placewright uses for new chats, or add a custom ACP launcher.
               </p>
             </div>
+            <button
+              type="button"
+              className="btn btn--secondary btn--small"
+              onClick={() => {
+                setCustomFormOpen((open) => !open)
+                setCustomError(null)
+              }}
+              data-testid="toggle-add-custom-agent"
+            >
+              <Icon name={customFormOpen ? 'close' : 'plus'} size={14} />
+              {customFormOpen ? 'Cancel' : 'Add custom agent'}
+            </button>
           </div>
 
           <div className="agent-choice-list" role="radiogroup" aria-label="Agent for new chats">
@@ -271,12 +412,36 @@ export function SettingsView({
                   <div className="agent-choice__body">
                     <div className="agent-choice__top">
                       <strong>{candidate.name}</strong>
+                      {candidate.discovered ? (
+                        <StatusPill tone="neutral">Auto-detected</StatusPill>
+                      ) : null}
+                      {candidate.custom ? (
+                        <StatusPill tone="neutral">Custom</StatusPill>
+                      ) : null}
                       {active ? <StatusPill tone="accent">Active for new chats</StatusPill> : null}
                       <StatusPill tone={agentStatusTone(candidate.status)} dot>
                         {agentStatusLabel(candidate.status)}
                       </StatusPill>
+                      {candidate.custom ? (
+                        <button
+                          type="button"
+                          className="btn btn--ghost btn--small"
+                          disabled={customBusy}
+                          onClick={(event) => {
+                            event.preventDefault()
+                            void handleRemoveCustomAgent(candidate.id)
+                          }}
+                          style={{ marginLeft: 'auto' }}
+                        >
+                          Remove
+                        </button>
+                      ) : null}
                     </div>
-                    <p>{info?.description ?? 'ACP agent installed separately on your PC'}</p>
+                    <p>
+                      {candidate.description ??
+                        info?.description ??
+                        'ACP agent installed separately on your PC'}
+                    </p>
                     <div className="agent-choice__meta">
                       <span>{candidate.version ?? 'Version unavailable'}</span>
                       <code title={candidate.commandPath ?? undefined}>
@@ -291,6 +456,86 @@ export function SettingsView({
               <p className="field-hint">Checking installed agents…</p>
             ) : null}
           </div>
+
+          {customFormOpen ? (
+            <div
+              className="override-form"
+              style={{
+                marginTop: 14,
+                paddingTop: 14,
+                borderTop: '1px solid var(--border-subtle, rgba(255,255,255,0.08))'
+              }}
+              data-testid="custom-agent-form"
+            >
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: '1fr 180px',
+                  gap: 10
+                }}
+              >
+                <div>
+                  <label htmlFor="custom-agent-name">Agent name</label>
+                  <input
+                    id="custom-agent-name"
+                    type="text"
+                    value={customName}
+                    onChange={(event) => setCustomName(event.target.value)}
+                    placeholder="e.g. My ACP Agent"
+                    disabled={customBusy}
+                  />
+                </div>
+                <div>
+                  <label htmlFor="custom-agent-args">ACP args</label>
+                  <input
+                    id="custom-agent-args"
+                    type="text"
+                    value={customArgs}
+                    onChange={(event) => setCustomArgs(event.target.value)}
+                    placeholder="acp or --acp"
+                    disabled={customBusy}
+                  />
+                </div>
+              </div>
+              <div style={{ marginTop: 10 }}>
+                <label htmlFor="custom-agent-path">Executable path</label>
+                <div className="input-group">
+                  <input
+                    id="custom-agent-path"
+                    type="text"
+                    value={customPath}
+                    onChange={(event) => setCustomPath(event.target.value)}
+                    placeholder="Absolute path to ACP executable"
+                    disabled={customBusy}
+                    spellCheck={false}
+                  />
+                  <button
+                    type="button"
+                    className="btn btn--secondary"
+                    onClick={() => void handlePickCustomPath()}
+                    disabled={customBusy}
+                  >
+                    <Icon name="folder" size={15} />
+                    Browse…
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn--primary"
+                    onClick={() => void handleAddCustomAgent()}
+                    disabled={customBusy || !customName.trim() || !customPath.trim()}
+                    data-testid="add-custom-agent-submit"
+                  >
+                    {customBusy ? 'Adding…' : 'Register agent'}
+                  </button>
+                </div>
+              </div>
+              {customError ? (
+                <p className="field-error" role="alert" style={{ marginTop: 6 }}>
+                  {customError}
+                </p>
+              ) : null}
+            </div>
+          ) : null}
         </section>
 
         <section className="card settings-card" data-testid="active-agent-details">
@@ -614,6 +859,135 @@ export function SettingsView({
               <Icon name="folder" size={15} />
               {pickingDefaultDir ? 'Choosing…' : 'Browse…'}
             </button>
+          </div>
+        </section>
+
+        <section
+          className="card settings-card settings-card--wide"
+          data-testid="roblox-open-cloud-card"
+        >
+          <div className="settings-card__head">
+            <div className="settings-card__icon" aria-hidden="true">
+              <Icon name="cube" size={18} />
+            </div>
+            <div className="settings-card__titles">
+              <h2>Roblox Open Cloud (Fallback)</h2>
+              <p>
+                Optional fallback for headless uploads when Roblox Studio is closed or outside
+                Local file access. When Studio is open, Placewright uploads automatically via
+                Studio MCP (<code>open_cloud_invoke</code>) with no API key required. Stored
+                encrypted via Windows DPAPI (<code>safeStorage</code>).
+              </p>
+            </div>
+            <StatusPill
+              tone={
+                openCloudStatus?.configured
+                  ? 'success'
+                  : openCloudStatus?.encryptionAvailable === false
+                    ? 'danger'
+                    : 'warning'
+              }
+              dot
+            >
+              {openCloudStatus?.configured
+                ? 'Configured'
+                : openCloudStatus?.encryptionAvailable === false
+                  ? 'Unavailable'
+                  : 'Not configured'}
+            </StatusPill>
+          </div>
+
+          <div className="override-form" style={{ marginTop: 4 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: '160px 1fr', gap: 10 }}>
+              <div>
+                <label htmlFor="oc-creator-type">Creator Type</label>
+                <select
+                  id="oc-creator-type"
+                  className="assets-select"
+                  style={{ width: '100%', height: 34 }}
+                  value={ocCreatorType}
+                  onChange={(e) => setOcCreatorType(e.target.value as RobloxCreatorType)}
+                  disabled={ocSaving}
+                >
+                  <option value="user">User ID</option>
+                  <option value="group">Group ID</option>
+                </select>
+              </div>
+              <div>
+                <label htmlFor="oc-creator-id">
+                  {ocCreatorType === 'group' ? 'Roblox Group ID' : 'Roblox User ID'}
+                </label>
+                <input
+                  id="oc-creator-id"
+                  type="text"
+                  value={ocCreatorId}
+                  onChange={(e) => setOcCreatorId(e.target.value)}
+                  placeholder="Digits only, e.g. 12345678"
+                  disabled={ocSaving}
+                  spellCheck={false}
+                  autoComplete="off"
+                />
+              </div>
+            </div>
+
+            <div style={{ marginTop: 10 }}>
+              <label htmlFor="oc-api-key">
+                Open Cloud API Key{' '}
+                <span>
+                  {openCloudStatus?.hasApiKey
+                    ? `(stored ${openCloudStatus.maskedKeyHint ?? 'encrypted'})`
+                    : '(optional)'}
+                </span>
+              </label>
+              <div className="input-group">
+                <input
+                  id="oc-api-key"
+                  type="password"
+                  value={ocApiKey}
+                  onChange={(e) => setOcApiKey(e.target.value)}
+                  placeholder={
+                    openCloudStatus?.hasApiKey
+                      ? 'Leave blank to keep stored key, or paste a new key'
+                      : 'Paste Roblox Open Cloud API key (Assets write permission)'
+                  }
+                  disabled={ocSaving}
+                  spellCheck={false}
+                  autoComplete="new-password"
+                />
+                <button
+                  type="button"
+                  className="btn btn--primary"
+                  disabled={ocSaving}
+                  onClick={() => void handleSaveOpenCloud(false)}
+                  data-testid="oc-save-btn"
+                >
+                  {ocSaving ? 'Updating…' : 'Store credentials'}
+                </button>
+                {openCloudStatus?.hasApiKey ? (
+                  <button
+                    type="button"
+                    className="btn btn--ghost"
+                    disabled={ocSaving}
+                    onClick={() => void handleSaveOpenCloud(true)}
+                  >
+                    Clear Key
+                  </button>
+                ) : null}
+              </div>
+            </div>
+
+            {ocNotice ? (
+              <div className="notice notice--info" role="status" style={{ marginTop: 8 }}>
+                <Icon name="check" size={16} />
+                <span>{ocNotice}</span>
+              </div>
+            ) : null}
+            {ocError ? (
+              <div className="notice notice--warning" role="alert" style={{ marginTop: 8 }}>
+                <Icon name="alert" size={16} />
+                <span>{ocError}</span>
+              </div>
+            ) : null}
           </div>
         </section>
 

@@ -24,7 +24,20 @@ function createFakeSettings(activeAgentId = AGENT_IDS.omp): SettingsService {
       },
       activeProjectId: '',
       desktopNotifications: true,
-      autoCheckUpdates: true
+      autoCheckUpdates: true,
+      defaultPermissionMode: 'ask',
+      uiDensity: 'comfortable',
+      editorFontSize: 13,
+      startupView: 'projects',
+      customAgents: [],
+      defaultModelByAgent: {},
+      defaultEffortByAgent: {},
+      defaultPermissionByAgent: {},
+      featureAgents: {
+        chat: { agentId: null, modelId: null },
+        assets: { agentId: null, modelId: null },
+        git: { agentId: null, modelId: null }
+      }
     }),
     getDefaultProjectsDir: () => ''
   } as unknown as SettingsService
@@ -151,8 +164,12 @@ describe('MachineEnvironmentService & detectRojoPlugin', () => {
     expect(status.agentReady).toBe(false)
     expect(status.managedToolsDir).toBe(getManagedToolsDir(env, 'win32'))
     expect(status.requiredMissing).toEqual(
-      expect.arrayContaining(['git', 'rokit', 'rojo', 'wally', 'studio', 'rojo-plugin', 'agent'])
+      expect.arrayContaining(['git', 'rokit', 'rojo', 'wally', 'lune', 'studio', 'rojo-plugin', 'agent'])
     )
+    const studioTool = status.tools.find((tool) => tool.id === 'studio')
+    expect(studioTool?.installableInApp).toBe(true)
+    const luneTool = status.tools.find((tool) => tool.id === 'lune')
+    expect(luneTool?.required).toBe(true)
   })
 
   it('detects managed MinGit, Rokit tools, StudioMCP, local Rojo plugin, and ready agent', async () => {

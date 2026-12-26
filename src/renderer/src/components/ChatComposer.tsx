@@ -1,6 +1,10 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import type { KeyboardEvent as ReactKeyboardEvent } from 'react'
-import type { ChatSessionState, FileNode } from '@shared/contracts'
+import type {
+  ChatPermissionMode,
+  ChatSessionState,
+  FileNode
+} from '@shared/contracts'
 import { Icon } from './Icon'
 import { getStudioCache, patchStudioCache } from '../lib/studioCache'
 
@@ -46,13 +50,22 @@ async function loadProjectFiles(projectId: string): Promise<string[]> {
   }
   const request = (async () => {
     try {
-      const result = await window.placewright.files.list(projectId)
-      if (!result.ok) {
-        return []
-      }
+      const [result, assetsResult] = await Promise.all([
+        window.placewright.files.list(projectId),
+        window.placewright.assets?.list
+          ? window.placewright.assets.list(projectId).catch(() => null)
+          : Promise.resolve(null)
+      ])
       const paths: string[] = []
-      flattenFileTree(result.value.nodes, paths)
+      if (result.ok) {
+        flattenFileTree(result.value.nodes, paths)
+      }
       paths.sort((left, right) => left.localeCompare(right))
+      if (assetsResult?.ok) {
+        for (const asset of assetsResult.value) {
+          paths.push(`asset:${asset.slug}`)
+        }
+      }
       fileListCache.set(projectId, paths)
       return paths
     } catch {
@@ -121,6 +134,9 @@ interface ChatComposerProps {
   error: string | null
   draftOverride?: DraftOverride | null
   queued: string[]
+  permissionMode: ChatPermissionMode
+  permissionBusy?: boolean
+  onChangePermissionMode: (mode: ChatPermissionMode) => void
   onSend: (text: string) => Promise<boolean>
   onQueue: (text: string) => void
   onRemoveQueued: (index: number) => void
@@ -160,6 +176,9 @@ export const ChatComposer = memo(function ChatComposer({
   error,
   draftOverride = null,
   queued,
+  permissionMode,
+  permissionBusy = false,
+  onChangePermissionMode,
   onSend,
   onQueue,
   onRemoveQueued,
@@ -695,6 +714,43 @@ export const ChatComposer = memo(function ChatComposer({
             AGENTS.md
           </button>
         ) : null}
+        <label
+          className="chat-composer__permission"
+          title="Control whether tool calls pause for approval in this chat"
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 4,
+            marginLeft: 'auto',
+            fontSize: 12,
+            color: 'var(--text-muted, #9aa0a6)'
+          }}
+        >
+          <Icon name="shield" size={12} />
+          <select
+            aria-label="Permission mode"
+            data-testid="chat-permission-mode-select"
+            value={permissionMode}
+            disabled={state === 'detached' || permissionBusy}
+            onChange={(event) =>
+              onChangePermissionMode(event.target.value as ChatPermissionMode)
+            }
+            style={{
+              background: 'transparent',
+              color: 'inherit',
+              border: '1px solid var(--border-subtle, rgba(255,255,255,0.12))',
+              borderRadius: 6,
+              padding: '2px 6px',
+              fontSize: 12,
+              cursor: state === 'detached' ? 'not-allowed' : 'pointer'
+            }}
+          >
+            <option value="ask">Ask every time</option>
+            <option value="auto-read">Auto reads</option>
+            <option value="auto-edit">Auto edits</option>
+            <option value="full-auto">Allow all</option>
+          </select>
+        </label>
         {toolHint ? (
           <span className="chat-composer__tool-hint" role="status">
             {toolHint}

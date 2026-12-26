@@ -4,17 +4,53 @@ import path from 'node:path'
 import { BrowserWindow, dialog, ipcMain, shell } from 'electron'
 import {
   IPC_CHANNELS,
+  isAgentFeature,
   isAgentId,
+  isChatPermissionMode,
   isProjectEnvironmentToolId,
   isProjectInitFileId,
+  isRobloxAssetProfile,
   isSetupInstallableToolId,
   isSetupRokitToolId,
   type AcpProbeResult,
+  type AddCustomAgentInput,
+  type AgentFeature,
   type AgentId,
   type AgentDetection,
+  type AgentModelsResult,
   type AppInfo,
+  type AppPreferencesUpdate,
   type AppUpdateStatus,
+  type ChatPermissionMode,
+  type CreateChatSessionOptions,
+  type CustomAgentConfig,
+  type FeatureAgentConfig,
+  type AssetBinaryPayload,
+  type AssetCatalogSyncResult,
+  type AssetEditParams,
+  type AssetExportResult,
+  type AssetGenerateRequest,
+  type AssetImportBufferInput,
+  type AssetLodReport,
+  type AssetMetaUpdateInput,
+  type AssetRefineRequest,
+  type AssetSplitResult,
+  type AssetStylePreset,
+  type AssetTemplateSummary,
+  type AssetUploadResult,
+  type AssetUploadRouteStatus,
   type ChatExportResult,
+  type ProceduralParamValues,
+  type ProjectAssetBudgetSummary,
+  type ProjectAssetDetail,
+  type ProjectAssetSummary,
+  type RobloxAssetProfile,
+  type RobloxOpenCloudStatus,
+  type RobloxOpenCloudUpdateInput,
+  type StudioAssetInsertCapabilities,
+  type StudioInsertAssetRequest,
+  type StudioInsertAssetResult,
+  type StudioPermissionRequestResult,
   type FileNode,
   type FileSearchResult,
   type FileWriteOptions,
@@ -82,6 +118,7 @@ import {
 import type { ProjectService } from '../projects/projectService'
 import type { SettingsService } from '../settings/settingsService'
 import type { AgentService } from '../agents/agentService'
+import type { AgentModelsService } from '../agents/agentModelsService'
 import type { ProcessSupervisor } from '../process/processSupervisor'
 import { redactText, type Logger } from '../logging/logger'
 import { probeAcpConnection } from '../acp/probeAcp'
@@ -102,6 +139,8 @@ import type { AiCommitService } from '../git/aiCommitService'
 import type { SceneSyncService } from '../studio/sceneSyncService'
 import type { AutoUpdateService } from '../updater/autoUpdateService'
 import type { McpService } from '../mcp/mcpService'
+import type { AssetsService } from '../assets/assetsService'
+import type { RobloxUploadService } from '../assets/robloxUploadService'
 import {
   detectRojoPlugin,
   getDefaultProjectsDir,
@@ -119,6 +158,7 @@ export interface IpcServices {
   projectService: ProjectService
   settingsService: SettingsService
   agentService: AgentService
+  agentModelsService?: AgentModelsService
   supervisor: ProcessSupervisor
   logger: Logger
   defaultProbeCwd: string
@@ -134,6 +174,8 @@ export interface IpcServices {
   sceneSyncService?: SceneSyncService
   autoUpdateService?: AutoUpdateService
   mcpService?: McpService
+  assetsService?: AssetsService
+  robloxUploadService?: RobloxUploadService
   toolchainService?: ToolchainService
   fileWatcher?: ProjectFileWatcher
   setUnsavedChanges?: (dirty: boolean) => void
@@ -572,6 +614,7 @@ export function registerIpcHandlers(services: IpcServices): void {
         id,
         launcherPath
       )
+      services.agentModelsService?.invalidate(id)
       services.environmentService?.invalidate()
       return updated
     },
@@ -646,6 +689,126 @@ export function registerIpcHandlers(services: IpcServices): void {
     { mutating: true }
   )
 
+  handle<Settings>(
+    services,
+    IPC_CHANNELS.settingsSetAppPreferences,
+    (rawInput) => {
+      if (!rawInput || typeof rawInput !== 'object' || Array.isArray(rawInput)) {
+        throw new Error('App preferences must be an object.')
+      }
+      const record = rawInput as Record<string, unknown>
+      const update: AppPreferencesUpdate = {}
+      if (record.defaultPermissionMode !== undefined) {
+        if (!isChatPermissionMode(record.defaultPermissionMode)) {
+          throw new Error('Invalid default chat permission mode.')
+        }
+        update.defaultPermissionMode = record.defaultPermissionMode
+      }
+      if (record.uiDensity !== undefined) {
+        update.uiDensity = record.uiDensity as AppPreferencesUpdate['uiDensity']
+      }
+      if (record.editorFontSize !== undefined) {
+        update.editorFontSize = record.editorFontSize as number
+      }
+      if (record.startupView !== undefined) {
+        update.startupView = record.startupView as AppPreferencesUpdate['startupView']
+      }
+      return services.settingsService.setAppPreferences(update)
+    },
+    { mutating: true }
+  )
+
+  handle<Settings>(
+    services,
+    IPC_CHANNELS.settingsSetDefaultAgentModel,
+    (rawAgentId, rawModelId) => {
+      const agentId = requireAgentId(rawAgentId)
+      const modelId =
+        rawModelId === null || rawModelId === undefined
+          ? null
+          : typeof rawModelId === 'string'
+            ? rawModelId
+            : (() => {
+                throw new Error('Model id must be a string or null.')
+              })()
+      return services.settingsService.setDefaultModelForAgent(agentId, modelId)
+    },
+    { mutating: true }
+  )
+
+  handle<Settings>(
+    services,
+    IPC_CHANNELS.settingsSetDefaultAgentEffort,
+    (rawAgentId, rawEffort) => {
+      const agentId = requireAgentId(rawAgentId)
+      const effort =
+        rawEffort === null || rawEffort === undefined
+          ? null
+          : typeof rawEffort === 'string'
+            ? rawEffort
+            : (() => {
+                throw new Error('Effort must be a string or null.')
+              })()
+      return services.settingsService.setDefaultEffortForAgent(agentId, effort)
+    },
+    { mutating: true }
+  )
+
+  handle<Settings>(
+    services,
+    IPC_CHANNELS.settingsSetDefaultAgentPermission,
+    (rawAgentId, rawMode) => {
+      const agentId = requireAgentId(rawAgentId)
+      let mode: ChatPermissionMode | null = null
+      if (rawMode !== null && rawMode !== undefined && rawMode !== '') {
+        if (!isChatPermissionMode(rawMode)) {
+          throw new Error('Invalid chat permission mode.')
+        }
+        mode = rawMode
+      }
+      return services.settingsService.setDefaultPermissionForAgent(agentId, mode)
+    },
+    { mutating: true }
+  )
+
+  handle<Settings>(
+    services,
+    IPC_CHANNELS.settingsSetFeatureAgent,
+    (rawFeature, rawConfig) => {
+      if (!isAgentFeature(rawFeature)) {
+        throw new Error('Unknown feature id.')
+      }
+      if (!rawConfig || typeof rawConfig !== 'object' || Array.isArray(rawConfig)) {
+        throw new Error('Feature agent config must be an object.')
+      }
+      const rec = rawConfig as Record<string, unknown>
+      const agentId =
+        rec.agentId === null || rec.agentId === undefined || rec.agentId === ''
+          ? null
+          : requireAgentId(rec.agentId)
+      const modelId =
+        rec.modelId === null || rec.modelId === undefined || rec.modelId === ''
+          ? null
+          : typeof rec.modelId === 'string'
+            ? rec.modelId
+            : (() => {
+                throw new Error('Model id must be a string or null.')
+              })()
+      const effort =
+        rec.effort === null || rec.effort === undefined || rec.effort === ''
+          ? null
+          : typeof rec.effort === 'string'
+            ? rec.effort
+            : (() => {
+                throw new Error('Effort must be a string or null.')
+              })()
+      const config: FeatureAgentConfig = { agentId, modelId, effort }
+      const updated = services.settingsService.setFeatureAgent(rawFeature as AgentFeature, config)
+      return updated
+    },
+    { mutating: true }
+  )
+
   handle<AppUpdateStatus>(services, IPC_CHANNELS.updaterGetStatus, () => {
     if (!services.autoUpdateService) {
       throw new Error('Auto-update service is not available.')
@@ -686,8 +849,79 @@ export function registerIpcHandlers(services: IpcServices): void {
 
   handle<AgentDetection[]>(services, IPC_CHANNELS.agentList, () => {
     const settings = services.settingsService.getSettings()
-    return services.agentService.detectAll(settings.agentOverridePaths)
+    return services.agentService.detectAll(
+      settings.agentOverridePaths,
+      settings.activeAgentId
+    )
   })
+
+  handle<AgentModelsResult>(
+    services,
+    IPC_CHANNELS.agentListModels,
+    async (rawAgentId, rawProjectId, rawRefresh) => {
+      const agentId = requireAgentId(rawAgentId)
+      if (!services.agentModelsService) {
+        return {
+          agentId,
+          configOptionId: null,
+          currentModelId: null,
+          models: [],
+          supported: false,
+          effortConfigOptionId: null,
+          effortOptionName: null,
+          currentEffort: null,
+          effortOptions: [],
+          effortSupported: false,
+          checkedAt: new Date().toISOString(),
+          error: 'Agent model discovery service is not available.'
+        }
+      }
+      let cwd = services.defaultProbeCwd
+      if (typeof rawProjectId === 'string' && rawProjectId.trim()) {
+        const project = services.projectService.findById(rawProjectId.trim())
+        if (project?.exists) {
+          cwd = project.path
+        }
+      }
+      return services.agentModelsService.listModels(
+        agentId,
+        cwd,
+        rawRefresh === true
+      )
+    }
+  )
+
+  handle<CustomAgentConfig>(
+    services,
+    IPC_CHANNELS.agentAddCustom,
+    (rawInput) => {
+      if (!rawInput || typeof rawInput !== 'object' || Array.isArray(rawInput)) {
+        throw new Error('Custom agent input must be an object.')
+      }
+      const record = rawInput as Record<string, unknown>
+      const input: AddCustomAgentInput = {
+        name: requireString(record.name, 'Agent name'),
+        commandPath: requireString(record.commandPath, 'Launcher path'),
+        description:
+          typeof record.description === 'string' ? record.description : undefined,
+        args: Array.isArray(record.args)
+          ? record.args.filter((entry): entry is string => typeof entry === 'string')
+          : []
+      }
+      return services.settingsService.addCustomAgent(input)
+    },
+    { mutating: true }
+  )
+
+  handle<void>(
+    services,
+    IPC_CHANNELS.agentRemoveCustom,
+    (rawAgentId) => {
+      const agentId = requireAgentId(rawAgentId)
+      services.settingsService.removeCustomAgent(agentId)
+    },
+    { mutating: true }
+  )
 
   handle<AcpProbeResult>(
     services,
@@ -1564,16 +1798,33 @@ export function registerIpcHandlers(services: IpcServices): void {
   handle<ChatSessionDetail>(
     services,
     IPC_CHANNELS.chatCreateSession,
-    async (projectId) => {
+    async (projectId, rawOptions) => {
       const id = requireString(projectId, 'Project id')
-      const chatGate = await environmentGate(services, id, 'chat')
-      if (chatGate && !chatGate.enabled) {
-        throw new Error(
-          chatGate.message ??
-            'No AI agent is ready. Configure an agent in Agent & Settings first.'
-        )
+      let options: CreateChatSessionOptions | undefined
+      if (rawOptions && typeof rawOptions === 'object' && !Array.isArray(rawOptions)) {
+        const rec = rawOptions as Record<string, unknown>
+        options = {
+          ...(typeof rec.agentId === 'string' && rec.agentId.trim()
+            ? { agentId: requireAgentId(rec.agentId) }
+            : {}),
+          ...(rec.modelId === null || typeof rec.modelId === 'string'
+            ? { modelId: rec.modelId }
+            : {}),
+          ...(rec.effort === null || typeof rec.effort === 'string'
+            ? { effort: rec.effort }
+            : {})
+        }
       }
-      return services.chatService.createSession(id)
+      if (!options?.agentId) {
+        const chatGate = await environmentGate(services, id, 'chat')
+        if (chatGate && !chatGate.enabled) {
+          throw new Error(
+            chatGate.message ??
+              'No AI agent is ready. Configure an agent in Agent & Settings first.'
+          )
+        }
+      }
+      return services.chatService.createSession(id, options)
     },
     { mutating: true }
   )
@@ -1729,6 +1980,19 @@ export function registerIpcHandlers(services: IpcServices): void {
         throw new Error('pinned must be a boolean.')
       }
       return services.chatService.setSessionPinned(id, pinned)
+    },
+    { mutating: true }
+  )
+
+  handle<ChatSessionSummary>(
+    services,
+    IPC_CHANNELS.chatSetPermissionMode,
+    (sessionId, rawMode) => {
+      const id = requireString(sessionId, 'Chat session id')
+      if (!isChatPermissionMode(rawMode)) {
+        throw new Error('Invalid chat permission mode.')
+      }
+      return services.chatService.setSessionPermissionMode(id, rawMode as ChatPermissionMode)
     },
     { mutating: true }
   )
@@ -1944,7 +2208,8 @@ export function registerIpcHandlers(services: IpcServices): void {
         if (
           record.method !== 'managed-mingit' &&
           record.method !== 'managed-zip' &&
-          record.method !== 'winget'
+          record.method !== 'winget' &&
+          record.method !== 'download-and-run'
         ) {
           throw new Error('Unsupported installation method.')
         }
@@ -2028,8 +2293,14 @@ export function registerIpcHandlers(services: IpcServices): void {
       if (!services.setupServices) {
         throw new Error('Setup services are not available.')
       }
-      if (rawMode !== 'download-and-run' && rawMode !== 'open-browser') {
-        throw new Error('Studio installer mode must be "download-and-run" or "open-browser".')
+      if (
+        rawMode !== 'winget' &&
+        rawMode !== 'download-and-run' &&
+        rawMode !== 'open-browser'
+      ) {
+        throw new Error(
+          'Studio installer mode must be "winget", "download-and-run", or "open-browser".'
+        )
       }
       const mode: SetupStudioLaunchMode = rawMode
       return services.setupServices.toolInstallerService.launchStudioInstaller(mode)
@@ -2278,15 +2549,32 @@ export function registerIpcHandlers(services: IpcServices): void {
       if (chatGate && !chatGate.enabled) {
         throw new Error(chatGate.message ?? 'No AI agent is ready.')
       }
+      const rec =
+        rawOptions && typeof rawOptions === 'object' && !Array.isArray(rawOptions)
+          ? (rawOptions as Record<string, unknown>)
+          : {}
       const stageAllIfUnstaged =
-        rawOptions &&
-        typeof rawOptions === 'object' &&
-        'stageAllIfUnstaged' in rawOptions &&
-        typeof (rawOptions as { stageAllIfUnstaged?: unknown }).stageAllIfUnstaged ===
-          'boolean'
-          ? (rawOptions as { stageAllIfUnstaged: boolean }).stageAllIfUnstaged
+        typeof rec.stageAllIfUnstaged === 'boolean'
+          ? rec.stageAllIfUnstaged
           : undefined
-      return services.aiCommitService.draftCommitMessage(id, { stageAllIfUnstaged })
+      const agentId =
+        typeof rec.agentId === 'string' && rec.agentId.trim()
+          ? requireAgentId(rec.agentId)
+          : undefined
+      const modelId =
+        rec.modelId === null || typeof rec.modelId === 'string'
+          ? rec.modelId
+          : undefined
+      const effort =
+        rec.effort === null || typeof rec.effort === 'string'
+          ? rec.effort
+          : undefined
+      return services.aiCommitService.draftCommitMessage(id, {
+        stageAllIfUnstaged,
+        agentId,
+        modelId,
+        effort
+      })
     }
   )
 
@@ -2390,4 +2678,610 @@ export function registerIpcHandlers(services: IpcServices): void {
   handle<void>(services, IPC_CHANNELS.sceneUnwatch, () => {
     services.sceneSyncService?.unwatch()
   })
+
+  // ---------- 3D Asset Forge ----------
+
+  const requireAssetsService = (): AssetsService => {
+    if (!services.assetsService) {
+      throw new Error('3D Assets service is not available.')
+    }
+    return services.assetsService
+  }
+
+  handle<ProjectAssetSummary[]>(
+    services,
+    IPC_CHANNELS.assetsList,
+    (projectId) => requireAssetsService().list(requireString(projectId, 'Project id'))
+  )
+
+  handle<ProjectAssetDetail>(
+    services,
+    IPC_CHANNELS.assetsGet,
+    (projectId, assetId) =>
+      requireAssetsService().get(
+        requireString(projectId, 'Project id'),
+        requireString(assetId, 'Asset id')
+      )
+  )
+
+  handle<AssetBinaryPayload>(
+    services,
+    IPC_CHANNELS.assetsReadBinary,
+    (projectId, assetId, variant) => {
+      const safeVariant =
+        variant === 'source' || variant === 'lod1' || variant === 'lod2'
+          ? variant
+          : 'model'
+      return requireAssetsService().readBinary(
+        requireString(projectId, 'Project id'),
+        requireString(assetId, 'Asset id'),
+        safeVariant
+      )
+    }
+  )
+
+  handle<string | null>(
+    services,
+    IPC_CHANNELS.assetsPickImportFile,
+    async () => {
+      const window = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0]
+      const dialogOptions: Electron.OpenDialogOptions = {
+        title: 'Import 3D Model',
+        properties: ['openFile'],
+        filters: [
+          { name: '3D Models', extensions: ['glb', 'gltf', 'obj', 'fbx'] },
+          { name: 'All Files', extensions: ['*'] }
+        ]
+      }
+      const result = window
+        ? await dialog.showOpenDialog(window, dialogOptions)
+        : await dialog.showOpenDialog(dialogOptions)
+      if (result.canceled || result.filePaths.length === 0) {
+        return null
+      }
+      return result.filePaths[0]
+    }
+  )
+
+  handle<ProjectAssetDetail>(
+    services,
+    IPC_CHANNELS.assetsImportFile,
+    (projectId, filePath, profile) => {
+      const safeProfile: RobloxAssetProfile = isRobloxAssetProfile(profile) ? profile : 'prop'
+      return requireAssetsService().importFile(
+        requireString(projectId, 'Project id'),
+        requireString(filePath, 'File path'),
+        safeProfile
+      )
+    },
+    { mutating: true }
+  )
+
+  handle<ProjectAssetDetail>(
+    services,
+    IPC_CHANNELS.assetsImportBuffer,
+    (rawInput) => {
+      if (!rawInput || typeof rawInput !== 'object') {
+        throw new Error('Import payload must be an object.')
+      }
+      const record = rawInput as Record<string, unknown>
+      const rawBytes = record.bytes
+      let bytes: Uint8Array
+      if (rawBytes instanceof Uint8Array) {
+        bytes = rawBytes
+      } else if (rawBytes instanceof ArrayBuffer) {
+        bytes = new Uint8Array(rawBytes)
+      } else if (ArrayBuffer.isView(rawBytes)) {
+        bytes = new Uint8Array(rawBytes.buffer, rawBytes.byteOffset, rawBytes.byteLength)
+      } else {
+        throw new Error('Imported bytes must be a binary buffer.')
+      }
+      const input: AssetImportBufferInput = {
+        projectId: requireString(record.projectId, 'Project id'),
+        fileName: requireString(record.fileName, 'File name'),
+        bytes,
+        sourceFormat:
+          record.sourceFormat === 'glb' ||
+          record.sourceFormat === 'gltf' ||
+          record.sourceFormat === 'obj' ||
+          record.sourceFormat === 'fbx'
+            ? record.sourceFormat
+            : undefined,
+        name: typeof record.name === 'string' ? record.name : undefined,
+        profile: isRobloxAssetProfile(record.profile) ? record.profile : 'prop'
+      }
+      return requireAssetsService().importBuffer(input)
+    },
+    { mutating: true }
+  )
+
+  handle<AssetTemplateSummary[]>(
+    services,
+    IPC_CHANNELS.assetsTemplates,
+    () => requireAssetsService().listTemplates()
+  )
+
+  handle<ProjectAssetDetail>(
+    services,
+    IPC_CHANNELS.assetsCreateFromTemplate,
+    (projectId, templateId, name) =>
+      requireAssetsService().createFromTemplate(
+        requireString(projectId, 'Project id'),
+        requireString(templateId, 'Template id'),
+        typeof name === 'string' ? name : undefined
+      ),
+    { mutating: true }
+  )
+
+  handle<ProjectAssetDetail>(
+    services,
+    IPC_CHANNELS.assetsGenerate,
+    (rawRequest) => {
+      if (!rawRequest || typeof rawRequest !== 'object') {
+        throw new Error('Generate request must be an object.')
+      }
+      const r = rawRequest as Record<string, unknown>
+      const style: AssetStylePreset =
+        r.style === 'low-poly' ||
+        r.style === 'pbr-stylized' ||
+        r.style === 'voxel' ||
+        r.style === 'realistic'
+          ? r.style
+          : 'pbr-stylized'
+      const request: AssetGenerateRequest = {
+        projectId: requireString(r.projectId, 'Project id'),
+        name: typeof r.name === 'string' ? r.name : undefined,
+        prompt: requireString(r.prompt, 'Prompt'),
+        style,
+        profile: isRobloxAssetProfile(r.profile) ? r.profile : 'prop',
+        targetHeightStuds:
+          typeof r.targetHeightStuds === 'number' && Number.isFinite(r.targetHeightStuds)
+            ? r.targetHeightStuds
+            : undefined,
+        agentId:
+          typeof r.agentId === 'string' && r.agentId.trim()
+            ? requireAgentId(r.agentId)
+            : undefined,
+        modelId:
+          r.modelId === null || typeof r.modelId === 'string'
+            ? r.modelId
+            : undefined,
+        effort:
+          r.effort === null || typeof r.effort === 'string'
+            ? r.effort
+            : undefined
+      }
+      return requireAssetsService().generate(request)
+    },
+    { mutating: true }
+  )
+
+  handle<void>(services, IPC_CHANNELS.assetsCancelGenerate, (jobId) => {
+    requireAssetsService().cancelGenerate(typeof jobId === 'string' ? jobId : undefined)
+  })
+
+  handle<ProjectAssetDetail>(
+    services,
+    IPC_CHANNELS.assetsRefine,
+    (rawRequest) => {
+      if (!rawRequest || typeof rawRequest !== 'object') {
+        throw new Error('Refine request must be an object.')
+      }
+      const r = rawRequest as Record<string, unknown>
+      const request: AssetRefineRequest = {
+        projectId: requireString(r.projectId, 'Project id'),
+        assetId: requireString(r.assetId, 'Asset id'),
+        instruction: requireString(r.instruction, 'Instruction'),
+        agentId:
+          typeof r.agentId === 'string' && r.agentId.trim()
+            ? requireAgentId(r.agentId)
+            : undefined,
+        modelId:
+          r.modelId === null || typeof r.modelId === 'string'
+            ? r.modelId
+            : undefined,
+        effort:
+          r.effort === null || typeof r.effort === 'string'
+            ? r.effort
+            : undefined
+      }
+      return requireAssetsService().refine(request)
+    },
+    { mutating: true }
+  )
+
+  handle<ProjectAssetDetail>(
+    services,
+    IPC_CHANNELS.assetsRestoreRevision,
+    (projectId, assetId, revisionId) => {
+      return requireAssetsService().restoreRevision(
+        requireString(projectId, 'Project id'),
+        requireString(assetId, 'Asset id'),
+        requireString(revisionId, 'Revision id')
+      )
+    },
+    { mutating: true }
+  )
+
+  handle<ProjectAssetDetail>(
+    services,
+    IPC_CHANNELS.assetsUpdateParams,
+    (projectId, assetId, paramValues) => {
+      if (!paramValues || typeof paramValues !== 'object' || Array.isArray(paramValues)) {
+        throw new Error('Parameters must be an object.')
+      }
+      return requireAssetsService().updateParams(
+        requireString(projectId, 'Project id'),
+        requireString(assetId, 'Asset id'),
+        paramValues as ProceduralParamValues
+      )
+    },
+    { mutating: true }
+  )
+
+  handle<ProjectAssetDetail>(
+    services,
+    IPC_CHANNELS.assetsUpdateCode,
+    (projectId, assetId, code) =>
+      requireAssetsService().updateCode(
+        requireString(projectId, 'Project id'),
+        requireString(assetId, 'Asset id'),
+        requireString(code, 'Generator code')
+      ),
+    { mutating: true }
+  )
+
+  handle<ProjectAssetDetail>(
+    services,
+    IPC_CHANNELS.assetsApplyEdits,
+    (projectId, assetId, editParams) => {
+      if (!editParams || typeof editParams !== 'object' || Array.isArray(editParams)) {
+        throw new Error('Edit parameters must be an object.')
+      }
+      return requireAssetsService().applyEdits(
+        requireString(projectId, 'Project id'),
+        requireString(assetId, 'Asset id'),
+        editParams as AssetEditParams
+      )
+    },
+    { mutating: true }
+  )
+
+  handle<ProjectAssetDetail>(
+    services,
+    IPC_CHANNELS.assetsAutoFix,
+    (projectId, assetId) =>
+      requireAssetsService().autoFix(
+        requireString(projectId, 'Project id'),
+        requireString(assetId, 'Asset id')
+      ),
+    { mutating: true }
+  )
+
+  handle<ProjectAssetDetail>(
+    services,
+    IPC_CHANNELS.assetsResetEdits,
+    (projectId, assetId) =>
+      requireAssetsService().resetEdits(
+        requireString(projectId, 'Project id'),
+        requireString(assetId, 'Asset id')
+      ),
+    { mutating: true }
+  )
+
+  handle<ProjectAssetDetail>(
+    services,
+    IPC_CHANNELS.assetsUpdateMeta,
+    (projectId, assetId, patch) => {
+      if (!patch || typeof patch !== 'object' || Array.isArray(patch)) {
+        throw new Error('Metadata patch must be an object.')
+      }
+      return requireAssetsService().updateMeta(
+        requireString(projectId, 'Project id'),
+        requireString(assetId, 'Asset id'),
+        patch as AssetMetaUpdateInput
+      )
+    },
+    { mutating: true }
+  )
+
+  handle<ProjectAssetDetail>(
+    services,
+    IPC_CHANNELS.assetsSaveThumbnail,
+    (projectId, assetId, dataUrl) =>
+      requireAssetsService().saveThumbnail(
+        requireString(projectId, 'Project id'),
+        requireString(assetId, 'Asset id'),
+        requireString(dataUrl, 'Thumbnail data URL')
+      ),
+    { mutating: true }
+  )
+
+  handle<void>(
+    services,
+    IPC_CHANNELS.assetsDelete,
+    (projectId, assetId) =>
+      requireAssetsService().delete(
+        requireString(projectId, 'Project id'),
+        requireString(assetId, 'Asset id')
+      ),
+    { mutating: true }
+  )
+
+  handle<AssetExportResult>(
+    services,
+    IPC_CHANNELS.assetsExportGlb,
+    async (projectId, assetId) => {
+      const pid = requireString(projectId, 'Project id')
+      const aid = requireString(assetId, 'Asset id')
+      const asset = await requireAssetsService().get(pid, aid)
+      const window = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0]
+      const dialogOptions: Electron.SaveDialogOptions = {
+        title: 'Export GLB for Roblox Studio 3D Importer',
+        defaultPath: `${asset.slug}.glb`,
+        filters: [{ name: 'glTF Binary (.glb)', extensions: ['glb'] }]
+      }
+      const result = window
+        ? await dialog.showSaveDialog(window, dialogOptions)
+        : await dialog.showSaveDialog(dialogOptions)
+      if (result.canceled || !result.filePath) {
+        return { exported: false, paths: [], message: 'Export cancelled.' }
+      }
+      return requireAssetsService().exportGlbToPath(pid, aid, result.filePath)
+    }
+  )
+
+  handle<AssetExportResult>(
+    services,
+    IPC_CHANNELS.assetsExportObj,
+    async (projectId, assetId) => {
+      const pid = requireString(projectId, 'Project id')
+      const aid = requireString(assetId, 'Asset id')
+      const window = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0]
+      const dialogOptions: Electron.OpenDialogOptions = {
+        title: 'Choose Folder for OBJ + MTL Export',
+        properties: ['openDirectory', 'createDirectory']
+      }
+      const result = window
+        ? await dialog.showOpenDialog(window, dialogOptions)
+        : await dialog.showOpenDialog(dialogOptions)
+      if (result.canceled || result.filePaths.length === 0) {
+        return { exported: false, paths: [], message: 'Export cancelled.' }
+      }
+      return requireAssetsService().exportObjToDir(pid, aid, result.filePaths[0])
+    }
+  )
+
+  handle<AssetExportResult>(
+    services,
+    IPC_CHANNELS.assetsExportPbrPack,
+    async (projectId, assetId) => {
+      const pid = requireString(projectId, 'Project id')
+      const aid = requireString(assetId, 'Asset id')
+      const window = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0]
+      const dialogOptions: Electron.OpenDialogOptions = {
+        title: 'Choose Folder for Roblox SurfaceAppearance PBR Maps',
+        properties: ['openDirectory', 'createDirectory']
+      }
+      const result = window
+        ? await dialog.showOpenDialog(window, dialogOptions)
+        : await dialog.showOpenDialog(dialogOptions)
+      if (result.canceled || result.filePaths.length === 0) {
+        return { exported: false, paths: [], message: 'Export cancelled.' }
+      }
+      return requireAssetsService().exportPbrPackToDir(pid, aid, result.filePaths[0])
+    }
+  )
+
+  handle<void>(services, IPC_CHANNELS.assetsReveal, async (projectId, assetId) => {
+    const dir = requireAssetsService().getAssetFolderPath(
+      requireString(projectId, 'Project id'),
+      requireString(assetId, 'Asset id')
+    )
+    const err = await shell.openPath(dir)
+    if (err) {
+      throw new Error(`Could not reveal asset folder: ${err}`)
+    }
+  })
+
+  handle<AssetCatalogSyncResult>(
+    services,
+    IPC_CHANNELS.assetsSyncCatalog,
+    (projectId) => requireAssetsService().syncCatalog(requireString(projectId, 'Project id')),
+    { mutating: true }
+  )
+
+  handle<RobloxOpenCloudStatus>(
+    services,
+    IPC_CHANNELS.settingsGetRobloxOpenCloud,
+    () => {
+      if (!services.robloxUploadService) {
+        return {
+          configured: false,
+          encryptionAvailable: false,
+          hasApiKey: false,
+          maskedKeyHint: null,
+          creatorType: 'user',
+          creatorId: ''
+        }
+      }
+      return services.robloxUploadService.getConfigStatus()
+    }
+  )
+
+  handle<RobloxOpenCloudStatus>(
+    services,
+    IPC_CHANNELS.settingsSetRobloxOpenCloud,
+    (rawInput) => {
+      if (!services.robloxUploadService) {
+        throw new Error('Roblox Open Cloud service is not available.')
+      }
+      if (!rawInput || typeof rawInput !== 'object' || Array.isArray(rawInput)) {
+        throw new Error('Roblox Open Cloud settings must be an object.')
+      }
+      const record = rawInput as Record<string, unknown>
+      const input: RobloxOpenCloudUpdateInput = {
+        ...(typeof record.apiKey === 'string' ? { apiKey: record.apiKey } : {}),
+        ...(typeof record.clearApiKey === 'boolean'
+          ? { clearApiKey: record.clearApiKey }
+          : {}),
+        ...(record.creatorType === 'user' || record.creatorType === 'group'
+          ? { creatorType: record.creatorType }
+          : {}),
+        ...(typeof record.creatorId === 'string'
+          ? { creatorId: record.creatorId }
+          : {})
+      }
+      return services.robloxUploadService.updateConfig(input)
+    },
+    { mutating: true }
+  )
+
+  handle<AssetUploadResult>(
+    services,
+    IPC_CHANNELS.assetsUploadRoblox,
+    (projectId, assetId) =>
+      requireAssetsService().uploadToRoblox(
+        requireString(projectId, 'Project id'),
+        requireString(assetId, 'Asset id')
+      ),
+    { mutating: true }
+  )
+
+  handle<AssetUploadRouteStatus>(
+    services,
+    IPC_CHANNELS.assetsUploadRouteStatus,
+    (projectId, assetId) =>
+      requireAssetsService().getUploadRouteStatus(
+        requireString(projectId, 'Project id'),
+        typeof assetId === 'string' && assetId.trim() ? assetId : undefined
+      )
+  )
+
+  handle<StudioPermissionRequestResult>(
+    services,
+    IPC_CHANNELS.assetsRequestStudioUploadPerms,
+    (projectId, studioId) =>
+      requireAssetsService().requestStudioUploadPermissions(
+        requireString(projectId, 'Project id'),
+        requireString(studioId, 'Studio id')
+      ),
+    { mutating: true }
+  )
+
+  handle<void>(services, IPC_CHANNELS.assetsCancelUpload, (jobId) => {
+    requireAssetsService().cancelUpload(typeof jobId === 'string' ? jobId : undefined)
+  })
+
+  handle<StudioAssetInsertCapabilities>(
+    services,
+    IPC_CHANNELS.assetsStudioInsertCapabilities,
+    (projectId) =>
+      requireAssetsService().getStudioInsertCapabilities(
+        requireString(projectId, 'Project id')
+      )
+  )
+
+  handle<StudioInsertAssetResult>(
+    services,
+    IPC_CHANNELS.assetsInsertIntoStudio,
+    (rawRequest) => {
+      if (!rawRequest || typeof rawRequest !== 'object' || Array.isArray(rawRequest)) {
+        throw new Error('Studio insert request must be an object.')
+      }
+      const r = rawRequest as Record<string, unknown>
+      const request: StudioInsertAssetRequest = {
+        projectId: requireString(r.projectId, 'Project id'),
+        assetId: requireString(r.assetId, 'Asset id'),
+        studioId: requireString(r.studioId, 'Studio id'),
+        parentPath: typeof r.parentPath === 'string' ? r.parentPath : undefined,
+        applyPreset: typeof r.applyPreset === 'boolean' ? r.applyPreset : undefined
+      }
+      return requireAssetsService().insertIntoStudio(request)
+    },
+    { mutating: true }
+  )
+
+  handle<AssetLodReport>(
+    services,
+    IPC_CHANNELS.assetsGenerateLods,
+    (projectId, assetId) =>
+      requireAssetsService().generateLods(
+        requireString(projectId, 'Project id'),
+        requireString(assetId, 'Asset id')
+      ),
+    { mutating: true }
+  )
+
+  handle<AssetExportResult>(
+    services,
+    IPC_CHANNELS.assetsExportLodPack,
+    async (projectId, assetId) => {
+      const pid = requireString(projectId, 'Project id')
+      const aid = requireString(assetId, 'Asset id')
+      const window = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0]
+      const dialogOptions: Electron.OpenDialogOptions = {
+        title: 'Choose Folder for LOD0 / LOD1 / LOD2 Export',
+        properties: ['openDirectory', 'createDirectory']
+      }
+      const result = window
+        ? await dialog.showOpenDialog(window, dialogOptions)
+        : await dialog.showOpenDialog(dialogOptions)
+      if (result.canceled || result.filePaths.length === 0) {
+        return { exported: false, paths: [], message: 'Export cancelled.' }
+      }
+      return requireAssetsService().exportLodPackToDir(pid, aid, result.filePaths[0])
+    }
+  )
+
+  handle<AssetSplitResult>(
+    services,
+    IPC_CHANNELS.assetsSplitPart,
+    (projectId, assetId, partName) =>
+      requireAssetsService().splitPartToAsset(
+        requireString(projectId, 'Project id'),
+        requireString(assetId, 'Asset id'),
+        requireString(partName, 'Part name')
+      ),
+    { mutating: true }
+  )
+
+  handle<AssetSplitResult>(
+    services,
+    IPC_CHANNELS.assetsSplitAllParts,
+    (projectId, assetId) =>
+      requireAssetsService().splitAllPartsToAssets(
+        requireString(projectId, 'Project id'),
+        requireString(assetId, 'Asset id')
+      ),
+    { mutating: true }
+  )
+
+  handle<AssetExportResult>(
+    services,
+    IPC_CHANNELS.assetsExportSplitParts,
+    async (projectId, assetId) => {
+      const pid = requireString(projectId, 'Project id')
+      const aid = requireString(assetId, 'Asset id')
+      const window = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0]
+      const dialogOptions: Electron.OpenDialogOptions = {
+        title: 'Choose Folder for Split MeshPart GLBs',
+        properties: ['openDirectory', 'createDirectory']
+      }
+      const result = window
+        ? await dialog.showOpenDialog(window, dialogOptions)
+        : await dialog.showOpenDialog(dialogOptions)
+      if (result.canceled || result.filePaths.length === 0) {
+        return { exported: false, paths: [], message: 'Export cancelled.' }
+      }
+      return requireAssetsService().exportSplitPartsToDir(pid, aid, result.filePaths[0])
+    }
+  )
+
+  handle<ProjectAssetBudgetSummary>(
+    services,
+    IPC_CHANNELS.assetsProjectBudget,
+    (projectId) =>
+      requireAssetsService().getProjectBudget(requireString(projectId, 'Project id'))
+  )
 }

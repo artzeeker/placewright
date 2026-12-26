@@ -1,12 +1,25 @@
 export const AGENT_IDS = {
   deepseekHarness: 'deepseek-harness',
-  omp: 'omp'
+  omp: 'omp',
+  claudeAcp: 'claude-acp',
+  codexAcp: 'codex-acp',
+  gemini: 'gemini',
+  opencode: 'opencode',
+  goose: 'goose',
+  kiro: 'kiro',
+  copilot: 'copilot',
+  qwen: 'qwen',
+  auggie: 'auggie'
 } as const
 
-export type AgentId = (typeof AGENT_IDS)[keyof typeof AGENT_IDS]
+export type BuiltInAgentId = (typeof AGENT_IDS)[keyof typeof AGENT_IDS]
+export type AgentId = string
+
+const BUILT_IN_AGENT_ID_SET: ReadonlySet<string> = new Set(Object.values(AGENT_IDS))
+const DYNAMIC_AGENT_ID_PATTERN = /^(?:custom|discovered):[a-z0-9][a-z0-9._-]{0,62}$/
 
 export const AGENT_PROVIDER_INFO: Record<
-  AgentId,
+  string,
   { name: string; description: string }
 > = {
   [AGENT_IDS.deepseekHarness]: {
@@ -16,15 +29,154 @@ export const AGENT_PROVIDER_INFO: Record<
   [AGENT_IDS.omp]: {
     name: 'omp',
     description: 'Oh My Pi coding agent · ACP server over stdio'
+  },
+  [AGENT_IDS.claudeAcp]: {
+    name: 'Claude Code (ACP)',
+    description: 'Claude Code driven via ACP adapter over stdio'
+  },
+  [AGENT_IDS.codexAcp]: {
+    name: 'OpenAI Codex (ACP)',
+    description: 'OpenAI Codex CLI driven via codex-acp adapter'
+  },
+  [AGENT_IDS.gemini]: {
+    name: 'Gemini CLI',
+    description: 'Google Gemini CLI · native ACP mode (--acp)'
+  },
+  [AGENT_IDS.opencode]: {
+    name: 'OpenCode',
+    description: 'OpenCode terminal coding agent · native ACP server'
+  },
+  [AGENT_IDS.goose]: {
+    name: 'Goose',
+    description: 'Block Goose coding agent · native ACP mode'
+  },
+  [AGENT_IDS.kiro]: {
+    name: 'Kiro CLI',
+    description: 'AWS Kiro CLI coding agent · native ACP mode'
+  },
+  [AGENT_IDS.copilot]: {
+    name: 'GitHub Copilot CLI',
+    description: 'GitHub Copilot CLI · native ACP mode (--acp)'
+  },
+  [AGENT_IDS.qwen]: {
+    name: 'Qwen Code',
+    description: 'Qwen Code CLI · native ACP mode (--acp)'
+  },
+  [AGENT_IDS.auggie]: {
+    name: 'Augment (Auggie)',
+    description: 'Augment Auggie CLI · native ACP mode (--acp)'
   }
 }
 
+export interface CustomAgentConfig {
+  id: string
+  name: string
+  description?: string
+  commandPath: string
+  args: string[]
+}
+
+export const AGENT_FEATURES = ['chat', 'assets', 'git'] as const
+export type AgentFeature = (typeof AGENT_FEATURES)[number]
+
+export function isAgentFeature(value: unknown): value is AgentFeature {
+  return (
+    typeof value === 'string' &&
+    (AGENT_FEATURES as readonly string[]).includes(value)
+  )
+}
+
+export interface FeatureAgentConfig {
+  agentId: AgentId | null
+  modelId: string | null
+  effort?: string | null
+}
+
+export interface AgentModelOption {
+  value: string
+  name: string
+  group?: string | null
+  description?: string | null
+}
+
+export interface AgentModelsResult {
+  agentId: AgentId
+  configOptionId: string | null
+  currentModelId: string | null
+  models: AgentModelOption[]
+  supported: boolean
+  effortConfigOptionId: string | null
+  effortOptionName: string | null
+  currentEffort: string | null
+  effortOptions: AgentModelOption[]
+  effortSupported: boolean
+  checkedAt: string
+  error?: string | null
+}
+
+export interface CreateChatSessionOptions {
+  agentId?: AgentId
+  modelId?: string | null
+  effort?: string | null
+}
+
+export interface AddCustomAgentInput {
+  name: string
+  description?: string
+  commandPath: string
+  args?: string[]
+}
+
 export function isAgentId(value: unknown): value is AgentId {
-  return value === AGENT_IDS.deepseekHarness || value === AGENT_IDS.omp
+  if (typeof value !== 'string') return false
+  return BUILT_IN_AGENT_ID_SET.has(value) || DYNAMIC_AGENT_ID_PATTERN.test(value)
 }
 
 export function agentDisplayName(agentId: string): string {
-  return (AGENT_PROVIDER_INFO as Record<string, { name: string }>)[agentId]?.name ?? agentId
+  return AGENT_PROVIDER_INFO[agentId]?.name ?? agentId.replace(/^(?:custom|discovered):/, '')
+}
+
+export const CHAT_PERMISSION_MODES = [
+  'ask',
+  'auto-read',
+  'auto-edit',
+  'full-auto'
+] as const
+
+export type ChatPermissionMode = (typeof CHAT_PERMISSION_MODES)[number]
+
+export function isChatPermissionMode(value: unknown): value is ChatPermissionMode {
+  return (
+    typeof value === 'string' &&
+    (CHAT_PERMISSION_MODES as readonly string[]).includes(value)
+  )
+}
+
+export const UI_DENSITIES = ['comfortable', 'compact'] as const
+export type UiDensity = (typeof UI_DENSITIES)[number]
+
+export function isUiDensity(value: unknown): value is UiDensity {
+  return typeof value === 'string' && (UI_DENSITIES as readonly string[]).includes(value)
+}
+
+export const STARTUP_VIEWS = [
+  'projects',
+  'chat',
+  'code',
+  'assets',
+  'studio'
+] as const
+export type StartupView = (typeof STARTUP_VIEWS)[number]
+
+export function isStartupView(value: unknown): value is StartupView {
+  return typeof value === 'string' && (STARTUP_VIEWS as readonly string[]).includes(value)
+}
+
+export interface AppPreferencesUpdate {
+  defaultPermissionMode?: ChatPermissionMode
+  uiDensity?: UiDensity
+  editorFontSize?: number
+  startupView?: StartupView
 }
 
 export const BUILTIN_ROBLOX_MCP_ID = 'roblox-studio' as const
@@ -115,10 +267,19 @@ export interface Project {
 
 export interface Settings {
   activeAgentId: AgentId
-  agentOverridePaths: Record<AgentId, string>
+  agentOverridePaths: Record<string, string>
   activeProjectId: string
   desktopNotifications: boolean
   autoCheckUpdates: boolean
+  defaultPermissionMode: ChatPermissionMode
+  uiDensity: UiDensity
+  editorFontSize: number
+  startupView: StartupView
+  customAgents: CustomAgentConfig[]
+  defaultModelByAgent: Record<string, string>
+  defaultEffortByAgent: Record<string, string>
+  defaultPermissionByAgent: Record<string, ChatPermissionMode>
+  featureAgents: Record<AgentFeature, FeatureAgentConfig>
 }
 
 export type AppUpdatePhase =
@@ -167,6 +328,10 @@ export type AgentSource = 'path' | 'default' | 'override' | 'none'
 export interface AgentDetection {
   id: AgentId
   name: string
+  description?: string
+  acpArgs?: string[]
+  custom?: boolean
+  discovered?: boolean
   status: AgentStatus
   source: AgentSource
   commandPath: string | null
@@ -553,6 +718,9 @@ export interface ChatSessionSummary {
   state: ChatSessionState
   error: string | null
   pinned: boolean
+  permissionMode: ChatPermissionMode
+  modelId: string | null
+  effort: string | null
   usage: ChatSessionUsage | null
   configOptions: ChatConfigOptionView[]
 }
@@ -937,7 +1105,8 @@ export const SETUP_INSTALLABLE_TOOL_IDS = [
   'git',
   'gh',
   'rokit',
-  'rojo-plugin'
+  'rojo-plugin',
+  'studio'
 ] as const
 
 export type SetupInstallableToolId = (typeof SETUP_INSTALLABLE_TOOL_IDS)[number]
@@ -982,6 +1151,10 @@ export type SetupToolSource =
 export type SetupGitInstallMethod = 'managed-mingit' | 'winget'
 
 export type SetupGhInstallMethod = 'managed-zip' | 'winget'
+
+export type SetupRokitInstallMethod = 'managed-zip' | 'winget'
+
+export type SetupStudioInstallMethod = 'winget' | 'download-and-run'
 
 export interface SetupToolCheck {
   id: ProjectEnvironmentToolId
@@ -1060,7 +1233,11 @@ export interface SetupProgressEvent {
 
 export interface SetupInstallToolRequest {
   toolId: SetupInstallableToolId
-  method?: SetupGitInstallMethod | SetupGhInstallMethod
+  method?:
+    | SetupGitInstallMethod
+    | SetupGhInstallMethod
+    | SetupRokitInstallMethod
+    | SetupStudioInstallMethod
   rokitHome?: string
   projectDir?: string
 }
@@ -1081,7 +1258,7 @@ export interface SetupInstallResult {
   machine: MachineEnvironmentStatus
 }
 
-export type SetupStudioLaunchMode = 'download-and-run' | 'open-browser'
+export type SetupStudioLaunchMode = 'winget' | 'download-and-run' | 'open-browser'
 
 export interface SetupStudioLaunchResult {
   launched: boolean
@@ -1221,6 +1398,469 @@ export interface SceneUpdatedEvent {
   reason: 'created' | 'opened' | 'studio-saved' | 'git-changed' | 'dismissed'
 }
 
+// ---------- 3D Asset Forge ----------
+
+export const ROBLOX_ASSET_PROFILES = ['prop', 'hero', 'tool', 'ugc', 'avatar'] as const
+export type RobloxAssetProfile = (typeof ROBLOX_ASSET_PROFILES)[number]
+
+export function isRobloxAssetProfile(value: unknown): value is RobloxAssetProfile {
+  return (
+    typeof value === 'string' &&
+    (ROBLOX_ASSET_PROFILES as readonly string[]).includes(value)
+  )
+}
+
+export type AssetReadinessStatus = 'ready' | 'warning' | 'blocked'
+export type AssetKind = 'procedural' | 'imported'
+export type AssetSourceFormat = 'procedural' | 'glb' | 'gltf' | 'obj' | 'fbx'
+export type AssetCheckStatus = 'pass' | 'warn' | 'fail'
+export type AssetStylePreset = 'low-poly' | 'pbr-stylized' | 'voxel' | 'realistic'
+
+export const ROBLOX_COLLISION_FIDELITIES = [
+  'Box',
+  'Hull',
+  'Default',
+  'PreciseConvexDecomposition'
+] as const
+export type RobloxCollisionFidelity = (typeof ROBLOX_COLLISION_FIDELITIES)[number]
+
+export const ROBLOX_RENDER_FIDELITIES = [
+  'Automatic',
+  'Performance',
+  'Precise'
+] as const
+export type RobloxRenderFidelity = (typeof ROBLOX_RENDER_FIDELITIES)[number]
+
+export interface AssetDimensionsStuds {
+  x: number
+  y: number
+  z: number
+}
+
+export interface AssetPartSummary {
+  name: string
+  triangles: number
+  vertices: number
+  exceedsLimit: boolean
+}
+
+export interface AssetTextureSummary {
+  name: string
+  mimeType: string
+  width: number
+  height: number
+  bytes: number
+  slots: string[]
+}
+
+export interface AssetValidationCheck {
+  id: string
+  label: string
+  status: AssetCheckStatus
+  message: string
+  actual: string
+  target: string
+  autoFixable: boolean
+}
+
+export interface RobloxValidationReport {
+  profile: RobloxAssetProfile
+  status: AssetReadinessStatus
+  score: number
+  totalTriangles: number
+  maxMeshTriangles: number
+  meshCount: number
+  vertexCount: number
+  fileSizeBytes: number
+  estimatedVramBytes: number
+  dimensionsStuds: AssetDimensionsStuds
+  minYStuds: number
+  hasNegativeScale: boolean
+  hasUvs: boolean
+  hasNormals: boolean
+  recommendedCollision: RobloxCollisionFidelity
+  canAutoFix: boolean
+  parts: AssetPartSummary[]
+  textures: AssetTextureSummary[]
+  checks: AssetValidationCheck[]
+}
+
+export interface RobloxAssetPreset {
+  collisionFidelity: RobloxCollisionFidelity
+  renderFidelity: RobloxRenderFidelity
+  anchored: boolean
+  canCollide: boolean
+  castShadow: boolean
+  doubleSided: boolean
+}
+
+export interface ProceduralParamOption {
+  label: string
+  value: string
+}
+
+export type ProceduralParamDef =
+  | {
+      key: string
+      label: string
+      type: 'number'
+      default: number
+      min: number
+      max: number
+      step: number
+    }
+  | {
+      key: string
+      label: string
+      type: 'color'
+      default: string
+    }
+  | {
+      key: string
+      label: string
+      type: 'boolean'
+      default: boolean
+    }
+  | {
+      key: string
+      label: string
+      type: 'select'
+      default: string
+      options: ProceduralParamOption[]
+    }
+
+export type ProceduralParamValues = Record<string, number | string | boolean>
+
+export type AssetPivotMode = 'original' | 'bottom-center' | 'center'
+export type AssetShadingMode = 'preserve' | 'flat' | 'smooth'
+export type AssetMaxTextureSize = 0 | 256 | 512 | 1024 | 2048
+
+export interface AssetEditParams {
+  targetHeightStuds: number | null
+  scaleMultiplier: number
+  rotationDeg: { x: number; y: number; z: number }
+  pivotMode: AssetPivotMode
+  decimateRatio: number
+  shading: AssetShadingMode
+  albedoTint: string
+  brightness: number
+  saturation: number
+  roughnessScale: number
+  metalnessScale: number
+  maxTextureSize: AssetMaxTextureSize
+  doubleSided: boolean
+  hiddenNodeNames: string[]
+}
+
+export interface ProjectAssetSummary {
+  id: string
+  projectId: string
+  slug: string
+  name: string
+  kind: AssetKind
+  sourceFormat: AssetSourceFormat
+  profile: RobloxAssetProfile
+  status: AssetReadinessStatus
+  score: number
+  totalTriangles: number
+  meshCount: number
+  fileSizeBytes: number
+  dimensionsStuds: AssetDimensionsStuds
+  robloxAssetId: string | null
+  prompt: string | null
+  style: AssetStylePreset | null
+  relativeDir: string
+  modelRelativePath: string
+  thumbnailDataUrl: string | null
+  largeFileWarning: boolean
+  createdAt: string
+  updatedAt: string
+}
+
+export interface AssetSessionMessage {
+  id: string
+  role: 'user' | 'assistant'
+  text: string
+  agentId?: AgentId | null
+  agentName?: string | null
+  modelId?: string | null
+  effort?: string | null
+  revisionId?: string | null
+  revisionNumber?: number | null
+  triangles?: number | null
+  score?: number | null
+  status?: AssetReadinessStatus | null
+  createdAt: string
+}
+
+export interface AssetRevisionSummary {
+  id: string
+  number: number
+  summary: string
+  agentName: string | null
+  modelId: string | null
+  effort?: string | null
+  triangles: number
+  score: number
+  status: AssetReadinessStatus
+  createdAt: string
+}
+
+export interface ProjectAssetDetail extends ProjectAssetSummary {
+  generatorCode: string | null
+  paramsSchema: ProceduralParamDef[]
+  paramValues: ProceduralParamValues
+  editParams: AssetEditParams
+  hasSourceBackup: boolean
+  validation: RobloxValidationReport
+  robloxPreset: RobloxAssetPreset
+  sessionMessages: AssetSessionMessage[]
+  revisions: AssetRevisionSummary[]
+  lastAgentId: AgentId | null
+  lastModelId: string | null
+  lastEffort?: string | null
+}
+
+export interface AssetBinaryPayload {
+  bytes: Uint8Array
+  mimeType: string
+  fileName: string
+  fileSizeBytes: number
+}
+
+export interface AssetGenerateRequest {
+  projectId: string
+  name?: string
+  prompt: string
+  style: AssetStylePreset
+  profile: RobloxAssetProfile
+  targetHeightStuds?: number
+  agentId?: AgentId
+  modelId?: string | null
+  effort?: string | null
+}
+
+export interface AssetRefineRequest {
+  projectId: string
+  assetId: string
+  instruction: string
+  agentId?: AgentId
+  modelId?: string | null
+  effort?: string | null
+}
+
+export type AssetGenerationPhase =
+  | 'prompting'
+  | 'compiling'
+  | 'validating'
+  | 'repairing'
+  | 'done'
+  | 'error'
+  | 'cancelled'
+
+export interface AssetGenerationEvent {
+  jobId: string
+  projectId: string
+  phase: AssetGenerationPhase
+  message: string
+  attempt: number
+  assetId?: string
+  error?: string
+}
+
+export interface AssetTemplateSummary {
+  id: string
+  name: string
+  description: string
+  profile: RobloxAssetProfile
+  style: AssetStylePreset
+}
+
+export interface AssetMetaUpdateInput {
+  name?: string
+  profile?: RobloxAssetProfile
+  robloxAssetId?: string | null
+  robloxPreset?: Partial<RobloxAssetPreset>
+}
+
+export interface AssetImportBufferInput {
+  projectId: string
+  fileName: string
+  bytes: Uint8Array
+  sourceFormat?: AssetSourceFormat
+  name?: string
+  profile?: RobloxAssetProfile
+}
+
+export interface AssetExportResult {
+  exported: boolean
+  paths: string[]
+  message: string
+}
+
+export interface AssetCatalogSyncResult {
+  catalogJsonPath: string
+  luauPath: string
+  assetCount: number
+}
+
+// ---------- Phase A4: Roblox Open Cloud, Studio Live Insert & Power Tools ----------
+
+export type RobloxCreatorType = 'user' | 'group'
+
+export interface RobloxOpenCloudStatus {
+  configured: boolean
+  encryptionAvailable: boolean
+  hasApiKey: boolean
+  maskedKeyHint: string | null
+  creatorType: RobloxCreatorType
+  creatorId: string
+}
+
+export interface RobloxOpenCloudUpdateInput {
+  apiKey?: string
+  clearApiKey?: boolean
+  creatorType?: RobloxCreatorType
+  creatorId?: string
+}
+
+export type AssetUploadPhase =
+  | 'uploading'
+  | 'polling'
+  | 'done'
+  | 'error'
+  | 'cancelled'
+
+export interface AssetUploadEvent {
+  jobId: string
+  projectId: string
+  assetId: string
+  phase: AssetUploadPhase
+  message: string
+  robloxAssetId?: string
+  error?: string
+}
+
+export type AssetUploadTransport = 'studio-mcp' | 'open-cloud-api'
+
+export interface AssetUploadResult {
+  asset: ProjectAssetDetail
+  robloxAssetId: string
+  operationId: string | null
+  transport: AssetUploadTransport
+}
+
+export interface StudioAssetUploadCapabilities {
+  mcpReady: boolean
+  studioId: string | null
+  studioName: string | null
+  hasOpenCloudInvoke: boolean
+  hasAssetRead: boolean
+  hasAssetWrite: boolean
+  requestsEnabled: boolean
+  uploadDirectories: string[]
+  pathApproved: boolean
+  creatorType: RobloxCreatorType
+  creatorId: string | null
+  reason: string | null
+}
+
+export interface AssetUploadRouteStatus {
+  activeRoute: AssetUploadTransport | 'none'
+  mcp: StudioAssetUploadCapabilities
+  openCloudFallback: RobloxOpenCloudStatus
+  summary: string
+}
+
+export interface StudioPermissionRequestResult {
+  granted: boolean
+  message: string
+}
+
+export interface StudioInsertTargetSummary {
+  id: string
+  name: string
+  mode: string | null
+  isPlaying: boolean
+}
+
+export interface StudioAssetInsertCapabilities {
+  ready: boolean
+  studios: StudioInsertTargetSummary[]
+  supportsInsertAsset: boolean
+  supportsExecuteLuau: boolean
+  message: string | null
+}
+
+export interface StudioInsertAssetRequest {
+  projectId: string
+  assetId: string
+  studioId: string
+  parentPath?: string
+  applyPreset?: boolean
+}
+
+export interface StudioInsertAssetResult {
+  inserted: boolean
+  studioId: string
+  studioName: string
+  parentPath: string
+  robloxAssetId: string
+  presetApplied: boolean
+  message: string
+}
+
+export interface AssetLodLevelSummary {
+  level: 0 | 1 | 2
+  label: string
+  ratio: number
+  triangles: number
+  fileSizeBytes: number
+  reductionPercent: number
+  recommendedDistanceStuds: number
+}
+
+export interface AssetLodReport {
+  assetId: string
+  generatedAt: string
+  levels: AssetLodLevelSummary[]
+}
+
+export interface AssetSplitResult {
+  createdAssets: ProjectAssetDetail[]
+  message: string
+}
+
+export interface ProjectAssetBudgetEntry {
+  id: string
+  slug: string
+  name: string
+  profile: RobloxAssetProfile
+  status: AssetReadinessStatus
+  score: number
+  triangles: number
+  fileSizeBytes: number
+  estimatedVramBytes: number
+  hasRobloxAssetId: boolean
+}
+
+export interface ProjectAssetBudgetSummary {
+  projectId: string
+  totalAssets: number
+  readyCount: number
+  warningCount: number
+  blockedCount: number
+  uploadedCount: number
+  missingUploadCount: number
+  totalTriangles: number
+  averageTriangles: number
+  totalFileBytes: number
+  totalEstimatedVramBytes: number
+  mobileRating: 'great' | 'moderate' | 'heavy'
+  guidance: string
+  assets: ProjectAssetBudgetEntry[]
+}
+
 export interface PlacewrightApi {
   app: {
     info: () => Promise<IpcResult<AppInfo>>
@@ -1242,6 +1882,29 @@ export interface PlacewrightApi {
     pickAgentOverride: (agentId: AgentId) => Promise<IpcResult<string | null>>
     setDesktopNotifications: (enabled: boolean) => Promise<IpcResult<Settings>>
     setAutoCheckUpdates: (enabled: boolean) => Promise<IpcResult<Settings>>
+    setAppPreferences: (
+      input: AppPreferencesUpdate
+    ) => Promise<IpcResult<Settings>>
+    setDefaultAgentModel: (
+      agentId: AgentId,
+      modelId: string | null
+    ) => Promise<IpcResult<Settings>>
+    setDefaultAgentEffort: (
+      agentId: AgentId,
+      effort: string | null
+    ) => Promise<IpcResult<Settings>>
+    setDefaultAgentPermission: (
+      agentId: AgentId,
+      mode: ChatPermissionMode | null
+    ) => Promise<IpcResult<Settings>>
+    setFeatureAgent: (
+      feature: AgentFeature,
+      config: FeatureAgentConfig
+    ) => Promise<IpcResult<Settings>>
+    getRobloxOpenCloud: () => Promise<IpcResult<RobloxOpenCloudStatus>>
+    setRobloxOpenCloud: (
+      input: RobloxOpenCloudUpdateInput
+    ) => Promise<IpcResult<RobloxOpenCloudStatus>>
   }
   updater: {
     getStatus: () => Promise<IpcResult<AppUpdateStatus>>
@@ -1253,6 +1916,13 @@ export interface PlacewrightApi {
   agent: {
     list: () => Promise<IpcResult<AgentDetection[]>>
     probe: (agentId: AgentId, projectId?: string) => Promise<IpcResult<AcpProbeResult>>
+    listModels: (
+      agentId: AgentId,
+      projectId?: string,
+      refresh?: boolean
+    ) => Promise<IpcResult<AgentModelsResult>>
+    addCustom: (input: AddCustomAgentInput) => Promise<IpcResult<CustomAgentConfig>>
+    removeCustom: (agentId: AgentId) => Promise<IpcResult<void>>
   }
   mcp: {
     list: (refresh?: boolean) => Promise<IpcResult<McpServerView[]>>
@@ -1373,7 +2043,12 @@ export interface PlacewrightApi {
     clone: (input: GitCloneInput) => Promise<IpcResult<GitCloneResult>>
     aiDraftCommit: (
       projectId: string,
-      options?: { stageAllIfUnstaged?: boolean }
+      options?: {
+        stageAllIfUnstaged?: boolean
+        agentId?: AgentId
+        modelId?: string | null
+        effort?: string | null
+      }
     ) => Promise<IpcResult<AiCommitDraft>>
     aiCommit: (
       projectId: string,
@@ -1408,7 +2083,10 @@ export interface PlacewrightApi {
   }
   chat: {
     listSessions: (projectId?: string) => Promise<IpcResult<ChatSessionSummary[]>>
-    createSession: (projectId: string) => Promise<IpcResult<ChatSessionDetail>>
+    createSession: (
+      projectId: string,
+      options?: CreateChatSessionOptions
+    ) => Promise<IpcResult<ChatSessionDetail>>
     getSession: (sessionId: string) => Promise<IpcResult<ChatSessionDetail>>
     sendMessage: (sessionId: string, text: string) => Promise<IpcResult<void>>
     cancelTurn: (sessionId: string) => Promise<IpcResult<void>>
@@ -1434,6 +2112,10 @@ export interface PlacewrightApi {
     setSessionPinned: (
       sessionId: string,
       pinned: boolean
+    ) => Promise<IpcResult<ChatSessionSummary>>
+    setPermissionMode: (
+      sessionId: string,
+      mode: ChatPermissionMode
     ) => Promise<IpcResult<ChatSessionSummary>>
     exportSession: (sessionId: string) => Promise<IpcResult<ChatExportResult>>
     listPermissionAudit: (
@@ -1506,6 +2188,130 @@ export interface PlacewrightApi {
     unwatch: () => Promise<IpcResult<void>>
     onUpdated: (listener: (event: SceneUpdatedEvent) => void) => () => void
   }
+  assets: {
+    list: (projectId: string) => Promise<IpcResult<ProjectAssetSummary[]>>
+    get: (projectId: string, assetId: string) => Promise<IpcResult<ProjectAssetDetail>>
+    readBinary: (
+      projectId: string,
+      assetId: string,
+      variant?: 'model' | 'source' | 'lod1' | 'lod2'
+    ) => Promise<IpcResult<AssetBinaryPayload>>
+    pickImportFile: () => Promise<IpcResult<string | null>>
+    importFile: (
+      projectId: string,
+      filePath: string,
+      profile?: RobloxAssetProfile
+    ) => Promise<IpcResult<ProjectAssetDetail>>
+    importBuffer: (
+      input: AssetImportBufferInput
+    ) => Promise<IpcResult<ProjectAssetDetail>>
+    templates: () => Promise<IpcResult<AssetTemplateSummary[]>>
+    createFromTemplate: (
+      projectId: string,
+      templateId: string,
+      name?: string
+    ) => Promise<IpcResult<ProjectAssetDetail>>
+    generate: (request: AssetGenerateRequest) => Promise<IpcResult<ProjectAssetDetail>>
+    cancelGenerate: (jobId?: string) => Promise<IpcResult<void>>
+    refine: (request: AssetRefineRequest) => Promise<IpcResult<ProjectAssetDetail>>
+    restoreRevision: (
+      projectId: string,
+      assetId: string,
+      revisionId: string
+    ) => Promise<IpcResult<ProjectAssetDetail>>
+    updateParams: (
+      projectId: string,
+      assetId: string,
+      paramValues: ProceduralParamValues
+    ) => Promise<IpcResult<ProjectAssetDetail>>
+    updateCode: (
+      projectId: string,
+      assetId: string,
+      code: string
+    ) => Promise<IpcResult<ProjectAssetDetail>>
+    applyEdits: (
+      projectId: string,
+      assetId: string,
+      editParams: AssetEditParams
+    ) => Promise<IpcResult<ProjectAssetDetail>>
+    autoFix: (projectId: string, assetId: string) => Promise<IpcResult<ProjectAssetDetail>>
+    resetEdits: (
+      projectId: string,
+      assetId: string
+    ) => Promise<IpcResult<ProjectAssetDetail>>
+    updateMeta: (
+      projectId: string,
+      assetId: string,
+      patch: AssetMetaUpdateInput
+    ) => Promise<IpcResult<ProjectAssetDetail>>
+    saveThumbnail: (
+      projectId: string,
+      assetId: string,
+      dataUrl: string
+    ) => Promise<IpcResult<ProjectAssetDetail>>
+    delete: (projectId: string, assetId: string) => Promise<IpcResult<void>>
+    exportGlb: (
+      projectId: string,
+      assetId: string
+    ) => Promise<IpcResult<AssetExportResult>>
+    exportObj: (
+      projectId: string,
+      assetId: string
+    ) => Promise<IpcResult<AssetExportResult>>
+    exportPbrPack: (
+      projectId: string,
+      assetId: string
+    ) => Promise<IpcResult<AssetExportResult>>
+    reveal: (projectId: string, assetId: string) => Promise<IpcResult<void>>
+    syncCatalog: (projectId: string) => Promise<IpcResult<AssetCatalogSyncResult>>
+    uploadRoblox: (
+      projectId: string,
+      assetId: string
+    ) => Promise<IpcResult<AssetUploadResult>>
+    uploadRouteStatus: (
+      projectId: string,
+      assetId?: string
+    ) => Promise<IpcResult<AssetUploadRouteStatus>>
+    requestStudioUploadPerms: (
+      projectId: string,
+      studioId: string
+    ) => Promise<IpcResult<StudioPermissionRequestResult>>
+    cancelUpload: (jobId?: string) => Promise<IpcResult<void>>
+    onUploadEvent: (listener: (event: AssetUploadEvent) => void) => () => void
+    studioInsertCapabilities: (
+      projectId: string
+    ) => Promise<IpcResult<StudioAssetInsertCapabilities>>
+    insertIntoStudio: (
+      request: StudioInsertAssetRequest
+    ) => Promise<IpcResult<StudioInsertAssetResult>>
+    generateLods: (
+      projectId: string,
+      assetId: string
+    ) => Promise<IpcResult<AssetLodReport>>
+    exportLodPack: (
+      projectId: string,
+      assetId: string
+    ) => Promise<IpcResult<AssetExportResult>>
+    splitPart: (
+      projectId: string,
+      assetId: string,
+      partName: string
+    ) => Promise<IpcResult<AssetSplitResult>>
+    splitAllParts: (
+      projectId: string,
+      assetId: string
+    ) => Promise<IpcResult<AssetSplitResult>>
+    exportSplitParts: (
+      projectId: string,
+      assetId: string
+    ) => Promise<IpcResult<AssetExportResult>>
+    projectBudget: (
+      projectId: string
+    ) => Promise<IpcResult<ProjectAssetBudgetSummary>>
+    onGenerationEvent: (
+      listener: (event: AssetGenerationEvent) => void
+    ) => () => void
+  }
 }
 
 export const IPC_CHANNELS = {
@@ -1524,6 +2330,13 @@ export const IPC_CHANNELS = {
   settingsPickAgentOverride: 'settings:pick-agent-override',
   settingsSetDesktopNotifications: 'settings:set-desktop-notifications',
   settingsSetAutoCheckUpdates: 'settings:set-auto-check-updates',
+  settingsSetAppPreferences: 'settings:set-app-preferences',
+  settingsSetDefaultAgentModel: 'settings:set-default-agent-model',
+  settingsSetDefaultAgentEffort: 'settings:set-default-agent-effort',
+  settingsSetDefaultAgentPermission: 'settings:set-default-agent-permission',
+  settingsSetFeatureAgent: 'settings:set-feature-agent',
+  settingsGetRobloxOpenCloud: 'settings:get-roblox-open-cloud',
+  settingsSetRobloxOpenCloud: 'settings:set-roblox-open-cloud',
   updaterGetStatus: 'updater:get-status',
   updaterCheck: 'updater:check',
   updaterDownload: 'updater:download',
@@ -1531,6 +2344,9 @@ export const IPC_CHANNELS = {
   updaterStatusChanged: 'updater:status-changed',
   agentList: 'agent:list',
   agentProbe: 'agent:probe',
+  agentListModels: 'agent:list-models',
+  agentAddCustom: 'agent:add-custom',
+  agentRemoveCustom: 'agent:remove-custom',
   mcpList: 'mcp:list',
   mcpCreate: 'mcp:create',
   mcpUpdate: 'mcp:update',
@@ -1605,6 +2421,7 @@ export const IPC_CHANNELS = {
   chatGetGuidance: 'chat:get-guidance',
   chatRenameSession: 'chat:rename-session',
   chatSetSessionPinned: 'chat:set-session-pinned',
+  chatSetPermissionMode: 'chat:set-permission-mode',
   chatExportSession: 'chat:export-session',
   chatListPermissionAudit: 'chat:list-permission-audit',
   chatSetConfigOption: 'chat:set-config-option',
@@ -1639,5 +2456,44 @@ export const IPC_CHANNELS = {
   sceneDismissReload: 'scene:dismiss-reload',
   sceneWatch: 'scene:watch',
   sceneUnwatch: 'scene:unwatch',
-  sceneUpdated: 'scene:updated'
+  sceneUpdated: 'scene:updated',
+  assetsList: 'assets:list',
+  assetsGet: 'assets:get',
+  assetsReadBinary: 'assets:read-binary',
+  assetsPickImportFile: 'assets:pick-import-file',
+  assetsImportFile: 'assets:import-file',
+  assetsImportBuffer: 'assets:import-buffer',
+  assetsTemplates: 'assets:templates',
+  assetsCreateFromTemplate: 'assets:create-from-template',
+  assetsGenerate: 'assets:generate',
+  assetsCancelGenerate: 'assets:cancel-generate',
+  assetsRefine: 'assets:refine',
+  assetsRestoreRevision: 'assets:restore-revision',
+  assetsUpdateParams: 'assets:update-params',
+  assetsUpdateCode: 'assets:update-code',
+  assetsApplyEdits: 'assets:apply-edits',
+  assetsAutoFix: 'assets:auto-fix',
+  assetsResetEdits: 'assets:reset-edits',
+  assetsUpdateMeta: 'assets:update-meta',
+  assetsSaveThumbnail: 'assets:save-thumbnail',
+  assetsDelete: 'assets:delete',
+  assetsExportGlb: 'assets:export-glb',
+  assetsExportObj: 'assets:export-obj',
+  assetsExportPbrPack: 'assets:export-pbr-pack',
+  assetsReveal: 'assets:reveal',
+  assetsSyncCatalog: 'assets:sync-catalog',
+  assetsGenerationEvent: 'assets:generation-event',
+  assetsUploadRoblox: 'assets:upload-roblox',
+  assetsUploadRouteStatus: 'assets:upload-route-status',
+  assetsRequestStudioUploadPerms: 'assets:request-studio-upload-perms',
+  assetsCancelUpload: 'assets:cancel-upload',
+  assetsUploadEvent: 'assets:upload-event',
+  assetsStudioInsertCapabilities: 'assets:studio-insert-capabilities',
+  assetsInsertIntoStudio: 'assets:insert-into-studio',
+  assetsGenerateLods: 'assets:generate-lods',
+  assetsExportLodPack: 'assets:export-lod-pack',
+  assetsSplitPart: 'assets:split-part',
+  assetsSplitAllParts: 'assets:split-all-parts',
+  assetsExportSplitParts: 'assets:export-split-parts',
+  assetsProjectBudget: 'assets:project-budget'
 } as const

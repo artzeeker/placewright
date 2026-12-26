@@ -527,7 +527,9 @@ export class ProjectEnvironmentService {
           )
         case 'lune':
           return Boolean(
-            facts.rokitPins.lune || facts.manifest?.toolchain.tools.lune
+            projectIsRoblox ||
+              facts.rokitPins.lune ||
+              facts.manifest?.toolchain.tools.lune
           )
         case 'git':
           return true

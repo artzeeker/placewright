@@ -1,8 +1,10 @@
 import type { DatabaseSync } from 'node:sqlite'
-import type {
-  ChangesPart,
-  PermissionAuditEntry,
-  TimelinePart
+import {
+  isChatPermissionMode,
+  type ChangesPart,
+  type ChatPermissionMode,
+  type PermissionAuditEntry,
+  type TimelinePart
 } from '@shared/contracts'
 
 export interface StoredChatSession {
@@ -14,6 +16,9 @@ export interface StoredChatSession {
   createdAt: string
   updatedAt: string
   pinned: boolean
+  permissionMode?: ChatPermissionMode
+  modelId?: string | null
+  effort?: string | null
 }
 
 export interface ProjectChangeRecord {
@@ -31,6 +36,9 @@ interface ChatSessionRow {
   created_at: string
   updated_at: string
   pinned: number
+  permission_mode?: string | null
+  model_id?: string | null
+  effort?: string | null
 }
 
 interface PermissionAuditRow {
@@ -66,7 +74,12 @@ function fromSessionRow(row: ChatSessionRow): StoredChatSession {
     acpSessionId: row.acp_session_id,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
-    pinned: Number(row.pinned) === 1
+    pinned: Number(row.pinned) === 1,
+    permissionMode: isChatPermissionMode(row.permission_mode)
+      ? row.permission_mode
+      : 'ask',
+    modelId: typeof row.model_id === 'string' && row.model_id.trim() ? row.model_id.trim() : null,
+    effort: typeof row.effort === 'string' && row.effort.trim() ? row.effort.trim() : null
   }
 }
 
@@ -93,7 +106,7 @@ export class ChatRepository {
     const rows = projectId
       ? (this.db
           .prepare(
-            `SELECT id, project_id, title, agent_id, acp_session_id, created_at, updated_at, pinned
+            `SELECT id, project_id, title, agent_id, acp_session_id, created_at, updated_at, pinned, permission_mode, model_id, effort
              FROM chat_sessions
              WHERE project_id = ?
              ORDER BY pinned DESC, updated_at DESC, created_at DESC`
@@ -101,7 +114,7 @@ export class ChatRepository {
           .all(projectId) as unknown as ChatSessionRow[])
       : (this.db
           .prepare(
-            `SELECT id, project_id, title, agent_id, acp_session_id, created_at, updated_at, pinned
+            `SELECT id, project_id, title, agent_id, acp_session_id, created_at, updated_at, pinned, permission_mode, model_id, effort
              FROM chat_sessions
              ORDER BY pinned DESC, updated_at DESC, created_at DESC`
           )
@@ -113,7 +126,7 @@ export class ChatRepository {
   findSession(id: string): StoredChatSession | null {
     const row = this.db
       .prepare(
-        `SELECT id, project_id, title, agent_id, acp_session_id, created_at, updated_at, pinned
+        `SELECT id, project_id, title, agent_id, acp_session_id, created_at, updated_at, pinned, permission_mode, model_id, effort
          FROM chat_sessions WHERE id = ?`
       )
       .get(id) as unknown as ChatSessionRow | undefined
@@ -122,11 +135,22 @@ export class ChatRepository {
   }
 
   insertSession(record: StoredChatSession): StoredChatSession {
+    const permissionMode: ChatPermissionMode = isChatPermissionMode(record.permissionMode)
+      ? record.permissionMode
+      : 'ask'
+    const modelId =
+      typeof record.modelId === 'string' && record.modelId.trim()
+        ? record.modelId.trim()
+        : null
+    const effort =
+      typeof record.effort === 'string' && record.effort.trim()
+        ? record.effort.trim()
+        : null
     this.db
       .prepare(
         `INSERT INTO chat_sessions
-           (id, project_id, title, agent_id, acp_session_id, created_at, updated_at, pinned)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+           (id, project_id, title, agent_id, acp_session_id, created_at, updated_at, pinned, permission_mode, model_id, effort)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         record.id,
@@ -136,9 +160,12 @@ export class ChatRepository {
         record.acpSessionId,
         record.createdAt,
         record.updatedAt,
-        record.pinned ? 1 : 0
+        record.pinned ? 1 : 0,
+        permissionMode,
+        modelId,
+        effort
       )
-    return record
+    return { ...record, permissionMode, modelId, effort }
   }
 
   updateTitle(id: string, title: string, updatedAt: string): void {
@@ -163,6 +190,26 @@ export class ChatRepository {
     this.db
       .prepare('UPDATE chat_sessions SET pinned = ? WHERE id = ?')
       .run(pinned ? 1 : 0, id)
+  }
+
+  updateSessionPermissionMode(id: string, permissionMode: ChatPermissionMode): void {
+    this.db
+      .prepare('UPDATE chat_sessions SET permission_mode = ? WHERE id = ?')
+      .run(permissionMode, id)
+  }
+
+  updateSessionModelId(id: string, modelId: string | null): void {
+    const cleaned = typeof modelId === 'string' && modelId.trim() ? modelId.trim() : null
+    this.db
+      .prepare('UPDATE chat_sessions SET model_id = ? WHERE id = ?')
+      .run(cleaned, id)
+  }
+
+  updateSessionEffort(id: string, effort: string | null): void {
+    const cleaned = typeof effort === 'string' && effort.trim() ? effort.trim() : null
+    this.db
+      .prepare('UPDATE chat_sessions SET effort = ? WHERE id = ?')
+      .run(cleaned, id)
   }
 
   insertPermissionAudit(entry: PermissionAuditEntry): void {

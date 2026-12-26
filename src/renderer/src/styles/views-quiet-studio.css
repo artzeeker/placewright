@@ -1662,3 +1662,22 @@
 .settings-view .quiet-switch__input:disabled + .quiet-switch__track {
   opacity: 0.55;
 }
+
+/* ---------- App Settings & Density Modes ---------- */
+
+:root[data-density='compact'] .view {
+  padding: 16px 20px;
+}
+
+:root[data-density='compact'] .settings-grid {
+  gap: 12px;
+}
+
+:root[data-density='compact'] .settings-card {
+  padding: 14px 16px;
+}
+
+:root[data-density='compact'] .nav__item {
+  padding-top: 6px;
+  padding-bottom: 6px;
+}

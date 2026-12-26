@@ -2,7 +2,15 @@ import type { AgentDetection } from '@shared/contracts'
 import { Icon } from './Icon'
 import { agentStatusLabel, agentStatusTone } from '../lib/format'
 
-export type View = 'projects' | 'code' | 'git' | 'chat' | 'studio' | 'settings'
+export type View =
+  | 'projects'
+  | 'code'
+  | 'git'
+  | 'chat'
+  | 'assets'
+  | 'studio'
+  | 'settings'
+  | 'app-settings'
 
 export function Sidebar({
   view,
@@ -120,6 +128,17 @@ export function Sidebar({
         </button>
         <button
           type="button"
+          className={`nav__item ${view === 'assets' ? 'is-active' : ''}`}
+          aria-label="Assets"
+          title="3D Asset Forge"
+          aria-current={view === 'assets' ? 'page' : undefined}
+          onClick={() => onNavigate('assets')}
+        >
+          <Icon name="cube" size={18} />
+          <span className="nav__label">Assets</span>
+        </button>
+        <button
+          type="button"
           className={`nav__item ${view === 'studio' ? 'is-active' : ''}`}
           aria-label="Studio"
           title="Studio"
@@ -144,8 +163,19 @@ export function Sidebar({
           aria-current={view === 'settings' ? 'page' : undefined}
           onClick={() => onNavigate('settings')}
         >
-          <Icon name="settings" size={18} />
+          <Icon name="cpu" size={18} />
           <span className="nav__label">Agent &amp; Settings</span>
+        </button>
+        <button
+          type="button"
+          className={`nav__item ${view === 'app-settings' ? 'is-active' : ''}`}
+          aria-label="App Settings"
+          title="App Settings"
+          aria-current={view === 'app-settings' ? 'page' : undefined}
+          onClick={() => onNavigate('app-settings')}
+        >
+          <Icon name="settings" size={18} />
+          <span className="nav__label">App Settings</span>
         </button>
       </nav>
 

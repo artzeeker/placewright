@@ -145,7 +145,20 @@ function createServices() {
     },
     activeProjectId: '',
     desktopNotifications: true,
-    autoCheckUpdates: true
+    autoCheckUpdates: true,
+    defaultPermissionMode: 'ask',
+    uiDensity: 'comfortable',
+    editorFontSize: 13,
+    startupView: 'projects',
+    customAgents: [],
+    defaultModelByAgent: {},
+    defaultEffortByAgent: {},
+    defaultPermissionByAgent: {},
+    featureAgents: {
+      chat: { agentId: null, modelId: null },
+      assets: { agentId: null, modelId: null },
+      git: { agentId: null, modelId: null }
+    }
   }
 
   const services = {
@@ -949,7 +962,20 @@ describe('registerIpcHandlers', () => {
         },
         activeProjectId: '',
         desktopNotifications: false,
-        autoCheckUpdates: true
+        autoCheckUpdates: true,
+        defaultPermissionMode: 'ask',
+        uiDensity: 'comfortable',
+        editorFontSize: 13,
+        startupView: 'projects',
+        customAgents: [],
+        defaultModelByAgent: {},
+        defaultEffortByAgent: {},
+        defaultPermissionByAgent: {},
+        featureAgents: {
+          chat: { agentId: null, modelId: null },
+          assets: { agentId: null, modelId: null },
+          git: { agentId: null, modelId: null }
+        }
       }
       services.settingsService.setDesktopNotifications.mockReturnValue(updated)
 
@@ -979,7 +1005,20 @@ describe('registerIpcHandlers', () => {
         },
         activeProjectId: '',
         desktopNotifications: true,
-        autoCheckUpdates: false
+        autoCheckUpdates: false,
+        defaultPermissionMode: 'ask',
+        uiDensity: 'comfortable',
+        editorFontSize: 13,
+        startupView: 'projects',
+        customAgents: [],
+        defaultModelByAgent: {},
+        defaultEffortByAgent: {},
+        defaultPermissionByAgent: {},
+        featureAgents: {
+          chat: { agentId: null, modelId: null },
+          assets: { agentId: null, modelId: null },
+          git: { agentId: null, modelId: null }
+        }
       }
       services.settingsService.setAutoCheckUpdates.mockReturnValue(updated)
 
@@ -1681,7 +1720,20 @@ describe('registerIpcHandlers', () => {
         },
         activeProjectId: '',
         desktopNotifications: true,
-        autoCheckUpdates: true
+        autoCheckUpdates: true,
+        defaultPermissionMode: 'ask',
+        uiDensity: 'comfortable',
+        editorFontSize: 13,
+        startupView: 'projects',
+        customAgents: [],
+        defaultModelByAgent: {},
+        defaultEffortByAgent: {},
+        defaultPermissionByAgent: {},
+        featureAgents: {
+          chat: { agentId: null, modelId: null },
+          assets: { agentId: null, modelId: null },
+          git: { agentId: null, modelId: null }
+        }
       }
       services.settingsService.setAgentOverridePath.mockReturnValue(settings)
       services.settingsService.setActiveAgentId.mockReturnValue(settings)
@@ -1932,6 +1984,104 @@ describe('registerIpcHandlers', () => {
         else process.env.PLACEWRIGHT_SKIP_ONBOARDING = prevSkip
         rmSync(setupTemp, { recursive: true, force: true })
       }
+    })
+  })
+
+  describe('3D Asset Forge IPC handlers', () => {
+    it('validates asset payloads and blocks mutating asset channels during shutdown', async () => {
+      const assetsService = {
+        list: vi.fn(async () => []),
+        listTemplates: vi.fn(() => []),
+        importBuffer: vi.fn(async () => ({})),
+        generate: vi.fn(async () => ({})),
+        delete: vi.fn(async () => undefined)
+      }
+      let shuttingDown = false
+      const customServices = createServices()
+      Object.assign(customServices, {
+        assetsService: assetsService as unknown as IpcServices['assetsService'],
+        isShuttingDown: () => shuttingDown
+      })
+      electronMock.handlers.clear()
+      registerIpcHandlers(customServices as unknown as IpcServices)
+
+      const badList = await invoke(IPC_CHANNELS.assetsList, '')
+      expect(badList.ok).toBe(false)
+
+      const badBuffer = await invoke(IPC_CHANNELS.assetsImportBuffer, {
+        projectId: 'project-1',
+        fileName: 'model.glb',
+        bytes: 'not-a-buffer'
+      })
+      expect(badBuffer.ok).toBe(false)
+
+      const badGen = await invoke(IPC_CHANNELS.assetsGenerate, 'invalid')
+      expect(badGen.ok).toBe(false)
+
+      const okList = await invoke(IPC_CHANNELS.assetsList, 'project-1')
+      expect(okList.ok).toBe(true)
+
+      shuttingDown = true
+      const blockedDelete = await invoke(IPC_CHANNELS.assetsDelete, 'project-1', 'asset-1')
+      expect(blockedDelete).toEqual({ ok: false, error: SHUTTING_DOWN_ERROR })
+      expect(assetsService.delete).not.toHaveBeenCalled()
+    })
+
+    it('validates Phase A4 Open Cloud, upload, insert, LOD, split, and budget IPC handlers', async () => {
+      const robloxUploadService = {
+        getConfigStatus: vi.fn(() => ({
+          configured: false,
+          encryptionAvailable: true,
+          hasApiKey: false,
+          maskedKeyHint: null,
+          creatorType: 'user',
+          creatorId: ''
+        })),
+        updateConfig: vi.fn(() => ({
+          configured: true,
+          encryptionAvailable: true,
+          hasApiKey: true,
+          maskedKeyHint: '••••9999',
+          creatorType: 'user',
+          creatorId: '42'
+        }))
+      }
+      const assetsService = {
+        uploadToRoblox: vi.fn(async () => ({})),
+        insertIntoStudio: vi.fn(async () => ({})),
+        generateLods: vi.fn(async () => ({})),
+        getProjectBudget: vi.fn(async () => ({ totalAssets: 0 }))
+      }
+      let shuttingDown = false
+      const customServices = createServices()
+      Object.assign(customServices, {
+        assetsService: assetsService as unknown as IpcServices['assetsService'],
+        robloxUploadService:
+          robloxUploadService as unknown as IpcServices['robloxUploadService'],
+        isShuttingDown: () => shuttingDown
+      })
+      electronMock.handlers.clear()
+      registerIpcHandlers(customServices as unknown as IpcServices)
+
+      const ocGet = await invoke(IPC_CHANNELS.settingsGetRobloxOpenCloud)
+      expect(ocGet.ok).toBe(true)
+
+      const ocBad = await invoke(IPC_CHANNELS.settingsSetRobloxOpenCloud, 'bad')
+      expect(ocBad.ok).toBe(false)
+
+      const insertBad = await invoke(IPC_CHANNELS.assetsInsertIntoStudio, {
+        projectId: 'p1',
+        assetId: 'a1'
+      })
+      expect(insertBad.ok).toBe(false)
+
+      const budgetOk = await invoke(IPC_CHANNELS.assetsProjectBudget, 'project-1')
+      expect(budgetOk.ok).toBe(true)
+
+      shuttingDown = true
+      const blockedUpload = await invoke(IPC_CHANNELS.assetsUploadRoblox, 'p1', 'a1')
+      expect(blockedUpload).toEqual({ ok: false, error: SHUTTING_DOWN_ERROR })
+      expect(assetsService.uploadToRoblox).not.toHaveBeenCalled()
     })
   })
 })
