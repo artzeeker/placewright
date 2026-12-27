@@ -118,20 +118,38 @@ function findDefaultInstall(env: NodeJS.ProcessEnv, platform: NodeJS.Platform): 
     return null
   }
 
+  const userProfile = getEnv(env, 'USERPROFILE') ?? getEnv(env, 'HOME')
   const localAppData =
     getEnv(env, 'LOCALAPPDATA') ??
-    (getEnv(env, 'USERPROFILE')
-      ? path.join(getEnv(env, 'USERPROFILE') as string, 'AppData', 'Local')
-      : undefined)
+    (userProfile ? path.join(userProfile, 'AppData', 'Local') : undefined)
+  const appData =
+    getEnv(env, 'APPDATA') ??
+    (userProfile ? path.join(userProfile, 'AppData', 'Roaming') : undefined)
 
-  if (!localAppData) {
-    return null
+  const dirs: string[] = []
+  if (localAppData) {
+    dirs.push(
+      path.join(localAppData, 'omp'),
+      path.join(localAppData, 'pnpm', 'bin')
+    )
+  }
+  if (appData) {
+    dirs.push(path.join(appData, 'npm'))
+  }
+  if (userProfile) {
+    dirs.push(
+      path.join(userProfile, '.bun', 'bin'),
+      path.join(userProfile, '.local', 'bin')
+    )
   }
 
-  const installDir = path.join(localAppData, 'omp')
-  return firstExisting(
-    WINDOWS_LAUNCHER_NAMES.map((name) => path.join(installDir, name))
-  )
+  const candidates: string[] = []
+  for (const dir of dirs) {
+    for (const name of WINDOWS_LAUNCHER_NAMES) {
+      candidates.push(path.join(dir, name))
+    }
+  }
+  return firstExisting(candidates)
 }
 
 function sanitizedProbeEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {

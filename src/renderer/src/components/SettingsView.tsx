@@ -1491,9 +1491,9 @@ export function SettingsView({
               >
                 <Icon name="arrowDown" size={15} />
                 {busyAction === 'update-download'
-                  ? 'Starting…'
-                  : `Download${
-                      updateStatus?.availableVersion ? ` v${updateStatus.availableVersion}` : ''
+                  ? 'Updating…'
+                  : `Update${
+                      updateStatus?.availableVersion ? ` to v${updateStatus.availableVersion}` : ' now'
                     }`}
               </button>
             ) : null}
@@ -1505,7 +1505,7 @@ export function SettingsView({
                 onClick={() => onInstallUpdate?.()}
               >
                 <Icon name="check" size={15} />
-                Restart &amp; install
+                {busyAction === 'update-install' ? 'Installing…' : 'Restart & install'}
               </button>
             ) : null}
           </div>

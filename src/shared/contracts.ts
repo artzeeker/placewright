@@ -1,15 +1,13 @@
 export const AGENT_IDS = {
   deepseekHarness: 'deepseek-harness',
   omp: 'omp',
+  antigravity: 'antigravity',
   claudeAcp: 'claude-acp',
   codexAcp: 'codex-acp',
-  gemini: 'gemini',
   opencode: 'opencode',
-  goose: 'goose',
-  kiro: 'kiro',
-  copilot: 'copilot',
-  qwen: 'qwen',
-  auggie: 'auggie',
+  piAcp: 'pi-acp',
+  grok: 'grok',
+  gemini: 'gemini',
   directApi: 'builtin:direct-api'
 } as const
 
@@ -31,6 +29,10 @@ export const AGENT_PROVIDER_INFO: Record<
     name: 'omp',
     description: 'Oh My Pi coding agent · ACP server over stdio'
   },
+  [AGENT_IDS.antigravity]: {
+    name: 'Antigravity',
+    description: 'Google Antigravity CLI (agy) · native ACP server'
+  },
   [AGENT_IDS.claudeAcp]: {
     name: 'Claude Code (ACP)',
     description: 'Claude Code driven via ACP adapter over stdio'
@@ -39,33 +41,21 @@ export const AGENT_PROVIDER_INFO: Record<
     name: 'OpenAI Codex (ACP)',
     description: 'OpenAI Codex CLI driven via codex-acp adapter'
   },
+  [AGENT_IDS.opencode]: {
+    name: 'OpenCode',
+    description: 'OpenCode (v1/v2) terminal coding agent · native ACP server'
+  },
+  [AGENT_IDS.piAcp]: {
+    name: 'Pi (ACP)',
+    description: 'Pi coding agent driven via pi-acp adapter over stdio'
+  },
+  [AGENT_IDS.grok]: {
+    name: 'Grok Build',
+    description: 'xAI Grok CLI · native ACP server (grok agent stdio)'
+  },
   [AGENT_IDS.gemini]: {
     name: 'Gemini CLI',
     description: 'Google Gemini CLI · native ACP mode (--acp)'
-  },
-  [AGENT_IDS.opencode]: {
-    name: 'OpenCode',
-    description: 'OpenCode terminal coding agent · native ACP server'
-  },
-  [AGENT_IDS.goose]: {
-    name: 'Goose',
-    description: 'Block Goose coding agent · native ACP mode'
-  },
-  [AGENT_IDS.kiro]: {
-    name: 'Kiro CLI',
-    description: 'AWS Kiro CLI coding agent · native ACP mode'
-  },
-  [AGENT_IDS.copilot]: {
-    name: 'GitHub Copilot CLI',
-    description: 'GitHub Copilot CLI · native ACP mode (--acp)'
-  },
-  [AGENT_IDS.qwen]: {
-    name: 'Qwen Code',
-    description: 'Qwen Code CLI · native ACP mode (--acp)'
-  },
-  [AGENT_IDS.auggie]: {
-    name: 'Augment (Auggie)',
-    description: 'Augment Auggie CLI · native ACP mode (--acp)'
   },
   [AGENT_IDS.directApi]: {
     name: 'Built-in API Agent',

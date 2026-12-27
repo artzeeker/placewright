@@ -96,19 +96,33 @@ export function getCommonCliSearchDirs(
       dirs.push(path.join(appData, 'npm'))
     }
     if (localAppData) {
-      dirs.push(path.join(localAppData, 'Microsoft', 'WinGet', 'Links'))
+      dirs.push(
+        path.join(localAppData, 'agy', 'bin'),
+        path.join(localAppData, 'omp'),
+        path.join(localAppData, 'pnpm', 'bin'),
+        path.join(localAppData, 'pnpm'),
+        path.join(localAppData, 'Yarn', 'bin'),
+        path.join(localAppData, 'Microsoft', 'WinGet', 'Links')
+      )
     }
     if (userProfile) {
       dirs.push(
+        path.join(userProfile, '.grok', 'bin'),
+        path.join(userProfile, '.opencode', 'bin'),
         path.join(userProfile, '.local', 'bin'),
+        path.join(userProfile, '.local', 'share', 'mise', 'shims'),
         path.join(userProfile, '.bun', 'bin'),
         path.join(userProfile, '.cargo', 'bin'),
-        path.join(userProfile, '.volta', 'bin')
+        path.join(userProfile, '.volta', 'bin'),
+        path.join(userProfile, 'scoop', 'shims')
       )
     }
   } else if (userProfile) {
     dirs.push(
+      path.join(userProfile, '.opencode', 'bin'),
+      path.join(userProfile, '.grok', 'bin'),
       path.join(userProfile, '.local', 'bin'),
+      path.join(userProfile, '.local', 'share', 'mise', 'shims'),
       path.join(userProfile, '.bun', 'bin'),
       path.join(userProfile, '.cargo', 'bin'),
       path.join(userProfile, '.volta', 'bin'),
@@ -169,7 +183,7 @@ export async function probeCliVersion(
   shimRejectPattern: RegExp = SHIM_MISSING_PATTERN
 ): Promise<{ ok: boolean; version: string | null; shimMissing?: boolean }> {
   const result = await captureCommand(launcherPath, versionArgs, {
-    timeoutMs: 6000,
+    timeoutMs: 10_000,
     env: sanitizedProbeEnv(env)
   })
   const combined = `${result.stdout}\n${result.stderr}`
@@ -179,10 +193,15 @@ export async function probeCliVersion(
   if (result.error || result.code !== 0) {
     return { ok: false, version: null, shimMissing: false }
   }
-  const firstLine = result.stdout
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .find((line) => line.length > 0)
+  const firstLine =
+    result.stdout
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .find((line) => line.length > 0) ??
+    result.stderr
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .find((line) => line.length > 0)
   return { ok: true, version: firstLine ? firstLine.slice(0, 80) : null }
 }
 

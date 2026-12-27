@@ -34,17 +34,10 @@ export const INSTALLABLE_AGENTS: InstallableAgentSpec[] = [
   },
   {
     id: AGENT_IDS.opencode,
-    name: 'OpenCode',
-    description: 'OpenCode terminal coding agent with native ACP server',
+    name: 'OpenCode (v2)',
+    description: 'OpenCode v2 terminal coding agent with native ACP server',
     method: 'npm',
-    packageName: 'opencode-ai'
-  },
-  {
-    id: AGENT_IDS.gemini,
-    name: 'Gemini CLI',
-    description: 'Google Gemini CLI with native ACP mode (--acp)',
-    method: 'npm',
-    packageName: '@google/gemini-cli'
+    packageName: '@opencode/cli'
   },
   {
     id: AGENT_IDS.claudeAcp,
@@ -61,11 +54,25 @@ export const INSTALLABLE_AGENTS: InstallableAgentSpec[] = [
     packageName: '@zed-industries/codex-acp'
   },
   {
-    id: AGENT_IDS.goose,
-    name: 'Goose',
-    description: 'Block Goose autonomous coding agent (via winget)',
+    id: AGENT_IDS.piAcp,
+    name: 'Pi (ACP)',
+    description: 'Pi coding agent driven via pi-acp adapter over stdio',
+    method: 'npm',
+    packageName: '@earendil-works/pi-coding-agent pi-acp'
+  },
+  {
+    id: AGENT_IDS.grok,
+    name: 'Grok Build',
+    description: 'xAI Grok CLI with native ACP server (via winget)',
     method: 'winget',
-    packageName: 'Block.Goose'
+    packageName: 'xAI.GrokBuild'
+  },
+  {
+    id: AGENT_IDS.gemini,
+    name: 'Gemini CLI',
+    description: 'Google Gemini CLI with native ACP mode (--acp)',
+    method: 'npm',
+    packageName: '@google/gemini-cli'
   }
 ]
 
@@ -138,9 +145,10 @@ export class AgentInstallerService {
     if (spec.method === 'npm') {
       const npmPath = findOnPath(nextEnv, 'npm', this.platform)
       if (!npmPath) return null
+      const packages = spec.packageName.split(/\s+/).filter(Boolean)
       return {
         file: npmPath,
-        args: ['install', '-g', spec.packageName],
+        args: ['install', '-g', ...packages],
         env: nextEnv
       }
     }

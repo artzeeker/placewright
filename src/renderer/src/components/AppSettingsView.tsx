@@ -659,7 +659,8 @@ export function AppSettingsView({
             <div className="notification-toggle-row__text">
               <label htmlFor="app-auto-check-updates-toggle">Automatically check for updates</label>
               <p className="field-hint">
-                Check GitHub Releases shortly after startup. You choose when to download and install.
+                Check GitHub Releases shortly after startup. Clicking Update downloads, installs
+                silently, and restarts automatically.
               </p>
             </div>
             <label className="quiet-switch">
@@ -699,7 +700,7 @@ export function AppSettingsView({
                 disabled={busy}
                 onClick={() => onDownloadUpdate?.()}
               >
-                Download
+                {updateStatus?.phase === 'available' && busy ? 'Updating…' : 'Update now'}
               </button>
             ) : null}
             {updatePhase === 'downloaded' ? (

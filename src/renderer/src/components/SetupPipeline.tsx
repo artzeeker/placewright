@@ -946,9 +946,9 @@ export function SetupPipeline({
                       </StatusPill>
                     </div>
                     <p>
-                      Auto-detects installed ACP agents on your PC (DeepSeek Harness, omp, Claude
-                      Code ACP, Codex ACP, Gemini CLI, OpenCode, Goose, Kiro CLI, Copilot CLI, and
-                      custom launchers).
+                      Auto-detects installed ACP agents on your PC (Antigravity (agy), DeepSeek
+                      Harness, omp, Claude Code ACP, Codex ACP, OpenCode, Pi ACP, Grok, Gemini CLI,
+                      and custom launchers).
                     </p>
                   </div>
                 </div>
@@ -1579,9 +1579,9 @@ export function SetupPipeline({
                     <h2>AI agent (BYO ACP)</h2>
                     <p>
                       Placewright automatically detects ACP-compatible agents installed on your
-                      machine (DeepSeek Harness, omp, Claude Code ACP, Codex ACP, Gemini CLI,
-                      OpenCode, Goose, Kiro CLI, Copilot CLI, Qwen, Auggie, and custom launchers).
-                      Pick your active agent, test the handshake, or skip for now.
+                      machine (Antigravity (agy), DeepSeek Harness, omp, Claude Code ACP, Codex
+                      ACP, OpenCode, Pi ACP, Grok, Gemini CLI, and custom launchers). Pick your
+                      active agent, test the handshake, or skip for now.
                     </p>
                   </div>
                   <button
@@ -1663,8 +1663,8 @@ export function SetupPipeline({
                     <span>
                       No CLI agent installed yet? Open <strong>Agent &amp; Settings</strong> after
                       setup to use the <strong>Built-in API Agent</strong> (just paste an API key)
-                      or install popular agents (omp, OpenCode, Gemini CLI, Claude ACP, Codex ACP,
-                      Goose) in 1 click.
+                      or install popular agents (omp, OpenCode, Claude Code ACP, Codex ACP, Pi ACP,
+                      Grok, Gemini CLI) in 1 click.
                     </span>
                   </div>
 

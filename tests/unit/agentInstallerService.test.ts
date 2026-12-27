@@ -72,11 +72,17 @@ describe('AgentInstallerService', () => {
       ready: true,
       requiresNode: true
     })
-    expect(list.find((a) => a.id === AGENT_IDS.goose)).toMatchObject({
+    expect(list.find((a) => a.id === AGENT_IDS.grok)).toMatchObject({
       method: 'winget',
+      packageName: 'xAI.GrokBuild',
       installed: false,
       ready: false,
       requiresNode: false
+    })
+    expect(list.find((a) => a.id === AGENT_IDS.opencode)).toMatchObject({
+      method: 'npm',
+      packageName: '@opencode/cli',
+      requiresNode: true
     })
   })
 
@@ -89,10 +95,19 @@ describe('AgentInstallerService', () => {
     const ompCmd = service.buildInstallCommand(ompSpec)
     expect(ompCmd?.args).toEqual(['install', '-g', '@oh-my-pi/pi-coding-agent'])
 
-    const gooseSpec = INSTALLABLE_AGENTS.find((a) => a.id === AGENT_IDS.goose)!
-    const gooseCmd = service.buildInstallCommand(gooseSpec)
-    expect(gooseCmd?.args).toContain('Block.Goose')
-    expect(gooseCmd?.args).toContain('winget')
+    const piSpec = INSTALLABLE_AGENTS.find((a) => a.id === AGENT_IDS.piAcp)!
+    const piCmd = service.buildInstallCommand(piSpec)
+    expect(piCmd?.args).toEqual([
+      'install',
+      '-g',
+      '@earendil-works/pi-coding-agent',
+      'pi-acp'
+    ])
+
+    const grokSpec = INSTALLABLE_AGENTS.find((a) => a.id === AGENT_IDS.grok)!
+    const grokCmd = service.buildInstallCommand(grokSpec)
+    expect(grokCmd?.args).toContain('xAI.GrokBuild')
+    expect(grokCmd?.args).toContain('winget')
   })
 
   it('returns a clear error when npm and winget are both missing', async () => {

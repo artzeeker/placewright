@@ -139,9 +139,13 @@ describe('AgentService', () => {
           fs.chmodSync(p, 0o755)
         }
       }
+      mkScript('agy', '1.6.4', 0)
+      mkScript('grok', 'grok 0.5.0', 0)
+      mkScript('opencode', 'opencode 2.0.0', 0)
+      mkScript('pi-acp', 'pi-acp 0.3.0', 0)
       mkScript('gemini', 'gemini-cli 1.5.0', 0)
       mkScript('customtool-acp', 'customtool-acp 0.2.0', 0)
-      mkScript('copilot', 'GitHub Copilot CLI was not found. Run copilot in a terminal to install it.', 1)
+      mkScript('claude-acp', 'CLI was not found. Run it in a terminal to install.', 1)
 
       const service = new AgentService({
         env: {
@@ -156,11 +160,54 @@ describe('AgentService', () => {
       })
 
       const detected = await service.detectAll({})
+      expect(
+        detected.find((a) => a.id === AGENT_IDS.antigravity && a.status === 'ready')
+      ).toMatchObject({ acpArgs: ['acp'], version: '1.6.4' })
+      expect(
+        detected.find((a) => a.id === AGENT_IDS.grok && a.status === 'ready')
+      ).toMatchObject({ acpArgs: ['agent', 'stdio'] })
+      expect(detected.some((a) => a.id === AGENT_IDS.opencode && a.status === 'ready')).toBe(true)
+      expect(detected.some((a) => a.id === AGENT_IDS.piAcp && a.status === 'ready')).toBe(true)
       expect(detected.some((a) => a.id === AGENT_IDS.gemini && a.status === 'ready')).toBe(true)
       expect(
         detected.some((a) => a.id === 'discovered:customtool-acp' && a.discovered === true && a.status === 'ready')
       ).toBe(true)
-      expect(detected.some((a) => a.id === AGENT_IDS.copilot)).toBe(false)
+      expect(detected.some((a) => a.id === AGENT_IDS.claudeAcp)).toBe(false)
+    } finally {
+      fs.rmSync(tempDir, { recursive: true, force: true })
+    }
+  })
+
+  it('detects omp installed in %APPDATA%\\npm when PATH is empty', async () => {
+    const fs = await import('node:fs')
+    const os = await import('node:os')
+    const path = await import('node:path')
+    const { OmpDetector } = await import('../../src/main/agents/ompDetector')
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'placewright-omp-npm-'))
+    try {
+      const npmDir = path.join(tempDir, 'roaming', 'npm')
+      fs.mkdirSync(npmDir, { recursive: true })
+      const ompPath = path.join(npmDir, 'omp.cmd')
+      fs.writeFileSync(ompPath, '@echo off\r\necho omp/1.9.0\r\n')
+
+      const detector = new OmpDetector({
+        platform: 'win32',
+        env: {
+          PATH: '',
+          USERPROFILE: tempDir,
+          APPDATA: path.join(tempDir, 'roaming'),
+          LOCALAPPDATA: path.join(tempDir, 'local')
+        },
+        versionProbe: async () => 'omp/1.9.0'
+      })
+      const result = await detector.detect('')
+      expect(result).toMatchObject({
+        id: AGENT_IDS.omp,
+        status: 'ready',
+        source: 'default',
+        commandPath: path.resolve(ompPath),
+        version: '1.9.0'
+      })
     } finally {
       fs.rmSync(tempDir, { recursive: true, force: true })
     }

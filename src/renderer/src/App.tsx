@@ -110,6 +110,7 @@ export default function App() {
   }>({ projectId: '', cache: null })
   const overrideDraftsRef = useRef<Partial<Record<AgentId, string>>>({})
   const allowUnloadRef = useRef(false)
+  const autoInstallAfterDownloadRef = useRef(false)
   const activeProjectIdRef = useRef(activeProjectId)
   activeProjectIdRef.current = activeProjectId
   const pendingRequestRef = useRef(0)
@@ -229,6 +230,24 @@ export default function App() {
       setUpdateStatus(next)
       if (next.phase === 'downloaded') {
         setDismissedUpdateVersion(null)
+        if (autoInstallAfterDownloadRef.current) {
+          autoInstallAfterDownloadRef.current = false
+          setBusyAction('update-install')
+          void window.placewright.updater
+            .install()
+            .then((result) => {
+              if (!result.ok) {
+                setError(result.error)
+                setBusyAction(null)
+              }
+            })
+            .catch((caught) => {
+              setError(toMessage(caught))
+              setBusyAction(null)
+            })
+        }
+      } else if (next.phase === 'error') {
+        autoInstallAfterDownloadRef.current = false
       }
     })
   }, [])
@@ -824,15 +843,40 @@ export default function App() {
     if (busyAction) {
       return
     }
+    if (codeDirty) {
+      const confirmed = await confirm({
+        title: 'Discard unsaved changes and update?',
+        message: 'You have unsaved changes in the code editor.',
+        detail:
+          'Placewright will download the update, install it automatically, and restart, discarding those edits.',
+        confirmLabel: 'Discard & update',
+        cancelLabel: 'Cancel',
+        tone: 'danger'
+      })
+      if (!confirmed) {
+        return
+      }
+      setCodeDirty(false)
+    }
+    autoInstallAfterDownloadRef.current = true
     setError(null)
     setBusyAction('update-download')
     try {
       const status = unwrap(await window.placewright.updater.download())
       setUpdateStatus(status)
+      if (status.phase === 'downloaded' && autoInstallAfterDownloadRef.current) {
+        autoInstallAfterDownloadRef.current = false
+        setBusyAction('update-install')
+        unwrap(await window.placewright.updater.install())
+      } else if (status.phase === 'error') {
+        autoInstallAfterDownloadRef.current = false
+      }
     } catch (caught) {
+      autoInstallAfterDownloadRef.current = false
       setError(toMessage(caught))
-    } finally {
       setBusyAction(null)
+    } finally {
+      setBusyAction((current) => (current === 'update-install' ? current : null))
     }
   }
 
@@ -1212,6 +1256,8 @@ export default function App() {
                     />
                   </span>
                 </>
+              ) : busyAction === 'update-install' ? (
+                <span>Installing update and restarting…</span>
               ) : (
                 <span>
                   Placewright{' '}
@@ -1233,7 +1279,7 @@ export default function App() {
                     disabled={busyAction !== null}
                     onClick={() => void handleDownloadUpdate()}
                   >
-                    Download
+                    {busyAction === 'update-download' ? 'Updating…' : 'Update now'}
                   </button>
                   <button
                     type="button"
@@ -1245,7 +1291,7 @@ export default function App() {
                     Dismiss
                   </button>
                 </>
-              ) : updateStatus.phase === 'downloaded' ? (
+              ) : updateStatus.phase === 'downloaded' && busyAction !== 'update-install' ? (
                 <>
                   <button
                     type="button"

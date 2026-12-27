@@ -197,7 +197,7 @@ describe('AutoUpdateService', () => {
 
     await service.installUpdate()
     expect(order).toEqual(['onBeforeInstall', 'quitAndInstall'])
-    expect(driver.installCalls).toEqual([{ isSilent: false, isForceRunAfter: true }])
+    expect(driver.installCalls).toEqual([{ isSilent: true, isForceRunAfter: true }])
     service.shutdown()
   })
 

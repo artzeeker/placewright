@@ -448,7 +448,8 @@ export class AutoUpdateService {
     if (this.options.onBeforeInstall) {
       await this.options.onBeforeInstall()
     }
-    driver.quitAndInstall(false, true)
+    // Silent install skips the NSIS Next/Install/Finish wizard and force-relaunches after updating.
+    driver.quitAndInstall(true, true)
   }
 
   shutdown(): void {

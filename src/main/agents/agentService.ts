@@ -1,3 +1,4 @@
+import path from 'node:path'
 import {
   AGENT_IDS,
   AGENT_PROVIDER_INFO,
@@ -29,9 +30,36 @@ interface ExtraBuiltInSpec {
   binaryNames: { win32: string[]; posix: string[] }
   acpArgs: string[]
   authenticateMethodId?: string | null
+  defaultPaths?: (env: NodeJS.ProcessEnv, platform: NodeJS.Platform) => string[]
+}
+
+function getEnvValue(env: NodeJS.ProcessEnv, name: string): string | undefined {
+  if (env[name] !== undefined) return env[name]
+  const lower = name.toLowerCase()
+  for (const [key, value] of Object.entries(env)) {
+    if (key.toLowerCase() === lower) return value
+  }
+  return undefined
 }
 
 const EXTRA_BUILTIN_SPECS: ExtraBuiltInSpec[] = [
+  {
+    id: AGENT_IDS.antigravity,
+    binaryNames: {
+      win32: ['agy.exe', 'agy.cmd', 'agy.bat'],
+      posix: ['agy']
+    },
+    acpArgs: ['acp'],
+    defaultPaths: (env, platform) => {
+      if (platform !== 'win32') return []
+      const localAppData =
+        getEnvValue(env, 'LOCALAPPDATA') ??
+        (getEnvValue(env, 'USERPROFILE')
+          ? path.join(getEnvValue(env, 'USERPROFILE') as string, 'AppData', 'Local')
+          : undefined)
+      return localAppData ? [path.join(localAppData, 'agy', 'bin', 'agy.exe')] : []
+    }
+  },
   {
     id: AGENT_IDS.claudeAcp,
     binaryNames: {
@@ -56,58 +84,48 @@ const EXTRA_BUILTIN_SPECS: ExtraBuiltInSpec[] = [
     acpArgs: []
   },
   {
-    id: AGENT_IDS.gemini,
-    binaryNames: {
-      win32: ['gemini.exe', 'gemini.cmd', 'gemini.bat'],
-      posix: ['gemini']
-    },
-    acpArgs: ['--acp']
-  },
-  {
     id: AGENT_IDS.opencode,
     binaryNames: {
       win32: ['opencode.exe', 'opencode.cmd', 'opencode.bat'],
       posix: ['opencode']
     },
-    acpArgs: ['acp']
+    acpArgs: ['acp'],
+    defaultPaths: (env, platform) => {
+      const home = getEnvValue(env, 'USERPROFILE') ?? getEnvValue(env, 'HOME')
+      if (!home) return []
+      return platform === 'win32'
+        ? [path.join(home, '.opencode', 'bin', 'opencode.exe')]
+        : [path.join(home, '.opencode', 'bin', 'opencode')]
+    }
   },
   {
-    id: AGENT_IDS.goose,
+    id: AGENT_IDS.piAcp,
     binaryNames: {
-      win32: ['goose.exe', 'goose.cmd'],
-      posix: ['goose']
+      win32: ['pi-acp.exe', 'pi-acp.cmd', 'pi-acp.bat'],
+      posix: ['pi-acp']
     },
-    acpArgs: ['acp']
+    acpArgs: []
   },
   {
-    id: AGENT_IDS.kiro,
+    id: AGENT_IDS.grok,
     binaryNames: {
-      win32: ['kiro-cli.exe', 'kiro-cli.cmd'],
-      posix: ['kiro-cli']
+      win32: ['grok.exe', 'grok.cmd', 'grok.bat'],
+      posix: ['grok']
     },
-    acpArgs: ['acp']
+    acpArgs: ['agent', 'stdio'],
+    defaultPaths: (env, platform) => {
+      const home = getEnvValue(env, 'USERPROFILE') ?? getEnvValue(env, 'HOME')
+      if (!home) return []
+      return platform === 'win32'
+        ? [path.join(home, '.grok', 'bin', 'grok.exe')]
+        : [path.join(home, '.grok', 'bin', 'grok')]
+    }
   },
   {
-    id: AGENT_IDS.copilot,
+    id: AGENT_IDS.gemini,
     binaryNames: {
-      win32: ['copilot.exe', 'copilot.cmd'],
-      posix: ['copilot']
-    },
-    acpArgs: ['--acp']
-  },
-  {
-    id: AGENT_IDS.qwen,
-    binaryNames: {
-      win32: ['qwen.exe', 'qwen.cmd', 'qwen.bat'],
-      posix: ['qwen']
-    },
-    acpArgs: ['--acp']
-  },
-  {
-    id: AGENT_IDS.auggie,
-    binaryNames: {
-      win32: ['auggie.exe', 'auggie.cmd', 'auggie.bat'],
-      posix: ['auggie']
+      win32: ['gemini.exe', 'gemini.cmd', 'gemini.bat'],
+      posix: ['gemini']
     },
     acpArgs: ['--acp']
   }
@@ -116,17 +134,15 @@ const EXTRA_BUILTIN_SPECS: ExtraBuiltInSpec[] = [
 const KNOWN_BINARY_STEMS: ReadonlySet<string> = new Set([
   'dsh',
   'omp',
+  'agy',
   'claude-agent-acp',
   'claude-code-acp',
   'claude-acp',
   'codex-acp',
-  'gemini',
   'opencode',
-  'goose',
-  'kiro-cli',
-  'copilot',
-  'qwen',
-  'auggie'
+  'pi-acp',
+  'grok',
+  'gemini'
 ])
 
 export const AGENT_PROVIDERS: Record<string, AgentProviderDefinition> = {
@@ -226,6 +242,7 @@ export class AgentService {
             description: info?.description ?? 'ACP agent installed on your PC',
             binaryNames: spec.binaryNames,
             acpArgs: spec.acpArgs,
+            defaultPaths: spec.defaultPaths,
             env: this.env,
             platform: this.platform
           })
@@ -413,6 +430,7 @@ export class AgentService {
           !this.autoDiscoveryEnabled ||
           baselineIds.has(id) ||
           detection.status === 'ready' ||
+          detection.status === 'error' ||
           hasOverride ||
           id === activeAgentId
         if (shouldInclude) {
