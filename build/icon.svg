@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" role="img" aria-label="Roblue">
+  <defs>
+    <clipPath id="master-square">
+      <rect
+        x="164.00"
+        y="164.00"
+        width="696.00"
+        height="696.00"
+        rx="112.00"
+        ry="112.00"
+        transform="rotate(15.00 512.00 512.00)"
+      />
+    </clipPath>
+
+    <path id="white-r-mass" d="M 436.11,408.84 A 20.00,20.00 0 0 1 460.61,394.70 L 651.84,445.94 A 68.00,68.00 0 0 0 711.35,433.81 A 272.00,272.00 0 0 1 1071.33,455.67 L 1080,455.67 L 1080,1080 L 607.00,1080 L 607.00,693.16 A 68.00,68.00 0 0 0 556.60,627.48 L 408.84,587.89 A 20.00,20.00 0 0 1 394.70,563.39 Z" />
+
+    <mask id="blue-gap-mask" maskUnits="userSpaceOnUse" x="0" y="0" width="1024" height="1024">
+      <rect x="0" y="0" width="1024" height="1024" fill="#FFFFFF" />
+      <use
+        href="#white-r-mass"
+        fill="#000000"
+        stroke="#000000"
+        stroke-width="96.00"
+        stroke-linejoin="round"
+        stroke-linecap="round"
+      />
+    </mask>
+
+    <mask id="white-r-mask" maskUnits="userSpaceOnUse" x="0" y="0" width="1024" height="1024">
+      <rect x="0" y="0" width="1024" height="1024" fill="#FFFFFF" />
+      <path d="M 879.00,556.00 A 92.00,92.00 0 0 0 787.00,648.00 L 787.00,1080 L 1080,1080 L 1080,556.00 Z" fill="#000000" />
+    </mask>
+  </defs>
+
+  <!-- Outer rounded-square icon background (#000000) -->
+  <rect x="0" y="0" width="1024" height="1024" rx="228.00" ry="228.00" fill="#000000" />
+
+  <!-- Everything strictly clipped inside the 15-deg master rounded square -->
+  <g clip-path="url(#master-square)">
+    <!-- Blue tilted rounded square (#3661FF) with uniform 48px black gap -->
+    <g mask="url(#blue-gap-mask)">
+      <rect x="0" y="0" width="1024" height="1024" fill="#3661FF" />
+    </g>
+
+    <!-- White stylized r glyph (#FFFFFF) with concentric circular armpit and 0-deg vertical stem -->
+    <g mask="url(#white-r-mask)">
+      <use href="#white-r-mass" fill="#FFFFFF" />
+    </g>
+  </g>
+</svg>
