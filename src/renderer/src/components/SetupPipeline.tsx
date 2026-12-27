@@ -793,7 +793,7 @@ export function SetupPipeline({
       <header className="setup-pipeline__topbar">
         <div className="setup-pipeline__brand">
           <div className="setup-pipeline__brand-mark" aria-hidden="true">
-            <Icon name="brandMark" size={16} />
+            <img src="./icon.png" alt="" className="setup-pipeline__brand-img" />
           </div>
           <div>
             <h1>Roblue Setup Pipeline</h1>

@@ -418,7 +418,7 @@ export function TopTabBar({
         {showStarterChrome ? (
           <>
             <span className="top-tabbar__brand-mark" aria-hidden="true">
-              <Icon name="brandMark" size={14} />
+              <img src="./icon.png" alt="" className="top-tabbar__brand-img" />
             </span>
             <span className="top-tabbar__brand-name">Roblue</span>
             {view === 'settings' ? (
@@ -436,7 +436,7 @@ export function TopTabBar({
         ) : (
           <>
             <span className="top-tabbar__brand-mark" aria-hidden="true">
-              <Icon name="brandMark" size={14} />
+              <img src="./icon.png" alt="" className="top-tabbar__brand-img" />
             </span>
             <div className="project-switcher" ref={switcherRef}>
               <button
