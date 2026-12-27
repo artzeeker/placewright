@@ -107,7 +107,7 @@ describe('MachineEnvironmentService & detectRojoPlugin', () => {
   let env: NodeJS.ProcessEnv
 
   beforeEach(() => {
-    tempRoot = mkdtempSync(path.join(os.tmpdir(), 'placewright-machine-env-'))
+    tempRoot = mkdtempSync(path.join(os.tmpdir(), 'roblue-machine-env-'))
     localAppData = path.join(tempRoot, 'localappdata')
     homeDir = path.join(tempRoot, 'home')
     managedDir = path.join(tempRoot, 'managed')
@@ -125,8 +125,8 @@ describe('MachineEnvironmentService & detectRojoPlugin', () => {
       ProgramFiles: path.join(tempRoot, 'empty-program-files'),
       'ProgramFiles(x86)': path.join(tempRoot, 'empty-program-files-x86'),
       ROKIT_HOME: rokitHome,
-      PLACEWRIGHT_MANAGED_TOOLS_DIR: managedDir,
-      PLACEWRIGHT_ROBLOX_DIR: robloxDir,
+      ROBLUE_MANAGED_TOOLS_DIR: managedDir,
+      ROBLUE_ROBLOX_DIR: robloxDir,
       SystemRoot: process.env.SystemRoot ?? 'C:\\Windows'
     }
   })

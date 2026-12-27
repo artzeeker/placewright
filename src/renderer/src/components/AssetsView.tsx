@@ -230,12 +230,12 @@ export function AssetsView({
 
   // Subscribe to AI generation & Open Cloud upload events
   useEffect(() => {
-    const unsubGen = window.placewright.assets.onGenerationEvent((event) => {
+    const unsubGen = window.roblue.assets.onGenerationEvent((event) => {
       if (event.projectId === projectIdRef.current) {
         setGenEvent(event)
       }
     })
-    const unsubUp = window.placewright.assets.onUploadEvent((event) => {
+    const unsubUp = window.roblue.assets.onUploadEvent((event) => {
       if (event.projectId === projectIdRef.current) {
         setUploadEvent(event)
       }
@@ -249,7 +249,7 @@ export function AssetsView({
   const refreshUploadRoute = useCallback(async (pid: string, assetId?: string): Promise<void> => {
     if (!pid) return
     try {
-      const res = await window.placewright.assets.uploadRouteStatus(pid, assetId)
+      const res = await window.roblue.assets.uploadRouteStatus(pid, assetId)
       if (res.ok && projectIdRef.current === pid) setUploadRoute(res.value)
     } catch {
       // Ignore transient status fetch failure.
@@ -259,7 +259,7 @@ export function AssetsView({
   const refreshStudioCaps = useCallback(async (pid: string): Promise<void> => {
     if (!pid) return
     try {
-      const res = await window.placewright.assets.studioInsertCapabilities(pid)
+      const res = await window.roblue.assets.studioInsertCapabilities(pid)
       if (res.ok && projectIdRef.current === pid) {
         setStudioCaps(res.value)
         setSelectedStudioId((prev) =>
@@ -295,7 +295,7 @@ export function AssetsView({
   // Load templates once
   useEffect(() => {
     let cancelled = false
-    void window.placewright.assets.templates().then((res) => {
+    void window.roblue.assets.templates().then((res) => {
       if (!cancelled && res.ok) setTemplates(res.value)
     })
     return () => {
@@ -308,7 +308,7 @@ export function AssetsView({
       setAssets([])
       return []
     }
-    const res = await window.placewright.assets.list(pid)
+    const res = await window.roblue.assets.list(pid)
     if (!res.ok) throw new Error(res.error)
     if (projectIdRef.current === pid) {
       setAssets(res.value)
@@ -319,8 +319,8 @@ export function AssetsView({
   const loadAssetDetail = useCallback(
     async (pid: string, assetId: string, captureMissingThumb = false): Promise<void> => {
       const [detailRes, modelRes] = await Promise.all([
-        window.placewright.assets.get(pid, assetId),
-        window.placewright.assets.readBinary(pid, assetId, 'model')
+        window.roblue.assets.get(pid, assetId),
+        window.roblue.assets.readBinary(pid, assetId, 'model')
       ])
       if (projectIdRef.current !== pid) return
       if (!detailRes.ok) throw new Error(detailRes.error)
@@ -340,7 +340,7 @@ export function AssetsView({
       setLodBytesMap({})
 
       if (nextDetail.hasSourceBackup) {
-        void window.placewright.assets.readBinary(pid, assetId, 'source').then((sr) => {
+        void window.roblue.assets.readBinary(pid, assetId, 'source').then((sr) => {
           if (sr.ok && projectIdRef.current === pid) {
             setSourceBytes(sr.value.bytes)
           }
@@ -351,7 +351,7 @@ export function AssetsView({
         window.setTimeout(() => {
           const snap = viewportRef.current?.captureThumbnail()
           if (snap) {
-            void window.placewright.assets.saveThumbnail(pid, assetId, snap).then((saved) => {
+            void window.roblue.assets.saveThumbnail(pid, assetId, snap).then((saved) => {
               if (saved.ok && projectIdRef.current === pid) {
                 setDetail(saved.value)
                 void loadAssets(pid)
@@ -438,7 +438,7 @@ export function AssetsView({
     setNotice(null)
     setBusy('template')
     try {
-      const res = await window.placewright.assets.createFromTemplate(projectId, templateId)
+      const res = await window.roblue.assets.createFromTemplate(projectId, templateId)
       if (!res.ok) throw new Error(res.error)
       await finishNewAsset(
         res.value,
@@ -457,7 +457,7 @@ export function AssetsView({
     setError(null)
     setNotice(null)
     try {
-      const pickRes = await window.placewright.assets.pickImportFile()
+      const pickRes = await window.roblue.assets.pickImportFile()
       if (!pickRes.ok) throw new Error(pickRes.error)
       const filePath = pickRes.value
       if (!filePath) return
@@ -465,7 +465,7 @@ export function AssetsView({
       if (filePath.toLowerCase().endsWith('.fbx')) {
         throw new Error('For .fbx files, drag and drop the file directly onto the Assets viewport.')
       }
-      const res = await window.placewright.assets.importFile(projectId, filePath, genProfile)
+      const res = await window.roblue.assets.importFile(projectId, filePath, genProfile)
       if (!res.ok) throw new Error(res.error)
       await finishNewAsset(
         res.value,
@@ -499,7 +499,7 @@ export function AssetsView({
         bytes = await convertFbxBufferToGlb(buffer)
         fileName = file.name.replace(/\.fbx$/i, '.glb')
       }
-      const res = await window.placewright.assets.importBuffer({
+      const res = await window.roblue.assets.importBuffer({
         projectId,
         fileName,
         bytes,
@@ -526,7 +526,7 @@ export function AssetsView({
     setBusy('generate')
     try {
       const hNum = Number(genHeight)
-      const res = await window.placewright.assets.generate({
+      const res = await window.roblue.assets.generate({
         projectId,
         prompt: prompt.trim(),
         style: genStyle,
@@ -552,7 +552,7 @@ export function AssetsView({
   }
 
   const handleCancelGenerate = async (): Promise<void> => {
-    await window.placewright.assets.cancelGenerate(genEvent?.jobId).catch(() => undefined)
+    await window.roblue.assets.cancelGenerate(genEvent?.jobId).catch(() => undefined)
   }
 
   const handleRefine = async (instructionOverride?: string): Promise<void> => {
@@ -563,7 +563,7 @@ export function AssetsView({
     setBusy('refine')
     setTab('session')
     try {
-      const res = await window.placewright.assets.refine({
+      const res = await window.roblue.assets.refine({
         projectId,
         assetId: detail.id,
         instruction,
@@ -589,7 +589,7 @@ export function AssetsView({
     setNotice(null)
     setBusy('restore')
     try {
-      const res = await window.placewright.assets.restoreRevision(
+      const res = await window.roblue.assets.restoreRevision(
         projectId,
         detail.id,
         revisionId
@@ -612,11 +612,11 @@ export function AssetsView({
       if (!projectIdRef.current) return
       const pid = projectIdRef.current
       try {
-        const res = await window.placewright.assets.updateParams(pid, assetId, nextValues)
+        const res = await window.roblue.assets.updateParams(pid, assetId, nextValues)
         if (!res.ok) throw new Error(res.error)
         if (projectIdRef.current === pid) {
           setDetail(res.value)
-          const bin = await window.placewright.assets.readBinary(pid, assetId, 'model')
+          const bin = await window.roblue.assets.readBinary(pid, assetId, 'model')
           if (bin.ok && projectIdRef.current === pid) {
             setModelBytes(bin.value.bytes)
           }
@@ -653,7 +653,7 @@ export function AssetsView({
     setError(null)
     setBusy('code')
     try {
-      const res = await window.placewright.assets.updateCode(projectId, detail.id, codeDraft)
+      const res = await window.roblue.assets.updateCode(projectId, detail.id, codeDraft)
       if (!res.ok) throw new Error(res.error)
       setCodeModalOpen(false)
       await loadAssets(projectId)
@@ -674,7 +674,7 @@ export function AssetsView({
     try {
       setEditHistory((h) => [...h.slice(-19), detail.editParams])
       setEditFuture([])
-      const res = await window.placewright.assets.applyEdits(projectId, detail.id, nextParams)
+      const res = await window.roblue.assets.applyEdits(projectId, detail.id, nextParams)
       if (!res.ok) throw new Error(res.error)
       await loadAssets(projectId)
       await loadAssetDetail(projectId, detail.id)
@@ -694,7 +694,7 @@ export function AssetsView({
     try {
       setEditHistory((h) => [...h.slice(-19), detail.editParams])
       setEditFuture([])
-      const res = await window.placewright.assets.autoFix(projectId, detail.id)
+      const res = await window.roblue.assets.autoFix(projectId, detail.id)
       if (!res.ok) throw new Error(res.error)
       await loadAssets(projectId)
       await loadAssetDetail(projectId, detail.id)
@@ -713,7 +713,7 @@ export function AssetsView({
     setEditFuture((f) => [detail.editParams, ...f])
     setBusy('edit')
     try {
-      const res = await window.placewright.assets.applyEdits(projectId, detail.id, prev)
+      const res = await window.roblue.assets.applyEdits(projectId, detail.id, prev)
       if (!res.ok) throw new Error(res.error)
       await loadAssets(projectId)
       await loadAssetDetail(projectId, detail.id)
@@ -731,7 +731,7 @@ export function AssetsView({
     setEditHistory((h) => [...h, detail.editParams])
     setBusy('edit')
     try {
-      const res = await window.placewright.assets.applyEdits(projectId, detail.id, next)
+      const res = await window.roblue.assets.applyEdits(projectId, detail.id, next)
       if (!res.ok) throw new Error(res.error)
       await loadAssets(projectId)
       await loadAssetDetail(projectId, detail.id)
@@ -746,7 +746,7 @@ export function AssetsView({
     if (!projectId || !detail || busy) return
     setBusy('edit')
     try {
-      const res = await window.placewright.assets.resetEdits(projectId, detail.id)
+      const res = await window.roblue.assets.resetEdits(projectId, detail.id)
       if (!res.ok) throw new Error(res.error)
       setEditHistory([])
       setEditFuture([])
@@ -769,11 +769,11 @@ export function AssetsView({
     void applyEditsWithHistory(next, `Updated visibility for ${partName}.`)
   }
 
-  const handleMetaUpdate = async (patch: Parameters<typeof window.placewright.assets.updateMeta>[2]): Promise<void> => {
+  const handleMetaUpdate = async (patch: Parameters<typeof window.roblue.assets.updateMeta>[2]): Promise<void> => {
     if (!projectId || !detail) return
     setError(null)
     try {
-      const res = await window.placewright.assets.updateMeta(projectId, detail.id, patch)
+      const res = await window.roblue.assets.updateMeta(projectId, detail.id, patch)
       if (!res.ok) throw new Error(res.error)
       setDetail(res.value)
       setRobloxIdDraft(res.value.robloxAssetId ?? '')
@@ -790,7 +790,7 @@ export function AssetsView({
       setError('Could not capture viewport thumbnail.')
       return
     }
-    const res = await window.placewright.assets.saveThumbnail(projectId, detail.id, dataUrl)
+    const res = await window.roblue.assets.saveThumbnail(projectId, detail.id, dataUrl)
     if (!res.ok) {
       setError(res.error)
       return
@@ -809,7 +809,7 @@ export function AssetsView({
     })
     if (!ok || !projectId) return
     try {
-      const res = await window.placewright.assets.delete(projectId, asset.id)
+      const res = await window.roblue.assets.delete(projectId, asset.id)
       if (!res.ok) throw new Error(res.error)
       const list = await loadAssets(projectId)
       if (selectedId === asset.id) {
@@ -835,10 +835,10 @@ export function AssetsView({
     try {
       const res =
         kind === 'glb'
-          ? await window.placewright.assets.exportGlb(projectId, detail.id)
+          ? await window.roblue.assets.exportGlb(projectId, detail.id)
           : kind === 'obj'
-            ? await window.placewright.assets.exportObj(projectId, detail.id)
-            : await window.placewright.assets.exportPbrPack(projectId, detail.id)
+            ? await window.roblue.assets.exportObj(projectId, detail.id)
+            : await window.roblue.assets.exportPbrPack(projectId, detail.id)
       if (!res.ok) throw new Error(res.error)
       if (res.value.message) setNotice(res.value.message)
     } catch (err) {
@@ -852,7 +852,7 @@ export function AssetsView({
     if (!projectId || busy) return
     setBusy('sync')
     try {
-      const res = await window.placewright.assets.syncCatalog(projectId)
+      const res = await window.roblue.assets.syncCatalog(projectId)
       if (!res.ok) throw new Error(res.error)
       setNotice(`Synced src/shared/AssetCatalog.luau (${res.value.assetCount} asset(s)).`)
     } catch (err) {
@@ -880,7 +880,7 @@ export function AssetsView({
     setBudgetOpen(true)
     setError(null)
     try {
-      const res = await window.placewright.assets.projectBudget(projectId)
+      const res = await window.roblue.assets.projectBudget(projectId)
       if (!res.ok) throw new Error(res.error)
       setBudget(res.value)
     } catch (err) {
@@ -894,12 +894,12 @@ export function AssetsView({
     setNotice(null)
     setBusy('lods')
     try {
-      const res = await window.placewright.assets.generateLods(projectId, detail.id)
+      const res = await window.roblue.assets.generateLods(projectId, detail.id)
       if (!res.ok) throw new Error(res.error)
       setLodReport(res.value)
       const [lod1Res, lod2Res] = await Promise.all([
-        window.placewright.assets.readBinary(projectId, detail.id, 'lod1'),
-        window.placewright.assets.readBinary(projectId, detail.id, 'lod2')
+        window.roblue.assets.readBinary(projectId, detail.id, 'lod1'),
+        window.roblue.assets.readBinary(projectId, detail.id, 'lod2')
       ])
       setLodBytesMap({
         ...(lod1Res.ok ? { 1: lod1Res.value.bytes } : {}),
@@ -923,7 +923,7 @@ export function AssetsView({
       return
     }
     if (!lodBytesMap[level]) {
-      const bin = await window.placewright.assets.readBinary(
+      const bin = await window.roblue.assets.readBinary(
         projectId,
         detail.id,
         level === 1 ? 'lod1' : 'lod2'
@@ -943,7 +943,7 @@ export function AssetsView({
     setError(null)
     setBusy('export-lod')
     try {
-      const res = await window.placewright.assets.exportLodPack(projectId, detail.id)
+      const res = await window.roblue.assets.exportLodPack(projectId, detail.id)
       if (!res.ok) throw new Error(res.error)
       if (res.value.message) setNotice(res.value.message)
     } catch (err) {
@@ -958,7 +958,7 @@ export function AssetsView({
     setError(null)
     setBusy('split')
     try {
-      const res = await window.placewright.assets.splitPart(projectId, detail.id, partName)
+      const res = await window.roblue.assets.splitPart(projectId, detail.id, partName)
       if (!res.ok) throw new Error(res.error)
       await loadAssets(projectId)
       setNotice(res.value.message)
@@ -974,7 +974,7 @@ export function AssetsView({
     setError(null)
     setBusy('split')
     try {
-      const res = await window.placewright.assets.splitAllParts(projectId, detail.id)
+      const res = await window.roblue.assets.splitAllParts(projectId, detail.id)
       if (!res.ok) throw new Error(res.error)
       await loadAssets(projectId)
       setNotice(res.value.message)
@@ -990,7 +990,7 @@ export function AssetsView({
     setError(null)
     setBusy('split')
     try {
-      const res = await window.placewright.assets.exportSplitParts(projectId, detail.id)
+      const res = await window.roblue.assets.exportSplitParts(projectId, detail.id)
       if (!res.ok) throw new Error(res.error)
       if (res.value.message) setNotice(res.value.message)
     } catch (err) {
@@ -1008,7 +1008,7 @@ export function AssetsView({
     setUploadEvent(null)
     setBusy('upload')
     try {
-      const res = await window.placewright.assets.uploadRoblox(projectId, aid)
+      const res = await window.roblue.assets.uploadRoblox(projectId, aid)
       if (!res.ok) throw new Error(res.error)
       await loadAssets(projectId)
       if (detail?.id === aid) {
@@ -1031,7 +1031,7 @@ export function AssetsView({
     setBusy('grant-perms')
     setError(null)
     try {
-      const res = await window.placewright.assets.requestStudioUploadPerms(projectId, sid)
+      const res = await window.roblue.assets.requestStudioUploadPerms(projectId, sid)
       if (!res.ok) throw new Error(res.error)
       setNotice(res.value.message)
       await refreshUploadRoute(projectId, detail?.id)
@@ -1061,7 +1061,7 @@ export function AssetsView({
     setNotice(null)
     setBusy('insert')
     try {
-      const res = await window.placewright.assets.insertIntoStudio({
+      const res = await window.roblue.assets.insertIntoStudio({
         projectId,
         assetId: detail.id,
         studioId: targetStudio.id,
@@ -2270,7 +2270,7 @@ export function AssetsView({
                         type="button"
                         className="btn btn--danger btn--sm"
                         onClick={() =>
-                          void window.placewright.assets.cancelUpload(uploadEvent?.jobId)
+                          void window.roblue.assets.cancelUpload(uploadEvent?.jobId)
                         }
                       >
                         Cancel Upload
@@ -2446,7 +2446,7 @@ export function AssetsView({
               <button
                 type="button"
                 className="btn btn--secondary btn--sm"
-                onClick={() => void window.placewright.assets.reveal(projectId, detail.id)}
+                onClick={() => void window.roblue.assets.reveal(projectId, detail.id)}
               >
                 <Icon name="folder" size={14} />
                 Reveal Asset Folder

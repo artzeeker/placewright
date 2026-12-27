@@ -1057,7 +1057,7 @@ export interface RbxSetupManifest {
   }
   createdAt: string
   generator: {
-    name: 'Placewright'
+    name: 'Roblue'
     version: string
   }
   toolchain: RbxSetupToolchain
@@ -1967,7 +1967,7 @@ export interface ProjectAssetBudgetSummary {
   assets: ProjectAssetBudgetEntry[]
 }
 
-export interface PlacewrightApi {
+export interface RoblueApi {
   app: {
     info: () => Promise<IpcResult<AppInfo>>
     setUnsavedChanges: (dirty: boolean) => Promise<IpcResult<void>>

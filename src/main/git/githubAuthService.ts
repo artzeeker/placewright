@@ -48,7 +48,7 @@ export class GitHubAuthService {
       })
     this.oauthBaseUrl = (
       options.oauthBaseUrl ??
-      this.env.PLACEWRIGHT_GITHUB_OAUTH_BASE_URL ??
+      this.env.ROBLUE_GITHUB_OAUTH_BASE_URL ??
       DEFAULT_OAUTH_BASE_URL
     ).replace(/\/+$/, '')
   }
@@ -56,7 +56,7 @@ export class GitHubAuthService {
   getOAuthClientId(): string {
     return (
       this.settingsService.getGitHubOAuthClientId() ||
-      this.env.PLACEWRIGHT_GITHUB_OAUTH_CLIENT_ID?.trim() ||
+      this.env.ROBLUE_GITHUB_OAUTH_CLIENT_ID?.trim() ||
       ''
     )
   }

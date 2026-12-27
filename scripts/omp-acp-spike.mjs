@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Placewright ACP feasibility spike for omp (Oh My Pi).
+ * Roblue ACP feasibility spike for omp (Oh My Pi).
  *
  * Launches the installed omp CLI as `omp acp`, performs ACP initialize,
  * uses omp's local "agent" authentication method when offered, creates a
@@ -33,7 +33,7 @@ function parseArgs(argv) {
     else if (arg === '--timeout') options.timeoutMs = Number(argv[++index] ?? options.timeoutMs)
     else if (arg === '--verbose') options.verbose = true
     else if (arg === '--help' || arg === '-h') {
-      console.log(`Placewright omp ACP spike
+      console.log(`Roblue omp ACP spike
 
 Options:
   --cwd <dir>       Session working directory (default: current directory)
@@ -150,7 +150,7 @@ async function run(options) {
     }
   })
 
-  const app = client({ name: 'Placewright omp spike' })
+  const app = client({ name: 'Roblue omp spike' })
     .onRequest(methods.client.session.requestPermission, async ({ params }) => {
       permissionRequests += 1
       const allow = (params.options ?? []).find(
@@ -194,7 +194,7 @@ async function run(options) {
       {
         protocolVersion: PROTOCOL_VERSION,
         clientCapabilities: {},
-        clientInfo: { name: 'placewright-omp-spike', version: '0.1.0' }
+        clientInfo: { name: 'roblue-omp-spike', version: '0.1.0' }
       },
       requestOptions
     )

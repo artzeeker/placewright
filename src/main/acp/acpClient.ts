@@ -200,7 +200,7 @@ export class AcpClient {
     })
 
     try {
-      const app = client({ name: 'Placewright' })
+      const app = client({ name: 'Roblue' })
         .onRequest(methods.client.session.requestPermission, async ({ params, signal }) => {
           if (this.options.onPermissionRequest) {
             return this.options.onPermissionRequest(params, signal)
@@ -285,8 +285,8 @@ export class AcpClient {
         protocolVersion: PROTOCOL_VERSION,
         clientCapabilities: {},
         clientInfo: {
-          name: this.options.clientName ?? 'placewright',
-          title: 'Placewright',
+          name: this.options.clientName ?? 'roblue',
+          title: 'Roblue',
           version: this.options.appVersion ?? '0.1.0'
         }
       },

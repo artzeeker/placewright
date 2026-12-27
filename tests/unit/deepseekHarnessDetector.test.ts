@@ -13,7 +13,7 @@ describe('DeepSeekHarnessDetector', () => {
   let tempRoot: string
 
   beforeEach(() => {
-    tempRoot = mkdtempSync(path.join(os.tmpdir(), 'placewright-detector-test-'))
+    tempRoot = mkdtempSync(path.join(os.tmpdir(), 'roblue-detector-test-'))
   })
 
   afterEach(() => {

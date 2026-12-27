@@ -1,17 +1,17 @@
-# Placewright
+# Roblue
 
 **English** · [ไทย](./README.th.md)
 
 > **AI-native desktop studio for building Roblox games with AI agents installed on your machine.**
 
-Placewright is a Windows desktop app that brings project scaffolding, an ACP chat client for AI agents already installed on your machine, code review, Git, and Roblox Studio connectivity together in one workspace.
+Roblue is a Windows desktop app that brings project scaffolding, an ACP chat client for AI agents already installed on your machine, code review, Git, and Roblox Studio connectivity together in one workspace.
 
 > [!NOTE]
-> **Status: P0–P6 + Quiet Studio UI + Hardening complete.** Placewright includes: a **Quiet Studio** dark desktop UI with a global Top Control Bar (`Playtest` / `Capture` / `Rojo`), collapsible 56px sidebar rail (`Ctrl+B`), and `Ctrl+K` Command Palette; local project registry with folder relocation and **Clone repo**; selectable installed AI agents (**DeepSeek Harness** and **omp**) with ACP auto-authentication and session resume/reconnect; persistent chat sessions with **search, pin, inline rename, Markdown export, message queue**, streaming Markdown (with copy-code, Retry, Edit & Resend), `@file` autocomplete, Prompt Starters, collapsible **Studio Drawer** (`Send latest error to AI`), editable `AGENTS.md` project guidance, ACP `plan` / token usage / `configOptions` controls, inline permission prompts with SQLite **Permission Audit**, optional **Desktop Notifications**, and per-turn change safety with baseline pruning, conflict protection, and accept/revert; a Luau+Rojo scaffold wizard with versioned `.rbxsetup.json` and pinned Rokit toolchain; a **Code workspace** with lazy-loaded Monaco, a native **Luau Monarch tokenizer**, multi-tab editing, File CRUD, live **File Watcher**, **Quick Open (`Ctrl+P`)**, **Workspace Search (`Ctrl+Shift+F`)**, **StyLua Format**, **Selene Lint**, and side-by-side Review; a **Git & GitHub workspace** with staging/commit/amend, **Stashes**, history graph, working-tree diffs, discard, conflict continue/abort, local Git identity setup, and GitHub CLI publish/custom PR flows; a **Studio cockpit** (36 MB MCP framing, async process management, Rojo server, playtest, console stream, screenshot capture & save); plus ESLint, GitHub Actions CI, and Windows NSIS/portable packaging with custom icons. Remaining live-environment checks: Roblox Studio playtest/console/screenshot with a real open place, live GitHub publish/PR against a test repo, and DeepSeek Harness live prompt once authenticated in that agent. See [docs/PLAN.md](./docs/PLAN.md) and the implementation notes below.
+> **Status: P0–P6 + Quiet Studio UI + Hardening complete.** Roblue includes: a **Quiet Studio** dark desktop UI with a global Top Control Bar (`Playtest` / `Capture` / `Rojo`), collapsible 56px sidebar rail (`Ctrl+B`), and `Ctrl+K` Command Palette; local project registry with folder relocation and **Clone repo**; selectable installed AI agents (**DeepSeek Harness** and **omp**) with ACP auto-authentication and session resume/reconnect; persistent chat sessions with **search, pin, inline rename, Markdown export, message queue**, streaming Markdown (with copy-code, Retry, Edit & Resend), `@file` autocomplete, Prompt Starters, collapsible **Studio Drawer** (`Send latest error to AI`), editable `AGENTS.md` project guidance, ACP `plan` / token usage / `configOptions` controls, inline permission prompts with SQLite **Permission Audit**, optional **Desktop Notifications**, and per-turn change safety with baseline pruning, conflict protection, and accept/revert; a Luau+Rojo scaffold wizard with versioned `.rbxsetup.json` and pinned Rokit toolchain; a **Code workspace** with lazy-loaded Monaco, a native **Luau Monarch tokenizer**, multi-tab editing, File CRUD, live **File Watcher**, **Quick Open (`Ctrl+P`)**, **Workspace Search (`Ctrl+Shift+F`)**, **StyLua Format**, **Selene Lint**, and side-by-side Review; a **Git & GitHub workspace** with staging/commit/amend, **Stashes**, history graph, working-tree diffs, discard, conflict continue/abort, local Git identity setup, and GitHub CLI publish/custom PR flows; a **Studio cockpit** (36 MB MCP framing, async process management, Rojo server, playtest, console stream, screenshot capture & save); plus ESLint, GitHub Actions CI, and Windows NSIS/portable packaging with custom icons. Remaining live-environment checks: Roblox Studio playtest/console/screenshot with a real open place, live GitHub publish/PR against a test repo, and DeepSeek Harness live prompt once authenticated in that agent. See [docs/PLAN.md](./docs/PLAN.md) and the implementation notes below.
 
-## Why Placewright
+## Why Roblue
 
-- **Bring your own AI agent** — chat with an AI agent installed on your machine through the Agent Client Protocol (ACP). Placewright runs no model and stores no model API keys. **DeepSeek Harness** and **omp** are supported as selectable providers; choose the active agent in Agent & Settings or the Chat header.
+- **Bring your own AI agent** — chat with an AI agent installed on your machine through the Agent Client Protocol (ACP). Roblue runs no model and stores no model API keys. **DeepSeek Harness** and **omp** are supported as selectable providers; choose the active agent in Agent & Settings or the Chat header.
 - **Many games, one workspace** — every project is its own folder and Git repository.
 - **Dependencies before features** — every project has a ComfyUI-style environment checklist (Rokit, Rojo, Wally, Selene, StyLua, Lune, Git, GitHub CLI, AI agent, Roblox Studio). Missing tools disable only the features that need them: Format/Lint, Rojo server, GitHub actions, chat, and playtest stay blocked until the environment is ready, and project setup runs `rokit install` plus a Rojo build check in one click.
 - **One-click scaffolding** — Rojo, Rokit, Wally, linting, formatting, and Studio MCP ready from the start.
@@ -33,7 +33,7 @@ Placewright is a Windows desktop app that brings project scaffolding, an ACP cha
 ## How it works
 
 ```text
-Placewright (Electron · ACP client)
+Roblue (Electron · ACP client)
 ├─ ACP chat ────── installed agent (DeepSeek Harness or omp) via ACP over stdio
 │                   └─ agent owns model access, authentication, and credentials
 ├─ Studio MCP ──── official built-in Roblox Studio MCP server (stdio)
@@ -43,7 +43,7 @@ Placewright (Electron · ACP client)
 ```
 
 - **Local-first** — projects and app metadata stay on your machine; model access and credentials stay with your agents. Agents may use cloud or local models.
-- **Placewright is an ACP client, not a model runtime** — it connects to agents already installed on your PC (DeepSeek Harness and omp), without bundling a model or managing provider API keys.
+- **Roblue is an ACP client, not a model runtime** — it connects to agents already installed on your PC (DeepSeek Harness and omp), without bundling a model or managing provider API keys.
 - **Files are the source of truth** — code lives in files and syncs to Studio through Rojo. Studio MCP is used for inspection, playtesting, and asset work.
 - **Windows 10/11** — the app targets Windows desktop first.
 
@@ -61,7 +61,7 @@ The suggested MVP cut was **P0–P3**; P4, P5, and P6 are now also implemented, 
 
 ## Development
 
-Prerequisites: Windows 10/11, Node.js 22.12+ (verified on Node 26 and Electron 45), and npm. DeepSeek Harness and Roblox Studio are separate installations; they are not bundled with Placewright.
+Prerequisites: Windows 10/11, Node.js 22.12+ (verified on Node 26 and Electron 45), and npm. DeepSeek Harness and Roblox Studio are separate installations; they are not bundled with Roblue.
 
 ```powershell
 npm install
@@ -85,4 +85,4 @@ Implementation records: [P0 foundation and spikes](./docs/P0-SPIKES.md) · [P1 A
 
 ## Disclaimer
 
-Placewright is an independent project. It is not affiliated with, endorsed by, or sponsored by Roblox Corporation. ROBLOX and Roblox Studio are trademarks of Roblox Corporation. All other product names are the property of their respective owners.
+Roblue is an independent project. It is not affiliated with, endorsed by, or sponsored by Roblox Corporation. ROBLOX and Roblox Studio are trademarks of Roblox Corporation. All other product names are the property of their respective owners.

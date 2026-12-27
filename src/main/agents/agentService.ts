@@ -331,7 +331,7 @@ export class AgentService {
         version: st?.model ?? null,
         message: st?.ready
           ? null
-          : (st?.message ?? 'Add an API key in Agent & Settings to use Placewright without installing a CLI agent.'),
+          : (st?.message ?? 'Add an API key in Agent & Settings to use Roblue without installing a CLI agent.'),
         checkedAt: new Date().toISOString()
       }
     }

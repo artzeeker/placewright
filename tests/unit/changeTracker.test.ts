@@ -61,7 +61,7 @@ describe('ChangeTracker', () => {
   const cleanupLinks: string[] = []
 
   beforeEach(() => {
-    tempRoot = mkdtempSync(path.join(os.tmpdir(), 'placewright-change-test-'))
+    tempRoot = mkdtempSync(path.join(os.tmpdir(), 'roblue-change-test-'))
     projectDir = path.join(tempRoot, 'project')
     snapshotRoot = path.join(tempRoot, 'change-snapshots')
     mkdirSync(projectDir, { recursive: true })

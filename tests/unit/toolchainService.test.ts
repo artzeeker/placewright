@@ -101,7 +101,7 @@ describe('ToolchainService', () => {
   let manifest: RbxSetupManifest
 
   beforeEach(() => {
-    tempRoot = mkdtempSync(path.join(os.tmpdir(), 'placewright-toolchain-test-'))
+    tempRoot = mkdtempSync(path.join(os.tmpdir(), 'roblue-toolchain-test-'))
     fakeBin = path.join(tempRoot, 'rokit-bin')
     env = {
       PATH: fakeBin,

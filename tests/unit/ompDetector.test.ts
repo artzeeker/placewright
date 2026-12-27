@@ -13,7 +13,7 @@ describe('OmpDetector', () => {
   let tempRoot: string
 
   beforeEach(() => {
-    tempRoot = mkdtempSync(path.join(os.tmpdir(), 'placewright-omp-detector-test-'))
+    tempRoot = mkdtempSync(path.join(os.tmpdir(), 'roblue-omp-detector-test-'))
   })
 
   afterEach(() => {

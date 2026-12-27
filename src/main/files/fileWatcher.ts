@@ -16,7 +16,7 @@ const EXCLUDED_WATCH_DIRECTORIES = new Set([
   '.rokit'
 ])
 
-const TEMP_FILE_PATTERN = /^\.placewright-.*\.tmp$/i
+const TEMP_FILE_PATTERN = /^\.roblue-.*\.tmp$/i
 
 export interface ProjectFileWatcherOptions {
   onChange: (event: FileChangedEvent) => void

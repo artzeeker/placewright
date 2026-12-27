@@ -45,7 +45,7 @@ describe('McpService', () => {
   let studioSnapshot: { info: StudioInstallationInfo; error: string | null }
 
   beforeEach(() => {
-    tempRoot = mkdtempSync(path.join(os.tmpdir(), 'placewright-mcp-test-'))
+    tempRoot = mkdtempSync(path.join(os.tmpdir(), 'roblue-mcp-test-'))
     if (process.platform === 'win32') {
       studioMcpLauncher = path.join(tempRoot, 'fake-studio-mcp.cmd')
       writeFileSync(

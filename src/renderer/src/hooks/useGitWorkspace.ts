@@ -309,7 +309,7 @@ export function useGitWorkspace({
       return
     }
     let cancelled = false
-    void window.placewright.scene
+    void window.roblue.scene
       .status(projectId)
       .then((res) => {
         if (!cancelled && res.ok) {
@@ -317,7 +317,7 @@ export function useGitWorkspace({
         }
       })
       .catch(() => undefined)
-    const unsubscribe = window.placewright.scene.onUpdated((event) => {
+    const unsubscribe = window.roblue.scene.onUpdated((event) => {
       if (event.projectId === projectId && mountedRef.current) {
         setSceneStatus(event.status)
         if (event.reason === 'studio-saved') {
@@ -425,7 +425,7 @@ export function useGitWorkspace({
 
     void (async () => {
       try {
-        const statusRes = await window.placewright.git.status(projectId)
+        const statusRes = await window.roblue.git.status(projectId)
         if (!active()) return
         if (!statusRes.ok) {
           setStatusState(null)
@@ -446,10 +446,10 @@ export function useGitWorkspace({
         }
 
         const [branchesRes, remotesRes, githubRes, stashesRes] = await Promise.all([
-          window.placewright.git.branches(projectId),
-          window.placewright.git.remotes(projectId),
-          window.placewright.git.githubStatus(projectId),
-          window.placewright.git.stashList(projectId)
+          window.roblue.git.branches(projectId),
+          window.roblue.git.remotes(projectId),
+          window.roblue.git.githubStatus(projectId),
+          window.roblue.git.stashList(projectId)
         ])
         if (!active()) return
         const failures: string[] = []
@@ -514,7 +514,7 @@ export function useGitWorkspace({
 
     void (async () => {
       try {
-        const result = await window.placewright.git.history(projectId, limit)
+        const result = await window.roblue.git.history(projectId, limit)
         if (!active()) return
         if (!result.ok) {
           setError((previous) => previous ?? result.error)
@@ -558,7 +558,7 @@ export function useGitWorkspace({
 
     void (async () => {
       try {
-        const result = await window.placewright.git.workingTreeDiff(
+        const result = await window.roblue.git.workingTreeDiff(
           projectId,
           target.path,
           target.staged
@@ -605,7 +605,7 @@ export function useGitWorkspace({
 
     void (async () => {
       try {
-        const result = await window.placewright.git.commitDetail(projectId, selectedCommitHash)
+        const result = await window.roblue.git.commitDetail(projectId, selectedCommitHash)
         if (!active()) return
         if (!result.ok) {
           setCommitDetailError(result.error)
@@ -718,7 +718,7 @@ export function useGitWorkspace({
   async function handleInit(): Promise<void> {
     const pid = projectId
     if (!pid) return
-    const result = await perform('init', () => window.placewright.git.init(pid))
+    const result = await perform('init', () => window.roblue.git.init(pid))
     if (!result?.ok || !isActiveProject(pid)) return
     setStatusState({ projectId: pid, value: result.value })
     setNotice('Git repository initialized.')
@@ -729,7 +729,7 @@ export function useGitWorkspace({
   async function handleStage(paths: string[]): Promise<void> {
     const pid = projectId
     if (!pid || paths.length === 0) return
-    const result = await perform('stage', () => window.placewright.git.stage(pid, paths))
+    const result = await perform('stage', () => window.roblue.git.stage(pid, paths))
     if (!result?.ok || !isActiveProject(pid)) return
     setStatusState({ projectId: pid, value: result.value })
     if (diffTarget && paths.includes(diffTarget.path)) {
@@ -740,7 +740,7 @@ export function useGitWorkspace({
   async function handleUnstage(paths: string[]): Promise<void> {
     const pid = projectId
     if (!pid || paths.length === 0) return
-    const result = await perform('unstage', () => window.placewright.git.unstage(pid, paths))
+    const result = await perform('unstage', () => window.roblue.git.unstage(pid, paths))
     if (!result?.ok || !isActiveProject(pid)) return
     setStatusState({ projectId: pid, value: result.value })
     if (diffTarget && paths.includes(diffTarget.path)) {
@@ -763,7 +763,7 @@ export function useGitWorkspace({
     setSceneBusy(true)
     setActionError(null)
     try {
-      const res = await window.placewright.scene.openInStudio(projectId)
+      const res = await window.roblue.scene.openInStudio(projectId)
       if (!res.ok) {
         setActionError(res.error)
         return
@@ -782,7 +782,7 @@ export function useGitWorkspace({
   async function handleDismissReload(): Promise<void> {
     if (!projectId || sceneBusy) return
     try {
-      const res = await window.placewright.scene.dismissReload(projectId)
+      const res = await window.roblue.scene.dismissReload(projectId)
       if (res.ok && mountedRef.current) {
         setSceneStatus(res.value)
       }
@@ -797,7 +797,7 @@ export function useGitWorkspace({
     const gitAgentId = featureAgentConfig?.agentId ?? (activeAgentId || undefined)
     const gitModelId = featureAgentConfig?.modelId ?? undefined
     const result = await perform('ai-draft', () =>
-      window.placewright.git.aiDraftCommit(pid, {
+      window.roblue.git.aiDraftCommit(pid, {
         stageAllIfUnstaged: true,
         ...(gitAgentId ? { agentId: gitAgentId } : {}),
         ...(gitModelId !== undefined ? { modelId: gitModelId } : {})
@@ -819,7 +819,7 @@ export function useGitWorkspace({
     const gitAgentId = featureAgentConfig?.agentId ?? (activeAgentId || undefined)
     const gitModelId = featureAgentConfig?.modelId ?? undefined
     const draftRes = await perform('ai-draft', () =>
-      window.placewright.git.aiDraftCommit(pid, {
+      window.roblue.git.aiDraftCommit(pid, {
         stageAllIfUnstaged: true,
         ...(gitAgentId ? { agentId: gitAgentId } : {}),
         ...(gitModelId !== undefined ? { modelId: gitModelId } : {})
@@ -841,7 +841,7 @@ export function useGitWorkspace({
     const amend =
       amendLastCommit && currentStatus.hasCommits && currentStatus.conflictedCount === 0
     const commitRes = await perform('commit', () =>
-      window.placewright.git.aiCommit(pid, {
+      window.roblue.git.aiCommit(pid, {
         message: draft.message,
         stageAll: !draft.stagedOnly,
         amend
@@ -872,7 +872,7 @@ export function useGitWorkspace({
     if (!canCommitStatus(currentStatus, amend) || !commitMessage.trim()) return
     const message = commitMessage
     const result = await perform('commit', () =>
-      window.placewright.git.commit(pid, message, amend ? { amend: true } : undefined)
+      window.roblue.git.commit(pid, message, amend ? { amend: true } : undefined)
     )
     if (!result) return
     if (!result.ok) {
@@ -894,7 +894,7 @@ export function useGitWorkspace({
 
   async function refreshStashes(pid: string): Promise<void> {
     try {
-      const result = await window.placewright.git.stashList(pid)
+      const result = await window.roblue.git.stashList(pid)
       if (result.ok && isActiveProject(pid)) {
         setStashesState({ projectId: pid, value: result.value })
       }
@@ -909,7 +909,7 @@ export function useGitWorkspace({
     const message = stashMessage.trim()
     const includeUntracked = stashIncludeUntracked
     const result = await perform('stash-push', () =>
-      window.placewright.git.stashPush(pid, message || undefined, includeUntracked)
+      window.roblue.git.stashPush(pid, message || undefined, includeUntracked)
     )
     if (!result?.ok || !isActiveProject(pid)) return
     setStatusState({ projectId: pid, value: result.value })
@@ -925,7 +925,7 @@ export function useGitWorkspace({
     const pid = projectId
     if (!pid) return
     const result = await perform('stash-pop', () =>
-      window.placewright.git.stashPop(pid, stash.ref)
+      window.roblue.git.stashPop(pid, stash.ref)
     )
     if (!result?.ok || !isActiveProject(pid)) return
     setStatusState({ projectId: pid, value: result.value })
@@ -946,7 +946,7 @@ export function useGitWorkspace({
     })
     if (!confirmed || !isActiveProject(pid)) return
     const result = await perform('stash-drop', () =>
-      window.placewright.git.stashDrop(pid, stash.ref)
+      window.roblue.git.stashDrop(pid, stash.ref)
     )
     if (!result?.ok || !isActiveProject(pid)) return
     setStashesState({ projectId: pid, value: result.value })
@@ -957,7 +957,7 @@ export function useGitWorkspace({
     const pid = projectId
     if (!pid) return false
     const result = await perform('branch-create', () =>
-      window.placewright.git.createBranch(pid, name, switchTo)
+      window.roblue.git.createBranch(pid, name, switchTo)
     )
     if (!result?.ok || !isActiveProject(pid)) return false
     setStatusState({ projectId: pid, value: result.value })
@@ -974,7 +974,7 @@ export function useGitWorkspace({
     const pid = projectId
     if (!pid) return false
     const result = await perform('branch-switch', () =>
-      window.placewright.git.switchBranch(pid, name)
+      window.roblue.git.switchBranch(pid, name)
     )
     if (!result?.ok || !isActiveProject(pid)) return false
     setStatusState({ projectId: pid, value: result.value })
@@ -997,7 +997,7 @@ export function useGitWorkspace({
     })
     if (!confirmed || !isActiveProject(pid)) return
     const result = await perform('branch-delete', () =>
-      window.placewright.git.deleteBranch(pid, name)
+      window.roblue.git.deleteBranch(pid, name)
     )
     if (!result?.ok || !isActiveProject(pid)) return
     setStatusState({ projectId: pid, value: result.value })
@@ -1011,7 +1011,7 @@ export function useGitWorkspace({
     const pid = projectId
     if (!pid) return false
     const result = await perform('remote-add', () =>
-      window.placewright.git.addRemote(pid, name, url)
+      window.roblue.git.addRemote(pid, name, url)
     )
     if (!result?.ok || !isActiveProject(pid)) return false
     const nextRemotes = result.value.remotes
@@ -1041,7 +1041,7 @@ export function useGitWorkspace({
     })
     if (!confirmed || !isActiveProject(pid)) return
     const result = await perform('remote-remove', () =>
-      window.placewright.git.removeRemote(pid, name)
+      window.roblue.git.removeRemote(pid, name)
     )
     if (!result?.ok || !isActiveProject(pid)) return
     const nextRemotes = result.value.remotes
@@ -1065,7 +1065,7 @@ export function useGitWorkspace({
     const pid = projectId
     const remote = activeRemote
     if (!pid || !remote) return
-    const result = await perform('fetch', () => window.placewright.git.fetch(pid, remote))
+    const result = await perform('fetch', () => window.roblue.git.fetch(pid, remote))
     if (!result?.ok || !isActiveProject(pid)) return
     setStatusState({ projectId: pid, value: result.value.status })
     setNotice(`Fetched from ${remote}.`)
@@ -1075,7 +1075,7 @@ export function useGitWorkspace({
   async function handlePull(): Promise<void> {
     const pid = projectId
     if (!pid) return
-    const result = await perform('pull', () => window.placewright.git.pull(pid))
+    const result = await perform('pull', () => window.roblue.git.pull(pid))
     if (!result?.ok || !isActiveProject(pid)) return
     setStatusState({ projectId: pid, value: result.value.status })
     setNotice('Pulled latest changes.')
@@ -1089,7 +1089,7 @@ export function useGitWorkspace({
     if (!pid || !remote || !currentStatus?.branch) return
     const branch = currentStatus.branch
     const result = await perform('push', () =>
-      window.placewright.git.push(pid, remote, branch)
+      window.roblue.git.push(pid, remote, branch)
     )
     if (!result?.ok || !isActiveProject(pid)) return
     setStatusState({ projectId: pid, value: result.value.status })
@@ -1111,7 +1111,7 @@ export function useGitWorkspace({
     })
     if (!confirmed || !isActiveProject(pid)) return
     const result = await perform('github-pr', () =>
-      window.placewright.git.createPullRequest(pid, input)
+      window.roblue.git.createPullRequest(pid, input)
     )
     if (!result?.ok || !isActiveProject(pid)) return
     setStatusState({ projectId: pid, value: result.value.status })
@@ -1135,7 +1135,7 @@ export function useGitWorkspace({
     })
     if (!confirmed || !isActiveProject(pid)) return false
     const result = await perform('github-publish', () =>
-      window.placewright.git.publishRepository(pid, input)
+      window.roblue.git.publishRepository(pid, input)
     )
     if (!result?.ok || !isActiveProject(pid)) return false
     setStatusState({ projectId: pid, value: result.value.status })
@@ -1149,7 +1149,7 @@ export function useGitWorkspace({
     const pid = projectId
     if (!pid) return
     try {
-      const result = await window.placewright.git.openGitHub(pid, url)
+      const result = await window.roblue.git.openGitHub(pid, url)
       if (!result.ok && isActiveProject(pid)) {
         setActionError(result.error)
       }
@@ -1166,7 +1166,7 @@ export function useGitWorkspace({
     if (!pid || !operation) return
     const label = OPERATION_LABELS[operation]
     const result = await perform('continue', () =>
-      window.placewright.git.continueOperation(pid)
+      window.roblue.git.continueOperation(pid)
     )
     if (!result?.ok || !isActiveProject(pid)) return
     setStatusState({ projectId: pid, value: result.value })
@@ -1188,7 +1188,7 @@ export function useGitWorkspace({
     })
     if (!confirmed || !isActiveProject(pid)) return
     const result = await perform('abort', () =>
-      window.placewright.git.abortOperation(pid)
+      window.roblue.git.abortOperation(pid)
     )
     if (!result?.ok || !isActiveProject(pid)) return
     setStatusState({ projectId: pid, value: result.value })
@@ -1207,7 +1207,7 @@ export function useGitWorkspace({
       return
     }
     const result = await perform('identity', () =>
-      window.placewright.git.setIdentity(pid, name, email)
+      window.roblue.git.setIdentity(pid, name, email)
     )
     if (!result?.ok || !isActiveProject(pid)) return
     setShowIdentityForm(false)
@@ -1228,7 +1228,7 @@ export function useGitWorkspace({
     })
     if (!confirmed || !isActiveProject(pid)) return
     const result = await perform('discard', () =>
-      window.placewright.git.discard(pid, [entry.path])
+      window.roblue.git.discard(pid, [entry.path])
     )
     if (!result?.ok || !isActiveProject(pid)) return
     setStatusState({ projectId: pid, value: result.value })

@@ -91,7 +91,7 @@ export function ensureEnvironment(
     loading: true,
     error: null
   })
-  const promise = window.placewright.environment
+  const promise = window.roblue.environment
     .status(projectId, refresh)
     .then((result) => {
       if (result.ok) {

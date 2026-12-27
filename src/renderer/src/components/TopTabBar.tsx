@@ -180,7 +180,7 @@ export function TopTabBar({
       }
     })
     let cancelled = false
-    void window.placewright.studio
+    void window.roblue.studio
       .status(id, false)
       .then((result) => {
         if (cancelled || projectIdRef.current !== id) {
@@ -192,7 +192,7 @@ export function TopTabBar({
       })
       .catch(() => undefined)
     setSceneStatus(null)
-    void window.placewright.scene
+    void window.roblue.scene
       .status(id)
       .then((result) => {
         if (!cancelled && projectIdRef.current === id && result.ok) {
@@ -200,7 +200,7 @@ export function TopTabBar({
         }
       })
       .catch(() => undefined)
-    const unsubScene = window.placewright.scene.onUpdated((event) => {
+    const unsubScene = window.roblue.scene.onUpdated((event) => {
       if (event.projectId === id && mountedRef.current) {
         setSceneStatus(event.status)
       }
@@ -258,7 +258,7 @@ export function TopTabBar({
     busyRef.current = 'play'
     setBusy('play')
     try {
-      const result = await window.placewright.studio.setPlay(
+      const result = await window.roblue.studio.setPlay(
         targetProjectId,
         targetStudioId,
         isStart
@@ -289,7 +289,7 @@ export function TopTabBar({
     busyRef.current = 'capture'
     setBusy('capture')
     try {
-      const result = await window.placewright.studio.screenshot(
+      const result = await window.roblue.studio.screenshot(
         targetProjectId,
         targetStudioId
       )
@@ -327,8 +327,8 @@ export function TopTabBar({
     setBusy('rojo')
     try {
       const result = stopping
-        ? await window.placewright.studio.rojoStop(targetProjectId)
-        : await window.placewright.studio.rojoStart(targetProjectId)
+        ? await window.roblue.studio.rojoStop(targetProjectId)
+        : await window.roblue.studio.rojoStart(targetProjectId)
       if (result.ok) {
         mergeStudioStatus(targetProjectId, result.value)
       } else {
@@ -354,7 +354,7 @@ export function TopTabBar({
     busyRef.current = 'open-studio'
     setBusy('open-studio')
     try {
-      const result = await window.placewright.scene.openInStudio(targetProjectId)
+      const result = await window.roblue.scene.openInStudio(targetProjectId)
       if (!result.ok) {
         showFeedback(result.error)
         return
@@ -363,7 +363,7 @@ export function TopTabBar({
         setSceneStatus(result.value.status)
         showFeedback(result.value.studioLaunched ? 'Opened Studio' : 'Place ready')
       }
-      const studioRes = await window.placewright.studio.status(targetProjectId, true)
+      const studioRes = await window.roblue.studio.status(targetProjectId, true)
       if (studioRes.ok) {
         mergeStudioStatus(targetProjectId, studioRes.value)
       }
@@ -420,7 +420,7 @@ export function TopTabBar({
             <span className="top-tabbar__brand-mark" aria-hidden="true">
               <Icon name="brandMark" size={14} />
             </span>
-            <span className="top-tabbar__brand-name">Placewright</span>
+            <span className="top-tabbar__brand-name">Roblue</span>
             {view === 'settings' ? (
               <button
                 type="button"

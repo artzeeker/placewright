@@ -246,7 +246,7 @@ export class AgentInstallerService {
         const msg =
           spec.method === 'winget'
             ? 'winget was not found on this PC.'
-            : 'npm was not found even after installing Node.js. Restart Placewright and retry.'
+            : 'npm was not found even after installing Node.js. Restart Roblue and retry.'
         emit('failed', msg, msg)
         return {
           ok: false,
@@ -288,7 +288,7 @@ export class AgentInstallerService {
       const okMsg =
         detected?.status === 'ready'
           ? `${spec.name} installed and ready (${detected.version ?? 'detected'}).`
-          : `${spec.name} package installed. Refresh or restart Placewright if PATH has not updated yet.`
+          : `${spec.name} package installed. Refresh or restart Roblue if PATH has not updated yet.`
       emit('completed', okMsg, okMsg)
       this.logger.info('Agent installation finished', {
         agentId,

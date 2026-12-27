@@ -1,4 +1,4 @@
-# Placewright — P2 Change Safety
+# Roblue — P2 Change Safety
 
 **English** · [ไทย](./P2-CHANGES.th.md)
 
@@ -6,7 +6,7 @@ Related: [README](../README.md) · [Plan](./PLAN.md) · [P1 chat core](./P1-CHAT
 
 ## Summary
 
-P2 change safety is implemented and covered by unit and Electron end-to-end tests. Before each agent prompt, Placewright captures a filesystem baseline for the project. When the turn ends, it compares the project against that baseline and inserts a **Changes in this turn** card into the transcript with per-file diffs and review actions.
+P2 change safety is implemented and covered by unit and Electron end-to-end tests. Before each agent prompt, Roblue captures a filesystem baseline for the project. When the turn ends, it compares the project against that baseline and inserts a **Changes in this turn** card into the transcript with per-file diffs and review actions.
 
 - **Accept** keeps the changes on disk and marks the file reviewed. It never commits.
 - **Revert** restores the file to its exact pre-turn state, or removes a file that was added during the turn after confirmation.

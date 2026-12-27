@@ -1,4 +1,4 @@
-# Placewright — P4 File explorer, Monaco editor และ Review
+# Roblue — P4 File explorer, Monaco editor และ Review
 
 **ไทย** · [English](./P4-CODE.md)
 
@@ -6,7 +6,7 @@
 
 ## สรุป
 
-P4 เพิ่ม workspace **Code** ใน Placewright:
+P4 เพิ่ม workspace **Code** ใน Roblue:
 
 - **File explorer** ของโปรเจ็ค พับ/ขยายโฟลเดอร์ได้ และมีปุ่ม Refresh
 - **Monaco editor** แบบ local รองรับ highlight Luau/Lua, dirty tracking, Save, Reload, Discard และ `Ctrl+S`
@@ -47,7 +47,7 @@ exit criteria ถูกครอบคลุมด้วย unit tests, Electron
 - **`MonacoCodeEditor.tsx` + `lib/monaco.ts`**:
   - `monaco-editor@0.58.0` bundle ผ่าน `electron-vite`/Vite ในเครื่อง (ไม่ใช้ CDN loader; ทำงานใต้ CSP โดยไม่เรียก remote)
   - ลงทะเบียนภาษาและ map นามสกุลแบบเจาะจง: Luau/Lua (`.luau`/`.lua` ใช้ Lua tokenizer ของ Monaco และแสดงป้าย **Luau**), JSON, TOML/INI, Markdown, YAML, XML/Roblox XML, TypeScript/JavaScript, HTML/CSS, PowerShell/Shell; ไฟล์ข้อความอื่นเป็น plain text
-  - ตั้ง editor worker + JSON worker ผ่าน Vite `?worker`; ธีม `placewright-dark` เข้ากับแอป
+  - ตั้ง editor worker + JSON worker ผ่าน Vite `?worker`; ธีม `roblue-dark` เข้ากับแอป
   - `Ctrl+S` สั่ง save; dirty state เปรียบเทียบค่า editor กับ baseline ล่าสุดที่โหลด/บันทึก; effect แบบ mount-once ป้องกัน cursor กระโดดหลัง Save
 - **CSP** ใน `electron.vite.config.ts`: เพิ่ม `style-src 'self' 'unsafe-inline'` สำหรับ inline style ของ Monaco และ `worker-src 'self' blob:` สำหรับ worker URL ของ Vite; `script-src` ยังเป็น `'self'` และข้อจำกัด `object-src`, `base-uri`, `form-action` คงเดิม; ไม่โหลดเนื้อหาจาก remote
 

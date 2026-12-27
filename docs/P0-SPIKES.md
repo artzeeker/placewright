@@ -1,4 +1,4 @@
-# Placewright — P0 Foundation & Feasibility Spikes
+# Roblue — P0 Foundation & Feasibility Spikes
 
 **English** · [ไทย](./P0-SPIKES.th.md)
 
@@ -28,7 +28,7 @@ The P0 foundation is implemented and tested. The two external integrations were 
 - **ACP connection test** (`src/main/acp/probeAcp.ts`): runs initialize and `session/new` only (no prompt), reports protocol version, agent info, capabilities, and config option names, then closes the process. The UI labels it as a transport check, not a model-auth check.
 - **IPC and preload** (`src/main/ipc/registerIpc.ts`, `src/preload/index.ts`): typed channels, context isolation, validated inputs, and `IpcResult<T>` responses.
 - **React renderer** (`src/renderer`): sidebar, projects workspace (empty state, project cards, active-project panel, add/open/reveal/remove), agent and settings page (detection details, launcher override, ACP test result, application diagnostics), accessible labels, and dark desktop styling.
-- **Structured logging** (`src/main/logging/logger.ts`): JSON lines under `<userData>/logs/placewright.log`, size rotation, and redaction for token-like keys and bearer strings.
+- **Structured logging** (`src/main/logging/logger.ts`): JSON lines under `<userData>/logs/roblue.log`, size rotation, and redaction for token-like keys and bearer strings.
 - **Spike scripts**: `scripts/acp-spike.mjs` and `scripts/studio-spike.mjs`.
 
 ## DeepSeek Harness ACP findings
@@ -64,7 +64,7 @@ Prompt finding:
 
 - Sending a prompt with the default session configuration fails inside DeepSeek Harness with an ACP error: `Internal error: turn failed: Authentication Fails, Your api key: ****1598 is invalid` (HTTP 401). The agent's configured `deepseek-official` key is rejected.
 - Passing an initial `model` config option in `session/new` was ignored by this agent (`currentValue` stayed `deepseek-official`), consistent with the agent not advertising `sessionCapabilities.options`. Do not rely on initial config options until this is verified.
-- The `deepseek-account` model provider appears in the model list, but Placewright does not manage credentials and did not attempt to work around the agent's authentication.
+- The `deepseek-account` model provider appears in the model list, but Roblue does not manage credentials and did not attempt to work around the agent's authentication.
 - **No fs or terminal client capabilities were requested during initialize/session creation.** `clientCapabilities: {}` was accepted. Whether a real prompt triggers ACP `fs/*` or `terminal/*` client requests still needs to be checked once the agent has working model authentication.
 
 What was validated without real model credentials (unit tests, mock ACP agent):
@@ -143,7 +143,7 @@ node scripts/acp-spike.mjs --prompt "Reply with exactly OK and do not use tools.
 
 ## Remaining before P1 / P0 sign-off
 
-1. **DeepSeek Harness real prompt.** Fix or switch the agent's model authentication outside Placewright (the app must not store model API keys), then verify real prompt → tool call/permission → cancel through ACP. Record whether file/terminal client capabilities are needed and implement only those in P1.
+1. **DeepSeek Harness real prompt.** Fix or switch the agent's model authentication outside Roblue (the app must not store model API keys), then verify real prompt → tool call/permission → cancel through ACP. Record whether file/terminal client capabilities are needed and implement only those in P1.
 2. **P1 model/config options.** Decide how model selection should work through ACP if the agent supports it (for example `session/set_config_option`). Do not depend on initial `configOptions` unless verified with the agent.
 3. **Studio with an open place.** Re-run `scripts/studio-spike.mjs` while Studio is running, confirm an active studio is listed, and capture the exact `studio_id` workflow for P6.
 4. **Rojo project verification.** Validate with the P3 scaffold: pinned toolchain via Rokit, `rojo build`, and Rojo serve/sync into Studio.

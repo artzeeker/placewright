@@ -30,11 +30,11 @@ interface Fixture {
 }
 
 function createFixture(): Fixture {
-  const tempRoot = mkdtempSync(path.join(os.tmpdir(), 'placewright-onboarding-e2e-'))
+  const tempRoot = mkdtempSync(path.join(os.tmpdir(), 'roblue-onboarding-e2e-'))
   const userDataDir = path.join(tempRoot, 'user-data')
   const homeDir = path.join(tempRoot, 'home')
   const localAppData = path.join(tempRoot, 'localappdata')
-  const defaultProjectsDir = path.join(tempRoot, 'Placewright Projects')
+  const defaultProjectsDir = path.join(tempRoot, 'Roblue Projects')
   const managedToolsDir = path.join(tempRoot, 'managed-tools')
   const robloxDir = path.join(tempRoot, 'Roblox')
   const bareProjectDir = path.join(tempRoot, 'Existing Bare Game')
@@ -80,12 +80,12 @@ async function launchApp(
       env[key] = value
     }
   }
-  env.PLACEWRIGHT_SKIP_ONBOARDING = '0'
-  env.PLACEWRIGHT_USER_DATA = fixture.userDataDir
-  env.PLACEWRIGHT_DEFAULT_PROJECTS_DIR = fixture.defaultProjectsDir
-  env.PLACEWRIGHT_MANAGED_TOOLS_DIR = fixture.managedToolsDir
-  env.PLACEWRIGHT_ROBLOX_DIR = fixture.robloxDir
-  env.PLACEWRIGHT_ALLOW_MULTIPLE_INSTANCES = '1'
+  env.ROBLUE_SKIP_ONBOARDING = '0'
+  env.ROBLUE_USER_DATA = fixture.userDataDir
+  env.ROBLUE_DEFAULT_PROJECTS_DIR = fixture.defaultProjectsDir
+  env.ROBLUE_MANAGED_TOOLS_DIR = fixture.managedToolsDir
+  env.ROBLUE_ROBLOX_DIR = fixture.robloxDir
+  env.ROBLUE_ALLOW_MULTIPLE_INSTANCES = '1'
   env.ELECTRON_DISABLE_SECURITY_WARNINGS = '1'
   env.HOME = fixture.homeDir
   env.USERPROFILE = fixture.homeDir

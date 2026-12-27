@@ -9,7 +9,7 @@ export interface StudioProjectCache {
   updatedAt: number
 }
 
-const THUMBNAIL_KEY_PREFIX = 'placewright:thumb:'
+const THUMBNAIL_KEY_PREFIX = 'roblue:thumb:'
 const THUMBNAIL_MAX_WIDTH = 360
 const THUMBNAIL_QUALITY = 0.72
 

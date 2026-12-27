@@ -37,9 +37,9 @@ import { detectRojoPlugin } from '../setup/managedPaths'
 
 const DEFAULT_CACHE_TTL_MS = 10_000
 const VERSION_TIMEOUT_MS = 10_000
-const ROJO_PATH_ENV = 'PLACEWRIGHT_ROJO_PATH'
-const GIT_PATH_ENV = 'PLACEWRIGHT_GIT_PATH'
-const GH_PATH_ENV = 'PLACEWRIGHT_GH_PATH'
+const ROJO_PATH_ENV = 'ROBLUE_ROJO_PATH'
+const GIT_PATH_ENV = 'ROBLUE_GIT_PATH'
+const GH_PATH_ENV = 'ROBLUE_GH_PATH'
 
 interface ToolDefinition {
   id: ProjectEnvironmentToolId
@@ -241,7 +241,7 @@ function missingMessage(id: ProjectEnvironmentToolId): string {
     case 'lune':
       return 'Lune was not found for this project. Run project setup or add lune-org/lune to rokit.toml.'
     case 'git':
-      return 'Git was not found. Install Git for Windows and restart Placewright.'
+      return 'Git was not found. Install Git for Windows and restart Roblue.'
     case 'gh':
       return 'GitHub CLI (gh) was not found. Install GitHub CLI and run "gh auth login".'
     case 'agent':
@@ -255,7 +255,7 @@ function missingGuidance(id: ProjectEnvironmentToolId): string[] {
   switch (id) {
     case 'rokit':
       return [
-        'Install Rokit from https://github.com/rojo-rbx/rokit and restart Placewright.',
+        'Install Rokit from https://github.com/rojo-rbx/rokit and restart Roblue.',
         'Then run project setup to install the tools pinned in rokit.toml.'
       ]
     case 'rojo':
@@ -287,11 +287,11 @@ function missingGuidance(id: ProjectEnvironmentToolId): string[] {
       ]
     case 'git':
       return [
-        'Install Git for Windows from https://git-scm.com/download/win and restart Placewright.'
+        'Install Git for Windows from https://git-scm.com/download/win and restart Roblue.'
       ]
     case 'gh':
       return [
-        'Install GitHub CLI from https://cli.github.com/, restart Placewright, and run "gh auth login" in a terminal.'
+        'Install GitHub CLI from https://cli.github.com/, restart Roblue, and run "gh auth login" in a terminal.'
       ]
     case 'agent':
       return [
@@ -741,7 +741,7 @@ export class ProjectEnvironmentService {
         path: toolPath,
         message: `Rokit was found at ${toolPath} but could not run: ${summarizeOutput(result)}`,
         guidance: [
-          'Check your Rokit installation and restart Placewright.'
+          'Check your Rokit installation and restart Roblue.'
         ]
       }
     }
@@ -796,7 +796,7 @@ export class ProjectEnvironmentService {
         version: null,
         path: toolPath,
         message: `Git was found at ${toolPath} but could not run: ${summarizeOutput(result)}`,
-        guidance: ['Check your Git installation and restart Placewright.']
+        guidance: ['Check your Git installation and restart Roblue.']
       }
     }
     const match = /git version\s+(\S+)/i.exec(
@@ -841,7 +841,7 @@ export class ProjectEnvironmentService {
         version: null,
         path: toolPath,
         message: `GitHub CLI was found at ${toolPath} but could not run: ${summarizeOutput(result)}`,
-        guidance: ['Check your GitHub CLI installation and restart Placewright.']
+        guidance: ['Check your GitHub CLI installation and restart Roblue.']
       }
     }
     const match = /gh version\s+(\S+)/i.exec(
@@ -967,7 +967,7 @@ export class ProjectEnvironmentService {
           status: 'ready',
           version: plugin.version,
           path: plugin.path,
-          message: `Rojo Studio plugin ${plugin.version} does not match project Rojo ${targetRojoVersion}. Placewright will sync it automatically when you open Studio or click Update plugin (restart Studio if already open).${
+          message: `Rojo Studio plugin ${plugin.version} does not match project Rojo ${targetRojoVersion}. Roblue will sync it automatically when you open Studio or click Update plugin (restart Studio if already open).${
             plugin.hasDuplicateCloudPlugin
               ? ' A duplicate Creator Store copy was also detected.'
               : ''

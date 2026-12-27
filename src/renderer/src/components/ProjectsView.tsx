@@ -39,7 +39,7 @@ function CloneRepoDialog({
 
   useEffect(() => {
     mountedRef.current = true
-    void window.placewright.setup
+    void window.roblue.setup
       .getDefaultProjectsDir()
       .then((res) => {
         if (mountedRef.current && res.ok && res.value) {
@@ -118,7 +118,7 @@ function CloneRepoDialog({
     setError(null)
     setBrowsing(true)
     try {
-      const result = await window.placewright.projects.pickFolder()
+      const result = await window.roblue.projects.pickFolder()
       if (!mountedRef.current) {
         return
       }
@@ -151,7 +151,7 @@ function CloneRepoDialog({
     setError(null)
     setCloning(true)
     try {
-      const result = await window.placewright.git.clone({
+      const result = await window.roblue.git.clone({
         url: trimmedUrl,
         parentDir: trimmedParent,
         folderName: trimmedFolder || undefined

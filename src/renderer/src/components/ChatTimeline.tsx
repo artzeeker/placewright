@@ -748,7 +748,7 @@ export const ChatTimeline = memo(function ChatTimeline({
     playtestBusyRef.current = true
     setPlaytestBusy(true)
     try {
-      const result = await window.placewright.studio.setPlay(
+      const result = await window.roblue.studio.setPlay(
         targetProjectId,
         targetStudioId,
         isStart

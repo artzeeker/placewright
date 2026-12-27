@@ -153,7 +153,7 @@ describe('GitService', () => {
   }
 
   beforeEach(() => {
-    tempRoot = mkdtempSync(path.join(os.tmpdir(), 'placewright-git-test-'))
+    tempRoot = mkdtempSync(path.join(os.tmpdir(), 'roblue-git-test-'))
     projectDir = path.join(tempRoot, 'Git Project')
     mkdirSync(projectDir, { recursive: true })
     database = new AppDatabase(path.join(tempRoot, 'app.db'))
@@ -1264,7 +1264,7 @@ process.exit(result.status === null ? 1 : result.status)
       ...process.env,
       FAKE_GIT_LOG: logPath,
       FAKE_REAL_GIT: realGit,
-      PLACEWRIGHT_GIT_PATH: wrapperLauncher
+      ROBLUE_GIT_PATH: wrapperLauncher
     }
     service = new GitService({ projectService, env })
 
@@ -1324,7 +1324,7 @@ process.exit(result.status === null ? 1 : result.status)
     expect((await flaky.getGitHubStatus(projectId)).gh.available).toBe(false)
 
     const fake = fakeGitHubEnv(tempRoot)
-    sparseEnv.PLACEWRIGHT_GH_PATH = fake.ghPath
+    sparseEnv.ROBLUE_GH_PATH = fake.ghPath
     const ghRecovered = await flaky.getGitHubStatus(projectId)
     expect(ghRecovered.gh).toMatchObject({
       available: true,
@@ -1373,7 +1373,7 @@ process.exit(result.status === null ? 1 : result.status)
 
       const overrideEnv = {
         PATH: `${scriptDir}${path.delimiter}${exeDir}`,
-        PLACEWRIGHT_GH_PATH: path.join(scriptDir, 'gh.cmd')
+        ROBLUE_GH_PATH: path.join(scriptDir, 'gh.cmd')
       } as NodeJS.ProcessEnv
       expect(resolveGhExecutable(overrideEnv, 'win32')).toBe(
         path.resolve(scriptDir, 'gh.cmd')
@@ -1384,13 +1384,13 @@ process.exit(result.status === null ? 1 : result.status)
     writeFileSync(scriptOverride, '')
     expect(
       resolveGhExecutable(
-        { PATH: '', PLACEWRIGHT_GH_PATH: scriptOverride } as NodeJS.ProcessEnv,
+        { PATH: '', ROBLUE_GH_PATH: scriptOverride } as NodeJS.ProcessEnv,
         'linux'
       )
     ).toBe(path.resolve(scriptOverride))
     expect(
       resolveGitExecutable(
-        { PATH: '', PLACEWRIGHT_GIT_PATH: scriptOverride } as NodeJS.ProcessEnv,
+        { PATH: '', ROBLUE_GIT_PATH: scriptOverride } as NodeJS.ProcessEnv,
         'linux'
       )
     ).toBe(path.resolve(scriptOverride))
@@ -1402,7 +1402,7 @@ process.exit(result.status === null ? 1 : result.status)
     writeFileSync(hangScript, 'setTimeout(() => { process.exit(0) }, 30000)\n')
     const env: NodeJS.ProcessEnv = {
       ...process.env,
-      PLACEWRIGHT_GIT_PATH: hangScript
+      ROBLUE_GIT_PATH: hangScript
     }
     service = new GitService({ projectService, env })
     const startedAt = Date.now()

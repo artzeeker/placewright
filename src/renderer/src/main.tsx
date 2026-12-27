@@ -15,7 +15,7 @@ if (!container) {
 
 createRoot(container).render(
   <StrictMode>
-    <ErrorBoundary scope="Placewright">
+    <ErrorBoundary scope="Roblue">
       <App />
     </ErrorBoundary>
   </StrictMode>

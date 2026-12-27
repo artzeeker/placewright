@@ -21,10 +21,10 @@ import {
 
 export type RightPaneTab = 'explorer' | 'git'
 
-const LEFT_WIDTH_KEY = 'placewright:ws-sessions-w'
-const RIGHT_WIDTH_KEY = 'placewright:ws-right-w'
-const LEFT_COLLAPSED_KEY = 'placewright:ws-sessions-collapsed'
-const RIGHT_COLLAPSED_KEY = 'placewright:ws-right-collapsed'
+const LEFT_WIDTH_KEY = 'roblue:ws-sessions-w'
+const RIGHT_WIDTH_KEY = 'roblue:ws-right-w'
+const LEFT_COLLAPSED_KEY = 'roblue:ws-sessions-collapsed'
+const RIGHT_COLLAPSED_KEY = 'roblue:ws-right-collapsed'
 
 const LEFT_DEFAULT = 248
 const LEFT_MIN = 200

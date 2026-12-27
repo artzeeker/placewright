@@ -236,7 +236,7 @@ export const MonacoCodeEditor = forwardRef<MonacoCodeEditorHandle, MonacoCodeEdi
       const editor = monaco.editor.create(container, {
         value: baseline,
         language: languageId,
-        theme: 'placewright-dark',
+        theme: 'roblue-dark',
         ariaLabel: `Code editor: ${filePath}`,
         automaticLayout: true,
         minimap: { enabled: false },
@@ -275,7 +275,7 @@ export const MonacoCodeEditor = forwardRef<MonacoCodeEditorHandle, MonacoCodeEdi
         // Restore an unsaved draft as a single edit on top of the saved baseline so
         // undo can walk back to the saved version id and clear the dirty flag.
         if (defaultValue !== baseline) {
-          editor.executeEdits('placewright-restore-draft', [
+          editor.executeEdits('roblue-restore-draft', [
             {
               range: model.getFullModelRange(),
               text: defaultValue,
@@ -351,7 +351,7 @@ export const MonacoCodeEditor = forwardRef<MonacoCodeEditorHandle, MonacoCodeEdi
       }
 
       const saveAction = editor.addAction({
-        id: 'placewright.save-file',
+        id: 'roblue.save-file',
         label: 'Save file',
         keybindings: [monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS],
         run: () => {

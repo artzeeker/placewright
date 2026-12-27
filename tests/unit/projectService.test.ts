@@ -12,7 +12,7 @@ describe('ProjectService', () => {
   let service: ProjectService
 
   beforeEach(() => {
-    tempRoot = mkdtempSync(path.join(os.tmpdir(), 'placewright-projects-test-'))
+    tempRoot = mkdtempSync(path.join(os.tmpdir(), 'roblue-projects-test-'))
     database = new AppDatabase(path.join(tempRoot, 'app.db'))
     service = new ProjectService(new ProjectRepository(database.connection))
   })

@@ -23,7 +23,7 @@ describe('DirectApiClient & Built-in API Agent', () => {
   let tempRoot: string
 
   beforeEach(() => {
-    tempRoot = mkdtempSync(path.join(os.tmpdir(), 'placewright-direct-api-'))
+    tempRoot = mkdtempSync(path.join(os.tmpdir(), 'roblue-direct-api-'))
     writeFileSync(path.join(tempRoot, 'hello.luau'), 'print("hi")\n', 'utf8')
   })
 

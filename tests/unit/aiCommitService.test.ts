@@ -20,7 +20,7 @@ describe('AiCommitService', () => {
   let logger: Logger
 
   beforeEach(() => {
-    tempRoot = mkdtempSync(path.join(os.tmpdir(), 'placewright-aicommit-'))
+    tempRoot = mkdtempSync(path.join(os.tmpdir(), 'roblue-aicommit-'))
     repoDir = path.join(tempRoot, 'Repo')
     mkdirSync(repoDir, { recursive: true })
     execFileSync('git', ['init'], { cwd: repoDir, windowsHide: true })

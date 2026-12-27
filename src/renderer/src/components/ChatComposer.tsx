@@ -51,9 +51,9 @@ async function loadProjectFiles(projectId: string): Promise<string[]> {
   const request = (async () => {
     try {
       const [result, assetsResult] = await Promise.all([
-        window.placewright.files.list(projectId),
-        window.placewright.assets?.list
-          ? window.placewright.assets.list(projectId).catch(() => null)
+        window.roblue.files.list(projectId),
+        window.roblue.assets?.list
+          ? window.roblue.assets.list(projectId).catch(() => null)
           : Promise.resolve(null)
       ])
       const paths: string[] = []
@@ -442,7 +442,7 @@ export const ChatComposer = memo(function ChatComposer({
       if (ready && activeStudio) {
         setAttachingConsole(true)
         try {
-          const result = await window.placewright.studio.console(projectId, activeStudio.id)
+          const result = await window.roblue.studio.console(projectId, activeStudio.id)
           if (result.ok && result.value.text.trim()) {
             consoleText = result.value.text
             patchStudioCache(projectId, { consoleText })

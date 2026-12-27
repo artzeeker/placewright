@@ -88,7 +88,7 @@ async function handlePrompt(message) {
     return
   }
 
-  if (text.includes('PLACEWRIGHT_PROCEDURAL_3D_REQUEST') && text.includes('REPAIR_TEST')) {
+  if (text.includes('ROBLUE_PROCEDURAL_3D_REQUEST') && text.includes('REPAIR_TEST')) {
     sendUpdate(sessionId, {
       sessionUpdate: 'agent_message_chunk',
       content: {
@@ -105,9 +105,9 @@ async function handlePrompt(message) {
   }
 
   if (
-    text.includes('PLACEWRIGHT_PROCEDURAL_3D_REQUEST') ||
-    text.includes('PLACEWRIGHT_PROCEDURAL_3D_REPAIR') ||
-    text.includes('PLACEWRIGHT_PROCEDURAL_3D_REFINE')
+    text.includes('ROBLUE_PROCEDURAL_3D_REQUEST') ||
+    text.includes('ROBLUE_PROCEDURAL_3D_REPAIR') ||
+    text.includes('ROBLUE_PROCEDURAL_3D_REFINE')
   ) {
     const heightDefault = text.includes('REFINE') ? 4.5 : 3.2
     const code = [

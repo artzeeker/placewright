@@ -20,7 +20,7 @@ let tempRoot: string | null = null
 let openDatabases: AppDatabase[] = []
 
 function createDatabase(name = 'app.db'): { db: AppDatabase; filePath: string } {
-  tempRoot ??= mkdtempSync(path.join(os.tmpdir(), 'placewright-db-test-'))
+  tempRoot ??= mkdtempSync(path.join(os.tmpdir(), 'roblue-db-test-'))
   const filePath = path.join(tempRoot, name)
   const db = new AppDatabase(filePath)
   openDatabases.push(db)
@@ -117,7 +117,7 @@ describe('AppDatabase', () => {
   })
 
   it('upgrades an existing v2 database to v3 and defaults legacy sessions to unpinned', () => {
-    tempRoot ??= mkdtempSync(path.join(os.tmpdir(), 'placewright-db-test-'))
+    tempRoot ??= mkdtempSync(path.join(os.tmpdir(), 'roblue-db-test-'))
     const filePath = path.join(tempRoot, 'upgrade-v2.db')
     const raw = new DatabaseSync(filePath)
     try {
@@ -163,7 +163,7 @@ describe('AppDatabase', () => {
   })
 
   it('includes migration v4 for mcp_servers registry and upgrades v3 databases', () => {
-    tempRoot ??= mkdtempSync(path.join(os.tmpdir(), 'placewright-db-test-'))
+    tempRoot ??= mkdtempSync(path.join(os.tmpdir(), 'roblue-db-test-'))
     const filePath = path.join(tempRoot, 'upgrade-v3.db')
     const raw = new DatabaseSync(filePath)
     try {
@@ -195,7 +195,7 @@ describe('AppDatabase', () => {
   })
 
   it('includes migration v5 for project_assets, upgrades v4 databases, and supports AssetRepository CRUD', () => {
-    tempRoot ??= mkdtempSync(path.join(os.tmpdir(), 'placewright-db-test-'))
+    tempRoot ??= mkdtempSync(path.join(os.tmpdir(), 'roblue-db-test-'))
     const filePath = path.join(tempRoot, 'upgrade-v4.db')
     const raw = new DatabaseSync(filePath)
     try {

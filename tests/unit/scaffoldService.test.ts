@@ -93,7 +93,7 @@ describe('ScaffoldService', () => {
   let service: ScaffoldService
 
   beforeEach(() => {
-    tempRoot = mkdtempSync(path.join(os.tmpdir(), 'placewright-scaffold-test-'))
+    tempRoot = mkdtempSync(path.join(os.tmpdir(), 'roblue-scaffold-test-'))
     parentDir = path.join(tempRoot, 'projects')
     mkdirSync(parentDir, { recursive: true })
     fakeToolchain = createFakeToolchain()
@@ -171,7 +171,7 @@ describe('ScaffoldService', () => {
       },
       project: { name: projectName },
       createdAt: '2026-01-02T03:04:05.000Z',
-      generator: { name: 'Placewright', version: '0.1.0' },
+      generator: { name: 'Roblue', version: '0.1.0' },
       options: { gitInit: true }
     })
     expect(result.manifest.toolchain).toEqual({
@@ -275,11 +275,11 @@ describe('ScaffoldService', () => {
 
     const wallyManifest = readFileSync(path.join(target, 'wally.toml'), 'utf8')
     expect(wallyManifest).toContain('[package]')
-    expect(wallyManifest).toContain('name = "placewright/game"')
+    expect(wallyManifest).toContain('name = "roblue/game"')
     expect(wallyManifest).toContain('realm = "shared"')
 
     const agentsGuide = readFileSync(path.join(target, 'AGENTS.md'), 'utf8')
-    expect(agentsGuide).toMatch(/Placewright/)
+    expect(agentsGuide).toMatch(/Roblue/)
     expect(agentsGuide).toMatch(/tracked directly in Git/i)
     expect(agentsGuide).toMatch(/code-only/i)
     expect(agentsGuide).toMatch(/Rojo/)
@@ -551,7 +551,7 @@ describe('ScaffoldService', () => {
       },
       project: { name: 'Strict Manifest' },
       createdAt: '2026-01-02T03:04:05.000Z',
-      generator: { name: 'Placewright', version: '0.1.0' },
+      generator: { name: 'Roblue', version: '0.1.0' },
       toolchain: {
         manager: 'rokit',
         manifest: 'rokit.toml',
@@ -568,7 +568,7 @@ describe('ScaffoldService', () => {
 
     expect(parseManifest(base)).toMatchObject({
       template: { version: 1 },
-      generator: { name: 'Placewright' },
+      generator: { name: 'Roblue' },
       createdAt: '2026-01-02T03:04:05.000Z'
     })
 
@@ -682,7 +682,7 @@ describe('Scaffold Rojo build (real cached toolchain, when available)', () => {
   it.skipIf(!rojoAvailable)(
     'builds the generated starter place with Rojo from the project rokit.toml',
     async () => {
-      const tempRoot = mkdtempSync(path.join(os.tmpdir(), 'placewright-rojo-build-'))
+      const tempRoot = mkdtempSync(path.join(os.tmpdir(), 'roblue-rojo-build-'))
       try {
         const parentDir = path.join(tempRoot, 'parent')
         mkdirSync(parentDir)

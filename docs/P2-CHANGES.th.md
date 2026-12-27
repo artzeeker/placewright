@@ -1,4 +1,4 @@
-# Placewright — P2 Change Safety
+# Roblue — P2 Change Safety
 
 **ไทย** · [English](./P2-CHANGES.md)
 
@@ -6,7 +6,7 @@
 
 ## สรุป
 
-P2 change safety ถูก implement และมี unit tests + Electron end-to-end tests รองรับแล้ว ก่อนส่ง prompt ทุกครั้ง Placewright จะเก็บ baseline ของไฟล์ในโปรเจ็ค เมื่อ agent ทำงานจบจะเทียบกับ baseline แล้วเพิ่มการ์ด **Changes in this turn** เข้า transcript พร้อม diff ต่อไฟล์และปุ่ม review
+P2 change safety ถูก implement และมี unit tests + Electron end-to-end tests รองรับแล้ว ก่อนส่ง prompt ทุกครั้ง Roblue จะเก็บ baseline ของไฟล์ในโปรเจ็ค เมื่อ agent ทำงานจบจะเทียบกับ baseline แล้วเพิ่มการ์ด **Changes in this turn** เข้า transcript พร้อม diff ต่อไฟล์และปุ่ม review
 
 - **Accept** เก็บการเปลี่ยนแปลงบนดิสก์และทำเครื่องหมายว่า review แล้ว ไม่ commit อัตโนมัติ
 - **Revert** คืนไฟล์กลับสู่สภาพก่อน turn เป๊ะๆ หรือลบไฟล์ที่เพิ่มระหว่าง turn หลังผู้ใช้ยืนยัน

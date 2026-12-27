@@ -27,7 +27,7 @@ interface Fixture {
 }
 
 function createFixture(options: { repo?: boolean; files?: Record<string, string> } = {}): Fixture {
-  const tempRoot = mkdtempSync(path.join(os.tmpdir(), 'placewright-git-e2e-'))
+  const tempRoot = mkdtempSync(path.join(os.tmpdir(), 'roblue-git-e2e-'))
   const userDataDir = path.join(tempRoot, 'user-data')
   const projectName = 'Neon Runners'
   const projectDir = path.join(tempRoot, projectName)
@@ -78,8 +78,8 @@ async function launchApp(
   for (const [key, value] of Object.entries(extraEnv)) {
     env[key] = value
   }
-  env.PLACEWRIGHT_USER_DATA = userDataDir
-  env.PLACEWRIGHT_ALLOW_MULTIPLE_INSTANCES = '1'
+  env.ROBLUE_USER_DATA = userDataDir
+  env.ROBLUE_ALLOW_MULTIPLE_INSTANCES = '1'
   env.ELECTRON_DISABLE_SECURITY_WARNINGS = '1'
 
   const app = await electron.launch({ args: ['.'], cwd: process.cwd(), env })
@@ -497,7 +497,7 @@ process.exit(1)
     const pathKey =
       Object.keys(process.env).find((key) => key.toLowerCase() === 'path') ?? 'PATH'
     ;({ app, page } = await launchApp(fixture.userDataDir, {
-      PLACEWRIGHT_GH_PATH: fakeGhLauncher,
+      ROBLUE_GH_PATH: fakeGhLauncher,
       FAKE_GH_LOG: logPath,
       FAKE_GH_BARE: barePath,
       [pathKey]: `${fakeBin}${path.delimiter}${process.env[pathKey] ?? ''}`

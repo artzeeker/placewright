@@ -362,7 +362,7 @@ export class StudioMcpClient {
           protocolVersion: '2025-06-18',
           capabilities: {},
           clientInfo: {
-            name: this.options.clientName ?? 'placewright',
+            name: this.options.clientName ?? 'roblue',
             version: this.options.clientVersion ?? '0.1.0'
           }
         },

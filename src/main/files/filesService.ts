@@ -555,7 +555,7 @@ export class FilesService {
     const parentDir = path.dirname(resolved.target)
     await this.assertDirectoryWithinRoot(resolved.root, parentDir)
 
-    const tempPath = path.join(parentDir, `.placewright-save-${randomUUID()}.tmp`)
+    const tempPath = path.join(parentDir, `.roblue-save-${randomUUID()}.tmp`)
     const mode =
       process.platform === 'win32' ? undefined : currentStat.mode & 0o777
 

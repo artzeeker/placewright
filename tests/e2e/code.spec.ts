@@ -31,7 +31,7 @@ interface Fixture {
 }
 
 function createFixture(): Fixture {
-  const tempRoot = mkdtempSync(path.join(os.tmpdir(), 'placewright-code-e2e-'))
+  const tempRoot = mkdtempSync(path.join(os.tmpdir(), 'roblue-code-e2e-'))
   const userDataDir = path.join(tempRoot, 'user-data')
   const projectName = 'Neon Runners'
   const projectDir = path.join(tempRoot, projectName)
@@ -84,8 +84,8 @@ async function launchApp(
     cwd: process.cwd(),
     env: {
       ...process.env,
-      PLACEWRIGHT_USER_DATA: userDataDir,
-      PLACEWRIGHT_ALLOW_MULTIPLE_INSTANCES: '1',
+      ROBLUE_USER_DATA: userDataDir,
+      ROBLUE_ALLOW_MULTIPLE_INSTANCES: '1',
       ELECTRON_DISABLE_SECURITY_WARNINGS: '1'
     }
   })

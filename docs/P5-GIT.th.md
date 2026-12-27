@@ -1,4 +1,4 @@
-# Placewright — P5 Git และ GitHub
+# Roblue — P5 Git และ GitHub
 
 **ไทย** · [English](./P5-GIT.md)
 
@@ -6,9 +6,9 @@
 
 ## การตัดสินใจที่บันทึกไว้สำหรับ P5
 
-open decision ของแผนคือ auth/ขอบเขตของ GitHub สำหรับ P5 Placewright **ใช้ GitHub CLI (`gh`) ที่ติดตั้งไว้ร่วมกับ credential ของ Git เอง**:
+open decision ของแผนคือ auth/ขอบเขตของ GitHub สำหรับ P5 Roblue **ใช้ GitHub CLI (`gh`) ที่ติดตั้งไว้ร่วมกับ credential ของ Git เอง**:
 
-- Placewright ไม่เก็บ ไม่ส่ง และไม่ log token ของ GitHub; เรียก `gh auth status` / คำสั่ง `gh` ด้วย `GH_PROMPT_DISABLED=1` และ `GIT_TERMINAL_PROMPT=0`
+- Roblue ไม่เก็บ ไม่ส่ง และไม่ log token ของ GitHub; เรียก `gh auth status` / คำสั่ง `gh` ด้วย `GH_PROMPT_DISABLED=1` และ `GIT_TERMINAL_PROMPT=0`
 - งาน Git และ remote ใช้ `git` ของระบบ (credential HTTPS/SSH อยู่ใน Git Credential Manager/SSH/Git config ตามเดิม) error ด้าน network/auth ถูกแสดงพร้อมแนวทาง (`gh auth login` + `gh auth setup-git` หรือ Git Credential Manager)
 - ขอบเขต GitHub ที่ implement: ตรวจ GitHub remote, เปิด repo/commit/PR ในเบราว์เซอร์ (ตรวจ URL `https://github.com/<owner>/<repo>/...` เข้มงวด), **publish repo ในเครื่อง** (`gh repo create --source . --remote origin --push`) และ **สร้าง/ใช้ PR เดิม** (push branch `-u` แล้ว `gh pr create --fill`)
 - เลื่อนออกไป: clone ในแอป, ฟอร์มกำหนด title/body/base ของ PR เอง, issues/releases/Actions, OAuth/PAT และการเรียก GitHub API โดยตรง
@@ -111,8 +111,8 @@ npm run test:e2e    # 12 Playwright Electron tests
 
 ตรวจสภาพแวดล้อมจริง:
 
-- Git `2.56.1.windows.2`; workspace repo อยู่บน `main` ที่ `737181c ...`, remote `https://github.com/artzeeker/placewright.git`
-- GitHub CLI `2.108.0`; `gh auth status` เป็น `artzeeker`; `gh repo view artzeeker/placewright --json nameWithOwner,defaultBranchRef,url` สำเร็จ (`main`, `https://github.com/artzeeker/placewright`) แบบ read-only
+- Git `2.56.1.windows.2`; workspace repo อยู่บน `main` ที่ `737181c ...`, remote `https://github.com/artzeeker/roblue.git`
+- GitHub CLI `2.108.0`; `gh auth status` เป็น `artzeeker`; `gh repo view artzeeker/roblue --json nameWithOwner,defaultBranchRef,url` สำเร็จ (`main`, `https://github.com/artzeeker/roblue`) แบบ read-only
 - ไม่ได้รัน push/PR/repo-create จริงกับบัญชีผู้ใช้จาก tests (เลี่ยงผลข้างเคียงภายนอก) — flow เหล่านี้ตรวจด้วย Git จริง + bare remote ในเครื่อง + fake `gh` ใน E2E/unit; ส่วน gh จริงตรวจ auth/repo view แบบ read-only และ Git จริงผ่าน tests
 - ตรวจภาพที่ 1320×860: history ที่มี merge graph/ref/detail/patch และ working tree dirty; Branches; GitHub ที่ signed in + repo/PR; Remotes + URL/add form — layout และ contrast เข้ากับแอป
 

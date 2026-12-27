@@ -28,7 +28,7 @@ interface Fixture {
 }
 
 function createFixture(): Fixture {
-  const tempRoot = mkdtempSync(path.join(os.tmpdir(), 'placewright-scaffold-e2e-'))
+  const tempRoot = mkdtempSync(path.join(os.tmpdir(), 'roblue-scaffold-e2e-'))
   const userDataDir = path.join(tempRoot, 'user-data')
   // Isolate the app from any real Rokit install under the user's home so the
   // fake toolchain on PATH is always what the wizard discovers.
@@ -113,8 +113,8 @@ async function launchApp(
   env.HOME = fixture.homeDir
   env.USERPROFILE = fixture.homeDir
   env.ROKIT_HOME = path.join(fixture.homeDir, 'rokit')
-  env.PLACEWRIGHT_USER_DATA = fixture.userDataDir
-  env.PLACEWRIGHT_ALLOW_MULTIPLE_INSTANCES = '1'
+  env.ROBLUE_USER_DATA = fixture.userDataDir
+  env.ROBLUE_ALLOW_MULTIPLE_INSTANCES = '1'
   env.ELECTRON_DISABLE_SECURITY_WARNINGS = '1'
 
   const app = await electron.launch({ args: ['.'], cwd: process.cwd(), env })

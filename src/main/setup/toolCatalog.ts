@@ -15,7 +15,7 @@ export const ROJO_CREATOR_STORE_ASSET_ID = '13916111004'
 export const ROJO_CREATOR_STORE_URL =
   'https://create.roblox.com/store/asset/13916111004/Rojo'
 
-export const TEST_TOOL_CATALOG_PATH_ENV = 'PLACEWRIGHT_TEST_TOOL_CATALOG_PATH'
+export const TEST_TOOL_CATALOG_PATH_ENV = 'ROBLUE_TEST_TOOL_CATALOG_PATH'
 
 export type CatalogToolId = 'git' | 'rokit' | 'gh'
 

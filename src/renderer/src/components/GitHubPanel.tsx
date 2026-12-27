@@ -33,7 +33,7 @@ function defaultRepositoryName(projectName: string): string {
     .replace(/[^A-Za-z0-9._-]+/g, '-')
     .replace(/^-+|-+$/g, '')
     .slice(0, 100)
-  return cleaned || 'placewright-project'
+  return cleaned || 'roblue-project'
 }
 
 export function GitHubPanel({
@@ -82,7 +82,7 @@ export function GitHubPanel({
 
   const loadAuthStatus = useCallback(async (refresh = false): Promise<void> => {
     try {
-      const res = await window.placewright.github.authStatus(refresh)
+      const res = await window.roblue.github.authStatus(refresh)
       if (res.ok) {
         setAuthStatus(res.value)
         setOauthClientId((prev) => prev || res.value.oauthClientId)
@@ -104,7 +104,7 @@ export function GitHubPanel({
     setAuthNotice(null)
     setAuthBusy(true)
     try {
-      const res = await window.placewright.github.startDeviceFlow(
+      const res = await window.roblue.github.startDeviceFlow(
         oauthClientId.trim() || undefined
       )
       if (!res.ok) {
@@ -116,7 +116,7 @@ export function GitHubPanel({
       const activeDeviceCode = res.value.deviceCode
       const activeClientId = oauthClientId.trim() || undefined
       pollTimerRef.current = window.setInterval(() => {
-        void window.placewright.github
+        void window.roblue.github
           .pollDeviceFlow(activeDeviceCode, activeClientId)
           .then((poll) => {
             if (!poll.ok) {
@@ -158,7 +158,7 @@ export function GitHubPanel({
     setAuthNotice(null)
     setAuthBusy(true)
     try {
-      const res = await window.placewright.github.setToken(trimmed)
+      const res = await window.roblue.github.setToken(trimmed)
       if (!res.ok) {
         setAuthError(res.error)
         return
@@ -182,7 +182,7 @@ export function GitHubPanel({
     setAuthNotice(null)
     setAuthBusy(true)
     try {
-      const res = await window.placewright.github.signOut()
+      const res = await window.roblue.github.signOut()
       if (!res.ok) {
         setAuthError(res.error)
         return
@@ -247,7 +247,7 @@ export function GitHubPanel({
         <div>
           <h2>GitHub</h2>
           <p>
-            Sign in with GitHub directly in Placewright (encrypted via OS keychain / DPAPI) or
+            Sign in with GitHub directly in Roblue (encrypted via OS keychain / DPAPI) or
             fall back to your installed GitHub CLI session.
           </p>
         </div>

@@ -46,7 +46,7 @@ function makeValidation(overrides: Partial<RobloxValidationReport> = {}): Roblox
 
 describe('RobloxUploadService', () => {
   it('uploads multipart GLB, polls long-running operation, and returns normalized rbxassetid', async () => {
-    tempRoot = mkdtempSync(path.join(os.tmpdir(), 'placewright-oc-test-'))
+    tempRoot = mkdtempSync(path.join(os.tmpdir(), 'roblue-oc-test-'))
     const db = new AppDatabase(':memory:')
     const settingsService = new SettingsService(new SettingsRepository(db.connection))
     const vault = new SecretVault(path.join(tempRoot, 'vault.json'), {
@@ -135,7 +135,7 @@ describe('RobloxUploadService', () => {
   })
 
   it('blocks upload when asset has negative scale or exceeds 20 MB', async () => {
-    tempRoot = mkdtempSync(path.join(os.tmpdir(), 'placewright-oc-test-'))
+    tempRoot = mkdtempSync(path.join(os.tmpdir(), 'roblue-oc-test-'))
     const db = new AppDatabase(':memory:')
     const settingsService = new SettingsService(new SettingsRepository(db.connection))
     const vault = new SecretVault(path.join(tempRoot, 'vault.json'), {

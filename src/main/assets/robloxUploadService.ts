@@ -38,7 +38,7 @@ interface OperationResponsePayload {
 
 function resolveBaseUrl(explicit?: string): string {
   const raw =
-    explicit ?? process.env.PLACEWRIGHT_ROBLOX_OPEN_CLOUD_BASE_URL ?? DEFAULT_OPEN_CLOUD_BASE_URL
+    explicit ?? process.env.ROBLUE_ROBLOX_OPEN_CLOUD_BASE_URL ?? DEFAULT_OPEN_CLOUD_BASE_URL
   return raw.trim().replace(/\/+$/, '')
 }
 
@@ -46,7 +46,7 @@ function resolvePollIntervalMs(explicit?: number): number {
   if (typeof explicit === 'number' && Number.isFinite(explicit) && explicit >= 10) {
     return explicit
   }
-  const fromEnv = Number(process.env.PLACEWRIGHT_ROBLOX_POLL_INTERVAL_MS)
+  const fromEnv = Number(process.env.ROBLUE_ROBLOX_POLL_INTERVAL_MS)
   if (Number.isFinite(fromEnv) && fromEnv >= 10) {
     return fromEnv
   }
@@ -210,7 +210,7 @@ export class RobloxUploadService {
       const meta = {
         assetType: 'Model',
         displayName: params.displayName.slice(0, 50),
-        description: params.description.slice(0, 1000) || 'Uploaded from Placewright 3D Asset Forge',
+        description: params.description.slice(0, 1000) || 'Uploaded from Roblue 3D Asset Forge',
         creationContext: {
           creator: creatorPayload
         }

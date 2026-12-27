@@ -143,7 +143,7 @@ export function CommandPalette({
     const targetProjectId = activeProject.id
     const targetStudioId = activeStudioId
     try {
-      const result = await window.placewright.studio.setPlay(
+      const result = await window.roblue.studio.setPlay(
         targetProjectId,
         targetStudioId,
         !isPlaying
@@ -163,7 +163,7 @@ export function CommandPalette({
     const targetProjectId = activeProject.id
     const targetStudioId = activeStudioId
     try {
-      const result = await window.placewright.studio.screenshot(
+      const result = await window.roblue.studio.screenshot(
         targetProjectId,
         targetStudioId
       )
@@ -183,8 +183,8 @@ export function CommandPalette({
     const targetProjectId = activeProject.id
     try {
       const result = rojoActive
-        ? await window.placewright.studio.rojoStop(targetProjectId)
-        : await window.placewright.studio.rojoStart(targetProjectId)
+        ? await window.roblue.studio.rojoStop(targetProjectId)
+        : await window.roblue.studio.rojoStart(targetProjectId)
       if (result.ok) {
         mergeStudioStatus(targetProjectId, result.value)
       }

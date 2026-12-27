@@ -20,7 +20,7 @@ describe('ToolchainUpdateService', () => {
   let logger: Logger
 
   beforeEach(() => {
-    tempRoot = mkdtempSync(path.join(os.tmpdir(), 'placewright-updates-'))
+    tempRoot = mkdtempSync(path.join(os.tmpdir(), 'roblue-updates-'))
     projectDir = path.join(tempRoot, 'Game')
     mkdirSync(projectDir, { recursive: true })
     project = {
@@ -51,7 +51,7 @@ describe('ToolchainUpdateService', () => {
       toolchainService: {} as ToolchainService,
       environmentService: {} as ProjectEnvironmentService,
       logger,
-      env: { PLACEWRIGHT_OFFLINE_TOOLCHAIN: '1' }
+      env: { ROBLUE_OFFLINE_TOOLCHAIN: '1' }
     })
     const snapshot = await service.resolveLatestPins(true)
     expect(snapshot.online).toBe(false)

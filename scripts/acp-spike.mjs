@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Placewright P0 ACP feasibility spike.
+ * Roblue P0 ACP feasibility spike.
  *
  * Launches the installed DeepSeek Harness ACP profile over stdio, performs the
  * initialize handshake and creates a session. Optionally sends a prompt
@@ -74,7 +74,7 @@ function parseArgs(argv) {
 }
 
 function printHelp() {
-  console.log(`Placewright ACP spike
+  console.log(`Roblue ACP spike
 
 Options:
   --cwd <dir>           Working directory for the ACP session (default: current directory)
@@ -225,7 +225,7 @@ async function run(options) {
   })
 
   const permissionMode = options.permission
-  const app = client({ name: 'Placewright ACP spike' })
+  const app = client({ name: 'Roblue ACP spike' })
     .onRequest(methods.client.session.requestPermission, async ({ params }) => {
       permissionRequests += 1
       const wanted =
@@ -285,7 +285,7 @@ async function run(options) {
         {
           protocolVersion: PROTOCOL_VERSION,
           clientCapabilities: {},
-          clientInfo: { name: 'placewright-acp-spike', version: '0.1.0' }
+          clientInfo: { name: 'roblue-acp-spike', version: '0.1.0' }
         },
         requestOptions
       ),

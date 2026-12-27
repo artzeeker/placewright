@@ -1,4 +1,4 @@
-# Placewright — P3 Scaffold & Toolchain
+# Roblue — P3 Scaffold & Toolchain
 
 **ไทย** · [English](./P3-SCAFFOLD.md)
 
@@ -51,7 +51,7 @@ P3 scaffold และ toolchain ถูก implement และมี unit tests +
 
 - **ไม่เขียนทับ:** target ที่ไม่ว่างถูกปฏิเสธก่อนเขียนไฟล์; การรัน wizard ซ้ำกับ target เดิมจะ fail และไม่แตะ scaffold/manifest เดิม รองรับเฉพาะโฟลเดอร์ใหม่หรือโฟลเดอร์ว่างเดิม และปฏิเสธถ้า path มีไฟล์อยู่
 - **Rollback:** ถ้าเขียนไฟล์หรือ `git init` ล้มเหลว จะลบไฟล์/โฟลเดอร์ที่สร้างและ `.git` ที่เพิ่งสร้าง ส่วนโฟลเดอร์ว่างเดิมจะคงอยู่และว่างเหมือนเดิม
-- **ติดตั้ง toolchain แบบชัดเจน:** wizard ตั้ง checkbox ให้ checked เมื่อมี Rokit แต่ผู้ใช้ยกเลิกได้; main process รัน `rokit install` เฉพาะเมื่อ `installToolchain: true`; ถ้าข้ามจะคืนคำสั่ง manual Placewright ไม่แก้ PATH ระบบหรือ trust tool แทนผู้ใช้
+- **ติดตั้ง toolchain แบบชัดเจน:** wizard ตั้ง checkbox ให้ checked เมื่อมี Rokit แต่ผู้ใช้ยกเลิกได้; main process รัน `rokit install` เฉพาะเมื่อ `installToolchain: true`; ถ้าข้ามจะคืนคำสั่ง manual Roblue ไม่แก้ PATH ระบบหรือ trust tool แทนผู้ใช้
 - **การอนุมัติ tool:** เคารพ trust policy ของ Rokit เช่นเมื่อ Wally ยังไม่ถูก trust ผลจะให้ guidance `rokit trust <owner>/<repo>` แม่นยำและโปรเจ็คยังใช้งานได้ ผู้ใช้รันเองแล้วค่อย `rokit install`
 - **Manifest คือบันทึก:** `.rbxsetup.json` เขียนด้วย schema version 1 และตัวเลือกทั้งหมด เป็นบันทึกของ scaffold ไม่ได้แทนที่ `rokit.toml` หรือ `wally.toml`
 - **ไม่ commit/remote:** `git init` สร้าง repository เท่านั้น ไม่มี commit, เปลี่ยน branch, remote หรือ push
@@ -82,7 +82,7 @@ Electron E2E coverage ใหม่ (`tests/e2e/scaffold.spec.ts`):
 หมายเหตุสภาพแวดล้อมจริง:
 
 - `rojo build` จริงผ่านสำหรับ template ด้วย Rojo 7.7.1 ที่ cache/trust แล้ว
-- `rokit install` จริงบนเครื่องนี้หยุดที่ trust check ของ `UpliftGames/wally` (Rojo/Selene/StyLua/Lune trusted ใน cache แล้ว แต่ Wally ยังไม่) Placewright แสดงเป็น guidance ให้คำสั่ง trust ที่แม่นยำแทนการข้าม; flow ติดตั้ง toolchain ถูกทดสอบด้วย injected runner/shim และ E2E fake toolchain
+- `rokit install` จริงบนเครื่องนี้หยุดที่ trust check ของ `UpliftGames/wally` (Rojo/Selene/StyLua/Lune trusted ใน cache แล้ว แต่ Wally ยังไม่) Roblue แสดงเป็น guidance ให้คำสั่ง trust ที่แม่นยำแทนการข้าม; flow ติดตั้ง toolchain ถูกทดสอบด้วย injected runner/shim และ E2E fake toolchain
 
 ## สิ่งที่ตั้งใจเลื่อนออกไป
 

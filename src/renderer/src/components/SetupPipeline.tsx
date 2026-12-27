@@ -147,7 +147,7 @@ export function SetupPipeline({
     setScanning(true)
     setError(null)
     try {
-      const response = await window.placewright.setup.scan(refresh)
+      const response = await window.roblue.setup.scan(refresh)
       if (!mountedRef.current) return null
       if (!response.ok) {
         setError(response.error)
@@ -165,7 +165,7 @@ export function SetupPipeline({
 
   const loadVfsGrants = useCallback(async (): Promise<void> => {
     try {
-      const res = await window.placewright.studio.vfsGrants()
+      const res = await window.roblue.studio.vfsGrants()
       if (mountedRef.current && res.ok) {
         setVfsGrants(res.value)
       }
@@ -177,13 +177,13 @@ export function SetupPipeline({
   useEffect(() => {
     void runScan(false)
     void loadVfsGrants()
-    void window.placewright.setup
+    void window.roblue.setup
       .getDefaultProjectsDir()
       .then(async (res) => {
         if (!mountedRef.current || !res.ok) return
         setDefaultProjectsDir(res.value)
         setParentDir((current) => current || res.value)
-        const suggested = await window.placewright.setup.suggestProjectName(res.value)
+        const suggested = await window.roblue.setup.suggestProjectName(res.value)
         if (mountedRef.current && suggested.ok && suggested.value) {
           setProjectName(suggested.value)
         }
@@ -198,7 +198,7 @@ export function SetupPipeline({
   }, [step, loadVfsGrants])
 
   useEffect(() => {
-    const unsubscribe = window.placewright.setup.onProgress((event) => {
+    const unsubscribe = window.roblue.setup.onProgress((event) => {
       if (!mountedRef.current) return
       setProgress(event)
       if (event.phase !== 'completed') {
@@ -215,7 +215,7 @@ export function SetupPipeline({
   useEffect(() => {
     if (!studioPolling) return
     const timer = window.setInterval(() => {
-      void window.placewright.setup
+      void window.roblue.setup
         .scan(true)
         .then((res) => {
           if (!mountedRef.current || !res.ok) return
@@ -283,7 +283,7 @@ export function SetupPipeline({
     setBusy('git')
     setDrawerOpen(true)
     try {
-      const res = await window.placewright.setup.installTool({
+      const res = await window.roblue.setup.installTool({
         toolId: 'git',
         method: gitMethod
       })
@@ -309,7 +309,7 @@ export function SetupPipeline({
     setBusy('gh')
     setDrawerOpen(true)
     try {
-      const res = await window.placewright.setup.installTool({
+      const res = await window.roblue.setup.installTool({
         toolId: 'gh',
         method: ghMethod
       })
@@ -333,7 +333,7 @@ export function SetupPipeline({
     setBusy('rokit')
     setDrawerOpen(true)
     try {
-      const res = await window.placewright.setup.installTool({
+      const res = await window.roblue.setup.installTool({
         toolId: 'rokit',
         method: rokitMethod,
         rokitHome: rokitHome.trim() || undefined
@@ -363,7 +363,7 @@ export function SetupPipeline({
     setBusy('rokit-tools')
     setDrawerOpen(true)
     try {
-      const res = await window.placewright.setup.installRokitTools({
+      const res = await window.roblue.setup.installRokitTools({
         tools,
         trustApproved: approved
       })
@@ -389,7 +389,7 @@ export function SetupPipeline({
     setBusy('rojo-plugin')
     setDrawerOpen(true)
     try {
-      const res = await window.placewright.setup.installRojoPlugin()
+      const res = await window.roblue.setup.installRojoPlugin()
       if (!res.ok) {
         setError(res.error)
         return null
@@ -419,7 +419,7 @@ export function SetupPipeline({
       setDrawerOpen(true)
     }
     try {
-      const res = await window.placewright.setup.launchStudioInstaller(modeChoice)
+      const res = await window.roblue.setup.launchStudioInstaller(modeChoice)
       if (!res.ok) {
         setError(res.error)
         return
@@ -451,7 +451,7 @@ export function SetupPipeline({
       if (!current) return
 
       if (current.tools.find((t) => t.id === 'git')?.status !== 'ready') {
-        const res = await window.placewright.setup.installTool({
+        const res = await window.roblue.setup.installTool({
           toolId: 'git',
           method: 'managed-mingit'
         })
@@ -469,7 +469,7 @@ export function SetupPipeline({
       }
 
       if (current.tools.find((t) => t.id === 'rokit')?.status !== 'ready') {
-        const res = await window.placewright.setup.installTool({ toolId: 'rokit' })
+        const res = await window.roblue.setup.installTool({ toolId: 'rokit' })
         if (!res.ok) {
           setError(res.error)
           return
@@ -487,7 +487,7 @@ export function SetupPipeline({
         (id) => current!.tools.find((t) => t.id === id)?.status !== 'ready'
       )
       if (toolsToInstall.length > 0) {
-        const res = await window.placewright.setup.installRokitTools({
+        const res = await window.roblue.setup.installRokitTools({
           tools: toolsToInstall,
           trustApproved: true
         })
@@ -509,7 +509,7 @@ export function SetupPipeline({
         current.wingetAvailable &&
         current.tools.find((t) => t.id === 'studio')?.status !== 'ready'
       ) {
-        const res = await window.placewright.setup.installTool({
+        const res = await window.roblue.setup.installTool({
           toolId: 'studio',
           method: 'winget'
         })
@@ -531,7 +531,7 @@ export function SetupPipeline({
         current.tools.find((t) => t.id === 'rojo')?.status === 'ready' &&
         current.tools.find((t) => t.id === 'rojo-plugin')?.status !== 'ready'
       ) {
-        const res = await window.placewright.setup.installRojoPlugin()
+        const res = await window.roblue.setup.installRojoPlugin()
         if (res.ok) {
           current = res.value.machine
           setMachine(current)
@@ -557,7 +557,7 @@ export function SetupPipeline({
     setProbeResult(null)
     setBusy('probe')
     try {
-      const res = await window.placewright.agent.probe(activeAgentId, readyProject?.id)
+      const res = await window.roblue.agent.probe(activeAgentId, readyProject?.id)
       if (!res.ok) {
         setProbeError(res.error)
       } else {
@@ -573,7 +573,7 @@ export function SetupPipeline({
   async function handleBrowseAgentOverride(): Promise<void> {
     setError(null)
     try {
-      const res = await window.placewright.settings.pickAgentOverride(activeAgentId)
+      const res = await window.roblue.settings.pickAgentOverride(activeAgentId)
       if (!res.ok) {
         setError(res.error)
         return
@@ -602,7 +602,7 @@ export function SetupPipeline({
   async function handlePickParentDir(): Promise<void> {
     setError(null)
     try {
-      const res = await window.placewright.projects.pickFolder()
+      const res = await window.roblue.projects.pickFolder()
       if (!res.ok) {
         setError(res.error)
         return
@@ -625,7 +625,7 @@ export function SetupPipeline({
     setError(null)
     setBusy('create-project')
     try {
-      const res = await window.placewright.scaffold.create({
+      const res = await window.roblue.scaffold.create({
         projectName: trimmedName,
         parentDir: targetParent,
         templateId: SCAFFOLD_TEMPLATE_IDS.luauRojoBasic,
@@ -648,7 +648,7 @@ export function SetupPipeline({
   }
 
   async function loadProjectInspection(project: Project): Promise<void> {
-    const inspectRes = await window.placewright.setup.inspectProject(project.id)
+    const inspectRes = await window.roblue.setup.inspectProject(project.id)
     if (!inspectRes.ok) {
       setError(inspectRes.error)
       return
@@ -668,18 +668,18 @@ export function SetupPipeline({
     setInitResult(null)
     setBusy('open-project')
     try {
-      const picked = await window.placewright.projects.pickFolder()
+      const picked = await window.roblue.projects.pickFolder()
       if (!picked.ok) {
         setError(picked.error)
         return
       }
       if (!picked.value) return
-      const reg = await window.placewright.projects.register(picked.value)
+      const reg = await window.roblue.projects.register(picked.value)
       if (!reg.ok) {
         setError(reg.error)
         return
       }
-      const opened = await window.placewright.projects.open(reg.value.id)
+      const opened = await window.roblue.projects.open(reg.value.id)
       if (!opened.ok) {
         setError(opened.error)
         return
@@ -704,7 +704,7 @@ export function SetupPipeline({
     setInitResult(null)
     setBusy('clone-project')
     try {
-      const res = await window.placewright.git.clone({
+      const res = await window.roblue.git.clone({
         url: trimmedUrl,
         parentDir: targetParent,
         folderName: cloneFolderName.trim() || undefined
@@ -732,7 +732,7 @@ export function SetupPipeline({
     setError(null)
     setBusy('init-project')
     try {
-      const res = await window.placewright.setup.initializeProject({
+      const res = await window.roblue.setup.initializeProject({
         projectId: inspection.projectId,
         files,
         tools: {
@@ -762,7 +762,7 @@ export function SetupPipeline({
   async function handleFinish(openChat: boolean): Promise<void> {
     setBusy('finish')
     try {
-      await window.placewright.setup.completeOnboarding()
+      await window.roblue.setup.completeOnboarding()
       onComplete({ project: readyProject, openChat })
     } finally {
       if (mountedRef.current) setBusy(null)
@@ -770,12 +770,12 @@ export function SetupPipeline({
   }
 
   async function handleCancelInstall(): Promise<void> {
-    await window.placewright.setup.cancelInstall(progress?.operationId).catch(() => undefined)
+    await window.roblue.setup.cancelInstall(progress?.operationId).catch(() => undefined)
   }
 
   async function handleSkipAll(): Promise<void> {
     if (!reopened) {
-      await window.placewright.setup.completeOnboarding().catch(() => undefined)
+      await window.roblue.setup.completeOnboarding().catch(() => undefined)
     }
     onDismiss()
   }
@@ -796,7 +796,7 @@ export function SetupPipeline({
             <Icon name="brandMark" size={16} />
           </div>
           <div>
-            <h1>Placewright Setup Pipeline</h1>
+            <h1>Roblue Setup Pipeline</h1>
             <span>Prepare your Roblox development environment</span>
           </div>
         </div>
@@ -873,7 +873,7 @@ export function SetupPipeline({
                     <p className="eyebrow">Step 1 of 6</p>
                     <h2>Check this PC &amp; choose your setup mode</h2>
                     <p>
-                      Placewright installs portable developer tools right inside the app without
+                      Roblue installs portable developer tools right inside the app without
                       manual downloads, guides Roblox Studio setup, and initializes your project so
                       you can start chatting with AI immediately.
                     </p>
@@ -958,7 +958,7 @@ export function SetupPipeline({
                     <h3>Confirm Express Setup actions</h3>
                     <ul>
                       {gitTool?.status !== 'ready' ? (
-                        <li>Download &amp; verify portable MinGit into Placewright’s managed folder (no UAC).</li>
+                        <li>Download &amp; verify portable MinGit into Roblue’s managed folder (no UAC).</li>
                       ) : null}
                       {rokitTool?.status !== 'ready' ? (
                         <li>Download &amp; verify official Rokit binary and run self-install.</li>
@@ -983,7 +983,7 @@ export function SetupPipeline({
                               checked={expressIncludeStudio}
                               onChange={(e) => setExpressIncludeStudio(e.target.checked)}
                             />
-                            Also install Roblox Studio inside Placewright via winget (<code>Roblox.RobloxStudio</code>)
+                            Also install Roblox Studio inside Roblue via winget (<code>Roblox.RobloxStudio</code>)
                           </label>
                         </li>
                       ) : null}
@@ -1163,7 +1163,7 @@ export function SetupPipeline({
                           checked={ghMethod === 'managed-zip'}
                           onChange={() => setGhMethod('managed-zip')}
                         />
-                        Portable zip in Placewright
+                        Portable zip in Roblue
                       </label>
                       {machine?.wingetAvailable ? (
                         <label
@@ -1379,8 +1379,8 @@ export function SetupPipeline({
                     <p className="eyebrow">Step 4 of 6</p>
                     <h2>Roblox Studio &amp; Rojo plugin</h2>
                     <p>
-                      Roblox Studio runs its own installer outside Placewright. Once installed,
-                      Placewright detects StudioMCP.exe automatically. You can also skip this step
+                      Roblox Studio runs its own installer outside Roblue. Once installed,
+                      Roblue detects StudioMCP.exe automatically. You can also skip this step
                       for now — Studio features stay gated until ready.
                     </p>
                   </div>
@@ -1502,7 +1502,7 @@ export function SetupPipeline({
                     <button
                       type="button"
                       className="btn btn--secondary btn--small"
-                      onClick={() => void window.placewright.setup.openPluginsFolder()}
+                      onClick={() => void window.roblue.setup.openPluginsFolder()}
                       disabled={busy !== null}
                     >
                       <Icon name="folder" size={14} />
@@ -1578,7 +1578,7 @@ export function SetupPipeline({
                     <p className="eyebrow">Step 5 of 6</p>
                     <h2>AI agent (BYO ACP)</h2>
                     <p>
-                      Placewright automatically detects ACP-compatible agents installed on your
+                      Roblue automatically detects ACP-compatible agents installed on your
                       machine (Antigravity (agy), DeepSeek Harness, omp, Claude Code ACP, Codex
                       ACP, OpenCode, Pi ACP, Grok, Gemini CLI, and custom launchers). Pick your
                       active agent, test the handshake, or skip for now.
@@ -1709,7 +1709,7 @@ export function SetupPipeline({
                     <p className="eyebrow">Step 6 of 6</p>
                     <h2>Create or open your Roblox project</h2>
                     <p>
-                      Placewright automatically initializes rokit.toml, default.project.json,
+                      Roblue automatically initializes rokit.toml, default.project.json,
                       AGENTS.md, and starter configs so you can immediately start chatting with AI.
                     </p>
                   </div>
@@ -1859,7 +1859,7 @@ export function SetupPipeline({
                 ) : projectTab === 'open' ? (
                   <section className="setup-card">
                     <p style={{ margin: 0, color: 'var(--text-soft)', fontSize: '12.5px' }}>
-                      Open an existing folder. Placewright will scan for missing Roblox config files
+                      Open an existing folder. Roblue will scan for missing Roblox config files
                       and offer non-destructive initialization without overwriting anything you
                       already have.
                     </p>

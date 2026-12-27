@@ -18,8 +18,8 @@ async function launchApp(
     cwd: process.cwd(),
     env: {
       ...process.env,
-      PLACEWRIGHT_USER_DATA: userDataDir,
-      PLACEWRIGHT_ALLOW_MULTIPLE_INSTANCES: '1',
+      ROBLUE_USER_DATA: userDataDir,
+      ROBLUE_ALLOW_MULTIPLE_INSTANCES: '1',
       ELECTRON_DISABLE_SECURITY_WARNINGS: '1'
     }
   })
@@ -29,7 +29,7 @@ async function launchApp(
 }
 
 test('registers a project, persists it after relaunch, and exposes agent settings', async () => {
-  const tempRoot = mkdtempSync(path.join(os.tmpdir(), 'placewright-e2e-'))
+  const tempRoot = mkdtempSync(path.join(os.tmpdir(), 'roblue-e2e-'))
   const userDataDir = path.join(tempRoot, 'user-data')
   const projectDir = path.join(tempRoot, 'My Game')
   mkdirSync(path.join(projectDir, '.git'), { recursive: true })
@@ -116,7 +116,7 @@ test('registers a project, persists it after relaunch, and exposes agent setting
     await expect(updatesCard).toBeVisible()
     await expect(updatesCard).toContainText('Unavailable')
     await expect(updatesCard).toContainText(
-      'Automatic updates are only available in installed Placewright builds.'
+      'Automatic updates are only available in installed Roblue builds.'
     )
     const autoCheckToggle = page.getByLabel('Automatically check for updates')
     await expect(autoCheckToggle).toBeChecked()
@@ -142,7 +142,7 @@ test('registers a project, persists it after relaunch, and exposes agent setting
 })
 
 test('rejects unapproved folder registration, enforces CSP, and blocks external navigation', async () => {
-  const tempRoot = mkdtempSync(path.join(os.tmpdir(), 'placewright-security-e2e-'))
+  const tempRoot = mkdtempSync(path.join(os.tmpdir(), 'roblue-security-e2e-'))
   const userDataDir = path.join(tempRoot, 'user-data')
   const png = Buffer.from(
     'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
@@ -174,14 +174,14 @@ test('rejects unapproved folder registration, enforces CSP, and blocks external 
     const registration = await page.evaluate(async () => {
       const api = (
         globalThis as unknown as {
-          placewright: {
+          roblue: {
             projects: {
               register: (folderPath: string) => Promise<unknown>
               list: () => Promise<unknown>
             }
           }
         }
-      ).placewright
+      ).roblue
       const result = await api.projects.register('C:\\Windows')
       const list = await api.projects.list()
       return { result, list }

@@ -1,17 +1,17 @@
-# Placewright
+# Roblue
 
 [English](./README.md) · **ไทย**
 
 > **เดสก์ท็อปสตูดิโอแบบ AI-native สำหรับสร้างเกม Roblox ด้วย AI agent ที่ติดตั้งไว้ในเครื่องแล้ว**
 
-Placewright คือแอปเดสก์ท็อป Windows ที่รวมการ scaffold โปรเจ็ค, หน้าต่างแชท ACP สำหรับ AI agent ที่ติดตั้งไว้ในเครื่อง, การรีวิวโค้ด, Git และการเชื่อมต่อ Roblox Studio ไว้ใน workspace เดียวกัน
+Roblue คือแอปเดสก์ท็อป Windows ที่รวมการ scaffold โปรเจ็ค, หน้าต่างแชท ACP สำหรับ AI agent ที่ติดตั้งไว้ในเครื่อง, การรีวิวโค้ด, Git และการเชื่อมต่อ Roblox Studio ไว้ใน workspace เดียวกัน
 
 > [!NOTE]
-> **สถานะ: P0–P6 + Quiet Studio UI + Hardening ครบแล้ว** — Placewright มีครบทั้งธีม **Quiet Studio** (Top Control Bar กด `Playtest` / `Capture` / `Rojo` ได้จากทุกหน้า, Sidebar พับได้ `Ctrl+B`, Command Palette `Ctrl+K`), project registry พร้อม Relocate และ **Clone repo**, AI agent (**DeepSeek Harness** และ **omp**) พร้อม ACP auto-auth และ session reconnect/resume, แชทที่รองรับ **ค้นหา / ปักหมุด / เปลี่ยนชื่อ / Export Markdown / คิวข้อความ**, Copy code / Retry / Edit & Resend, `@file` autocomplete, Prompt Starters, **Studio Drawer** (`Send latest error to AI`), ไฟล์คำแนะนำ `AGENTS.md`, การ์ด ACP `plan` / token usage / `configOptions`, ตาราง **Permission Audit**, **Desktop Notifications**, change safety ที่ prune snapshot อัตโนมัติ, **Code workspace** แบบ lazy-load Monaco พร้อม **Luau Monarch tokenizer** จริง, Multi-tab, File CRUD, **File Watcher**, **Quick Open (`Ctrl+P`)**, **Workspace Search (`Ctrl+Shift+F`)**, **StyLua Format**, **Selene Lint** และ Review side-by-side, **Git & GitHub** (stage/commit/amend, **Stashes**, working-tree diff, discard, continue/abort, Git identity, GitHub CLI publish + ฟอร์ม PR), **Studio cockpit** (frame limit 36 MB, async `ProcessSupervisor`, save screenshot), ESLint, GitHub Actions CI และตัวติดตั้ง Windows NSIS/portable พร้อมไอคอนแอปจริง สิ่งที่รอตรวจกับสภาพแวดล้อมจริงคือ Roblox Studio ขณะเปิด place จริง, GitHub จริง และ DeepSeek Harness ACP เมื่อ auth พร้อม ดู [แผนฉบับละเอียด](./docs/PLAN.th.md) และเอกสารแต่ละเฟสด้านล่าง
+> **สถานะ: P0–P6 + Quiet Studio UI + Hardening ครบแล้ว** — Roblue มีครบทั้งธีม **Quiet Studio** (Top Control Bar กด `Playtest` / `Capture` / `Rojo` ได้จากทุกหน้า, Sidebar พับได้ `Ctrl+B`, Command Palette `Ctrl+K`), project registry พร้อม Relocate และ **Clone repo**, AI agent (**DeepSeek Harness** และ **omp**) พร้อม ACP auto-auth และ session reconnect/resume, แชทที่รองรับ **ค้นหา / ปักหมุด / เปลี่ยนชื่อ / Export Markdown / คิวข้อความ**, Copy code / Retry / Edit & Resend, `@file` autocomplete, Prompt Starters, **Studio Drawer** (`Send latest error to AI`), ไฟล์คำแนะนำ `AGENTS.md`, การ์ด ACP `plan` / token usage / `configOptions`, ตาราง **Permission Audit**, **Desktop Notifications**, change safety ที่ prune snapshot อัตโนมัติ, **Code workspace** แบบ lazy-load Monaco พร้อม **Luau Monarch tokenizer** จริง, Multi-tab, File CRUD, **File Watcher**, **Quick Open (`Ctrl+P`)**, **Workspace Search (`Ctrl+Shift+F`)**, **StyLua Format**, **Selene Lint** และ Review side-by-side, **Git & GitHub** (stage/commit/amend, **Stashes**, working-tree diff, discard, continue/abort, Git identity, GitHub CLI publish + ฟอร์ม PR), **Studio cockpit** (frame limit 36 MB, async `ProcessSupervisor`, save screenshot), ESLint, GitHub Actions CI และตัวติดตั้ง Windows NSIS/portable พร้อมไอคอนแอปจริง สิ่งที่รอตรวจกับสภาพแวดล้อมจริงคือ Roblox Studio ขณะเปิด place จริง, GitHub จริง และ DeepSeek Harness ACP เมื่อ auth พร้อม ดู [แผนฉบับละเอียด](./docs/PLAN.th.md) และเอกสารแต่ละเฟสด้านล่าง
 
-## ทำไมต้อง Placewright
+## ทำไมต้อง Roblue
 
-- **ใช้ AI agent ของคุณเอง** — แชทกับ AI agent ที่ติดตั้งไว้ในเครื่องผ่าน Agent Client Protocol (ACP) โดย Placewright ไม่ได้รันโมเดลและไม่เก็บ API key ของโมเดล รองรับ **DeepSeek Harness** และ **omp** เป็น provider ให้เลือก; เปลี่ยน active agent ได้ที่ Agent & Settings หรือ header ของ Chat
+- **ใช้ AI agent ของคุณเอง** — แชทกับ AI agent ที่ติดตั้งไว้ในเครื่องผ่าน Agent Client Protocol (ACP) โดย Roblue ไม่ได้รันโมเดลและไม่เก็บ API key ของโมเดล รองรับ **DeepSeek Harness** และ **omp** เป็น provider ให้เลือก; เปลี่ยน active agent ได้ที่ Agent & Settings หรือ header ของ Chat
 - **หลายเกมใน workspace เดียว** — ทุกโปรเจ็คเป็นโฟลเดอร์และ Git repository ของตัวเอง
 - **ตรวจ dependency ก่อนใช้งาน** — ทุกโปรเจ็คมี checklist สภาพแวดล้อมแบบ ComfyUI (Rokit, Rojo, Wally, Selene, StyLua, Lune, Git, GitHub CLI, AI agent, Roblox Studio) ถ้าเครื่องมือตัวไหนขาด ฟีเจอร์ที่ต้องใช้จะถูกปิดไว้ (Format/Lint, Rojo server, GitHub, แชท, playtest) จนกว่าสภาพแวดล้อมจะพร้อม และกด project setup เพื่อรัน `rokit install` พร้อมตรวจ Rojo build ได้ในคลิกเดียว
 - **Scaffold ในคลิกเดียว** — พร้อม Rojo, Rokit, Wally, lint, format และ Studio MCP ตั้งแต่เริ่ม
@@ -33,7 +33,7 @@ Placewright คือแอปเดสก์ท็อป Windows ที่ร�
 ## ทำงานอย่างไร
 
 ```text
-Placewright (Electron · ACP client)
+Roblue (Electron · ACP client)
 ├─ ACP chat ────── agent ที่ติดตั้งไว้ (DeepSeek Harness หรือ omp) ผ่าน ACP over stdio
 │                   └─ agent จัดการโมเดล, auth และ credential เอง
 ├─ Studio MCP ──── Roblox Studio MCP server built-in (stdio)
@@ -43,7 +43,7 @@ Placewright (Electron · ACP client)
 ```
 
 - **Local-first** — โปรเจ็คและ metadata อยู่ในเครื่อง; การเรียกโมเดลและ credential อยู่กับ agent (จะใช้ cloud หรือ local ก็ได้)
-- **Placewright เป็น ACP client ไม่ใช่ตัวรันโมเดล** — เชื่อมต่อกับ agent ที่ติดตั้งไว้แล้วบนเครื่อง (DeepSeek Harness และ omp) โดยไม่ bundle โมเดลและไม่จัดการ API key ของ provider
+- **Roblue เป็น ACP client ไม่ใช่ตัวรันโมเดล** — เชื่อมต่อกับ agent ที่ติดตั้งไว้แล้วบนเครื่อง (DeepSeek Harness และ omp) โดยไม่ bundle โมเดลและไม่จัดการ API key ของ provider
 - **ไฟล์คือ source of truth** — โค้ดอยู่ในไฟล์และ sync เข้า Studio ผ่าน Rojo; Studio MCP ใช้เพื่อ inspect, playtest และจัดการ asset
 - **Windows 10/11** — เริ่มจากเดสก์ท็อป Windows ก่อน
 
@@ -61,7 +61,7 @@ MVP ที่เสนอคือ **P0–P3**; ปัจจุบัน P4 P5 �
 
 ## การพัฒนา
 
-ความต้องการเบื้องต้น: Windows 10/11, Node.js 22.12+ (ทดสอบบน Node 26 และ Electron 45) และ npm โดย DeepSeek Harness และ Roblox Studio เป็นโปรแกรมที่ติดตั้งแยกต่างหาก ไม่ได้ bundle มากับ Placewright
+ความต้องการเบื้องต้น: Windows 10/11, Node.js 22.12+ (ทดสอบบน Node 26 และ Electron 45) และ npm โดย DeepSeek Harness และ Roblox Studio เป็นโปรแกรมที่ติดตั้งแยกต่างหาก ไม่ได้ bundle มากับ Roblue
 
 ```powershell
 npm install
@@ -85,4 +85,4 @@ npm run spike:studio # Studio MCP / Rojo environment check
 
 ## ข้อจำกัดความรับผิดชอบ
 
-Placewright เป็นโปรเจ็คอิสระ ไม่มีความเกี่ยวข้อง ไม่ได้รับการรับรอง และไม่ได้สนับสนุนโดย Roblox Corporation ROBLOX และ Roblox Studio เป็นเครื่องหมายการค้าของ Roblox Corporation ชื่อผลิตภัณฑ์อื่นเป็นทรัพย์สินของเจ้าของแต่ละราย
+Roblue เป็นโปรเจ็คอิสระ ไม่มีความเกี่ยวข้อง ไม่ได้รับการรับรอง และไม่ได้สนับสนุนโดย Roblox Corporation ROBLOX และ Roblox Studio เป็นเครื่องหมายการค้าของ Roblox Corporation ชื่อผลิตภัณฑ์อื่นเป็นทรัพย์สินของเจ้าของแต่ละราย

@@ -23,7 +23,7 @@ describe('GitHubAuthService & GitService built-in GitHub integration', () => {
   let logger: Logger
 
   beforeEach(() => {
-    tempRoot = mkdtempSync(path.join(os.tmpdir(), 'placewright-gh-auth-'))
+    tempRoot = mkdtempSync(path.join(os.tmpdir(), 'roblue-gh-auth-'))
     db = new AppDatabase(path.join(tempRoot, 'app.db'))
     settingsService = new SettingsService(new SettingsRepository(db.connection))
     projectService = new ProjectService(new ProjectRepository(db.connection))

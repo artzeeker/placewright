@@ -19,7 +19,7 @@ describe('SceneSyncService', () => {
   let logger: Logger
 
   beforeEach(() => {
-    tempRoot = mkdtempSync(path.join(os.tmpdir(), 'placewright-scene-sync-'))
+    tempRoot = mkdtempSync(path.join(os.tmpdir(), 'roblue-scene-sync-'))
     projectDir = path.join(tempRoot, 'My Game')
     mkdirSync(projectDir, { recursive: true })
     writeFileSync(

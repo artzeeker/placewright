@@ -209,7 +209,7 @@ interface HandleOptions {
   mutating?: boolean
 }
 
-const SHUTTING_DOWN_MESSAGE = 'Placewright is shutting down.'
+const SHUTTING_DOWN_MESSAGE = 'Roblue is shutting down.'
 const FOLDER_PICKER_REQUIRED_MESSAGE =
   'Folder must be selected using the native folder picker.'
 const MAX_SCREENSHOT_BYTES = 25 * 1024 * 1024
@@ -233,7 +233,7 @@ const ENVIRONMENT_INSTALL_URLS: Record<ProjectEnvironmentToolId, string | null> 
 const ONBOARDING_SCHEMA_VERSION = 1
 
 function sanitizeExportFileName(rawTitle: unknown): string {
-  const fallback = `placewright-chat-${Date.now()}.md`
+  const fallback = `roblue-chat-${Date.now()}.md`
   if (typeof rawTitle !== 'string') {
     return fallback
   }
@@ -393,7 +393,7 @@ function parseScreenshotDataUrl(dataUrl: string): { mime: string; buffer: Buffer
 }
 
 function sanitizeScreenshotName(suggestedName: unknown, extension: string): string {
-  const fallback = `placewright-screenshot-${Date.now()}.${extension}`
+  const fallback = `roblue-screenshot-${Date.now()}.${extension}`
   if (typeof suggestedName !== 'string') {
     return fallback
   }
@@ -2320,7 +2320,7 @@ export function registerIpcHandlers(services: IpcServices): void {
     async (sessionId) => {
       const id = requireString(sessionId, 'Chat session id')
       const markdown = services.chatService.exportSessionMarkdown(id)
-      let title = 'placewright-chat'
+      let title = 'roblue-chat'
       try {
         const detail = services.chatService.getSession(id)
         if (detail && typeof detail.title === 'string' && detail.title.trim()) {
@@ -2456,7 +2456,7 @@ export function registerIpcHandlers(services: IpcServices): void {
       typeof services.settingsService.getOnboardingCompletedVersion === 'function'
         ? services.settingsService.getOnboardingCompletedVersion()
         : ONBOARDING_SCHEMA_VERSION
-    const skippedByEnv = process.env.PLACEWRIGHT_SKIP_ONBOARDING === '1'
+    const skippedByEnv = process.env.ROBLUE_SKIP_ONBOARDING === '1'
     const completed = completedVersion >= ONBOARDING_SCHEMA_VERSION
     const savedDefault =
       typeof services.settingsService.getDefaultProjectsDir === 'function'

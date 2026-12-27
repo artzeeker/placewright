@@ -1,4 +1,4 @@
-# Placewright — Planning Document
+# Roblue — Planning Document
 
 **English** · [ไทย](./PLAN.th.md)
 
@@ -10,22 +10,22 @@ Related: [README](../README.md)
 
 ## 1. Product definition
 
-Placewright is a Windows desktop workspace for building Roblox games with AI agents that are already installed on the PC.
+Roblue is a Windows desktop workspace for building Roblox games with AI agents that are already installed on the PC.
 
-### What Placewright is
+### What Roblue is
 
 - An **ACP client and chat UI** for installed AI agents. DeepSeek Harness is the first supported agent.
 - A workspace and project manager, scaffold tool, change-review surface, Git UI, and Studio cockpit.
 - Local-first for project files and application metadata.
 
-### What Placewright is not
+### What Roblue is not
 
 - It is not a model runtime and does not bundle a model.
 - It does not manage model-provider API keys or take over agent credentials.
 - It has no agent loop or orchestration layer of its own.
 - It does not bundle DeepSeek Harness; it connects to a separately installed copy.
 
-The agent owns model choice, model access, authentication, credentials, and tool execution. The user talks to the agent through Placewright's chat window.
+The agent owns model choice, model access, authentication, credentials, and tool execution. The user talks to the agent through Roblue's chat window.
 
 ### MVP goal
 
@@ -49,13 +49,13 @@ The full editor, Git panel, GitHub workflow, and full Studio cockpit come after 
 | Detection | `PATH` → known default install path → manual override |
 | Process model | One agent process per active chat session; stop it on chat close or app quit |
 | Chat scope | Chat is bound to a project by default; sessions keep an optional `projectId` |
-| Model and auth | Managed by the agent; Placewright stores no model API keys |
+| Model and auth | Managed by the agent; Roblue stores no model API keys |
 | Guidance | Optional editable project instructions file; no hidden system prompts |
 | MVP cut | P0–P3 |
 | GitHub | P5, after auth and scope are decided |
 | Distribution | Do not bundle DeepSeek Harness; detect an installed copy |
 
-The ACP profile was verified on the development machine. Running `dsh --profile acp --help` reports that it serves automation clients over Agent Client Protocol stdio. Placewright must depend on the ACP protocol and documented CLI behavior, not private profile internals.
+The ACP profile was verified on the development machine. Running `dsh --profile acp --help` reports that it serves automation clients over Agent Client Protocol stdio. Roblue must depend on the ACP protocol and documented CLI behavior, not private profile internals.
 
 ## 3. Requirements
 
@@ -170,7 +170,7 @@ Preferred mechanism: an editable project instruction file created by the scaffol
 ### 6.1 Process boundaries
 
 ```text
-Placewright (Electron)
+Roblue (Electron)
 ├─ Renderer (React + Monaco)
 │   └─ typed IPC via preload (context isolation, sandbox, allowlist)
 └─ Main process
@@ -193,7 +193,7 @@ Placewright (Electron)
 | Scaffold manifest | `.rbxsetup.json` in project | Versioned schema; records template and tool choices |
 | Project registry, settings, chat sessions, transcripts, permission audit | SQLite in app data | No source code, no model keys, no credentials |
 | App-managed tokens, if any (for example GitHub later) | Windows Credential Manager | Never in SQLite or logs |
-| Agent credentials | Agent's own storage | Placewright never reads or copies them |
+| Agent credentials | Agent's own storage | Roblue never reads or copies them |
 | Logs | App data logs | Redact secrets and tokens; rotate |
 
 ### 6.3 Planning-level data model
@@ -249,7 +249,7 @@ Exit criteria:
 - Rejecting a permission prevents the action; allowing it lets the action proceed.
 - Closing a chat or quitting the app leaves no orphan agent processes.
 - Missing agent and authentication failures show actionable messages.
-- No model API keys or credentials are stored by Placewright.
+- No model API keys or credentials are stored by Roblue.
 
 ### P2 — Change safety
 

@@ -28,8 +28,8 @@ export interface ExecResult {
   stderrTruncated: boolean
 }
 
-const GIT_PATH_ENV = 'PLACEWRIGHT_GIT_PATH'
-const GH_PATH_ENV = 'PLACEWRIGHT_GH_PATH'
+const GIT_PATH_ENV = 'ROBLUE_GIT_PATH'
+const GH_PATH_ENV = 'ROBLUE_GH_PATH'
 const HARD_TIMEOUT_FALLBACK_MS = 2000
 const ACTIVE_PROCESS_SHUTDOWN_TIMEOUT_MS = 1500
 

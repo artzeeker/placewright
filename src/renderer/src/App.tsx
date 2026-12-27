@@ -141,11 +141,11 @@ export default function App() {
           infoResult,
           setupStateResult
         ] = await Promise.all([
-          window.placewright.projects.list(),
-          window.placewright.settings.get(),
-          window.placewright.agent.list(),
-          window.placewright.app.info(),
-          window.placewright.setup.getState()
+          window.roblue.projects.list(),
+          window.roblue.settings.get(),
+          window.roblue.agent.list(),
+          window.roblue.app.info(),
+          window.roblue.setup.getState()
         ])
 
         if (cancelled) {
@@ -216,7 +216,7 @@ export default function App() {
 
   useEffect(() => {
     let cancelled = false
-    void window.placewright.updater
+    void window.roblue.updater
       .getStatus()
       .then((result) => {
         if (!cancelled && result.ok) {
@@ -224,7 +224,7 @@ export default function App() {
         }
       })
       .catch(() => undefined)
-    void window.placewright.mcp
+    void window.roblue.mcp
       .list(false)
       .then((result) => {
         if (!cancelled && result.ok) {
@@ -238,14 +238,14 @@ export default function App() {
   }, [])
 
   useEffect(() => {
-    return window.placewright.updater.onStatusChanged((next) => {
+    return window.roblue.updater.onStatusChanged((next) => {
       setUpdateStatus(next)
       if (next.phase === 'downloaded') {
         setDismissedUpdateVersion(null)
         if (autoInstallAfterDownloadRef.current) {
           autoInstallAfterDownloadRef.current = false
           setBusyAction('update-install')
-          void window.placewright.updater
+          void window.roblue.updater
             .install()
             .then((result) => {
               if (!result.ok) {
@@ -265,9 +265,9 @@ export default function App() {
   }, [])
 
   useEffect(() => {
-    void window.placewright.app.setUnsavedChanges(codeDirty).catch(() => undefined)
+    void window.roblue.app.setUnsavedChanges(codeDirty).catch(() => undefined)
     return () => {
-      void window.placewright.app.setUnsavedChanges(false).catch(() => undefined)
+      void window.roblue.app.setUnsavedChanges(false).catch(() => undefined)
     }
   }, [codeDirty])
 
@@ -414,7 +414,7 @@ export default function App() {
       setGitSummary({ branch: null, dirtyCount: 0 })
       return
     }
-    void window.placewright.git
+    void window.roblue.git
       .status(projectId)
       .then((result) => {
         if (!result.ok || activeProjectIdRef.current !== projectId) {
@@ -437,12 +437,12 @@ export default function App() {
   useEffect(() => {
     const id = activeProject?.id
     if (!id) {
-      void window.placewright.scene.unwatch().catch(() => undefined)
+      void window.roblue.scene.unwatch().catch(() => undefined)
       return
     }
-    void window.placewright.scene.watch(id).catch(() => undefined)
+    void window.roblue.scene.watch(id).catch(() => undefined)
     return () => {
-      void window.placewright.scene.unwatch().catch(() => undefined)
+      void window.roblue.scene.unwatch().catch(() => undefined)
     }
   }, [activeProject?.id])
 
@@ -466,7 +466,7 @@ export default function App() {
       return
     }
     try {
-      const result = await window.placewright.studio.status(id, true)
+      const result = await window.roblue.studio.status(id, true)
       if (!result.ok) {
         return
       }
@@ -491,7 +491,7 @@ export default function App() {
     const requestId = pendingRequestRef.current + 1
     pendingRequestRef.current = requestId
     try {
-      const result = await window.placewright.chat.listChanges(id)
+      const result = await window.roblue.chat.listChanges(id)
       if (requestId !== pendingRequestRef.current || activeProjectIdRef.current !== id) {
         return
       }
@@ -519,7 +519,7 @@ export default function App() {
 
   useEffect(() => {
     let timer: number | null = null
-    const unsubscribe = window.placewright.chat.onEvent((event) => {
+    const unsubscribe = window.roblue.chat.onEvent((event) => {
       const affectsChanges =
         ((event.type === 'part_created' || event.type === 'part_updated') &&
           event.part.kind === 'changes') ||
@@ -549,7 +549,7 @@ export default function App() {
   }, [refreshPendingChanges, refreshGitSummary])
 
   const loadProjects = useCallback(async (): Promise<Project[]> => {
-    const result = await window.placewright.projects.list()
+    const result = await window.roblue.projects.list()
     if (!result.ok) {
       throw new Error(result.error)
     }
@@ -558,7 +558,7 @@ export default function App() {
   }, [])
 
   const refreshMcpServers = useCallback(async (refresh = false): Promise<void> => {
-    const result = await window.placewright.mcp.list(refresh)
+    const result = await window.roblue.mcp.list(refresh)
     if (!result.ok) {
       throw new Error(result.error)
     }
@@ -576,12 +576,12 @@ export default function App() {
     setError(null)
     setBusyAction('add')
     try {
-      const picked = unwrap(await window.placewright.projects.pickFolder())
+      const picked = unwrap(await window.roblue.projects.pickFolder())
       if (!picked) {
         return
       }
-      const registered = unwrap(await window.placewright.projects.register(picked))
-      const opened = unwrap(await window.placewright.projects.open(registered.id))
+      const registered = unwrap(await window.roblue.projects.register(picked))
+      const opened = unwrap(await window.roblue.projects.open(registered.id))
       setActiveProjectId(opened.id)
       setSettings((current) =>
         current ? { ...current, activeProjectId: opened.id } : current
@@ -610,7 +610,7 @@ export default function App() {
     setError(null)
     setBusyAction(`open:${project.id}`)
     try {
-      const opened = unwrap(await window.placewright.projects.open(project.id))
+      const opened = unwrap(await window.roblue.projects.open(project.id))
       setActiveProjectId(opened.id)
       setSettings((current) =>
         current ? { ...current, activeProjectId: opened.id } : current
@@ -633,7 +633,7 @@ export default function App() {
       return
     }
     const confirmed = await confirm({
-      title: `Remove "${project.name}" from Placewright?`,
+      title: `Remove "${project.name}" from Roblue?`,
       message:
         'Files on disk stay intact. Local chat history and review snapshots for this project will be removed.',
       confirmLabel: 'Remove project',
@@ -647,7 +647,7 @@ export default function App() {
     setError(null)
     setBusyAction(`remove:${project.id}`)
     try {
-      unwrap(await window.placewright.projects.remove(project.id))
+      unwrap(await window.roblue.projects.remove(project.id))
       const remaining = await loadProjects()
       if (activeProjectId === project.id) {
         setActiveProjectId('')
@@ -674,7 +674,7 @@ export default function App() {
     setError(null)
     setBusyAction(`reveal:${project.id}`)
     try {
-      unwrap(await window.placewright.projects.reveal(project.id))
+      unwrap(await window.roblue.projects.reveal(project.id))
     } catch (caught) {
       setError(toMessage(caught))
     } finally {
@@ -689,11 +689,11 @@ export default function App() {
     setError(null)
     setBusyAction(`relocate:${project.id}`)
     try {
-      const picked = unwrap(await window.placewright.projects.pickFolder())
+      const picked = unwrap(await window.roblue.projects.pickFolder())
       if (!picked) {
         return
       }
-      const relocated = unwrap(await window.placewright.projects.relocate(project.id, picked))
+      const relocated = unwrap(await window.roblue.projects.relocate(project.id, picked))
       setProjects((current) =>
         current.map((item) => (item.id === relocated.id ? relocated : item))
       )
@@ -775,7 +775,7 @@ export default function App() {
     setBusyAction('app-preferences')
     setSettings((current) => (current ? { ...current, ...patch } : current))
     try {
-      const saved = unwrap(await window.placewright.settings.setAppPreferences(patch))
+      const saved = unwrap(await window.roblue.settings.setAppPreferences(patch))
       setSettings(saved)
     } catch (caught) {
       if (previous) setSettings(previous)
@@ -792,7 +792,7 @@ export default function App() {
     setError(null)
     try {
       const saved = unwrap(
-        await window.placewright.settings.setDefaultAgentModel(agentId, modelId)
+        await window.roblue.settings.setDefaultAgentModel(agentId, modelId)
       )
       setSettings(saved)
     } catch (caught) {
@@ -807,7 +807,7 @@ export default function App() {
     setError(null)
     try {
       const saved = unwrap(
-        await window.placewright.settings.setDefaultAgentEffort(agentId, effort)
+        await window.roblue.settings.setDefaultAgentEffort(agentId, effort)
       )
       setSettings(saved)
     } catch (caught) {
@@ -822,7 +822,7 @@ export default function App() {
     setError(null)
     try {
       const saved = unwrap(
-        await window.placewright.settings.setDefaultAgentPermission(agentId, mode)
+        await window.roblue.settings.setDefaultAgentPermission(agentId, mode)
       )
       setSettings(saved)
     } catch (caught) {
@@ -848,7 +848,7 @@ export default function App() {
     )
     try {
       const saved = unwrap(
-        await window.placewright.settings.setFeatureAgent(feature, config)
+        await window.roblue.settings.setFeatureAgent(feature, config)
       )
       setSettings(saved)
     } catch (caught) {
@@ -868,7 +868,7 @@ export default function App() {
     )
     try {
       const saved = unwrap(
-        await window.placewright.settings.setDesktopNotifications(enabled)
+        await window.roblue.settings.setDesktopNotifications(enabled)
       )
       setSettings(saved)
     } catch (caught) {
@@ -895,7 +895,7 @@ export default function App() {
     )
     try {
       const saved = unwrap(
-        await window.placewright.settings.setAutoCheckUpdates(enabled)
+        await window.roblue.settings.setAutoCheckUpdates(enabled)
       )
       setSettings(saved)
     } catch (caught) {
@@ -917,7 +917,7 @@ export default function App() {
     setError(null)
     setBusyAction('update-check')
     try {
-      const status = unwrap(await window.placewright.updater.check())
+      const status = unwrap(await window.roblue.updater.check())
       setUpdateStatus(status)
     } catch (caught) {
       setError(toMessage(caught))
@@ -935,7 +935,7 @@ export default function App() {
         title: 'Discard unsaved changes and update?',
         message: 'You have unsaved changes in the code editor.',
         detail:
-          'Placewright will download the update, install it, and restart, discarding those edits.',
+          'Roblue will download the update, install it, and restart, discarding those edits.',
         confirmLabel: 'Discard & update',
         cancelLabel: 'Cancel',
         tone: 'danger'
@@ -949,12 +949,12 @@ export default function App() {
     setError(null)
     setBusyAction('update-download')
     try {
-      const status = unwrap(await window.placewright.updater.download())
+      const status = unwrap(await window.roblue.updater.download())
       setUpdateStatus(status)
       if (status.phase === 'downloaded' && autoInstallAfterDownloadRef.current) {
         autoInstallAfterDownloadRef.current = false
         setBusyAction('update-install')
-        unwrap(await window.placewright.updater.install())
+        unwrap(await window.roblue.updater.install())
       } else if (status.phase === 'error') {
         autoInstallAfterDownloadRef.current = false
       }
@@ -987,7 +987,7 @@ export default function App() {
     setError(null)
     setBusyAction('update-install')
     try {
-      unwrap(await window.placewright.updater.install())
+      unwrap(await window.roblue.updater.install())
     } catch (caught) {
       setError(toMessage(caught))
     } finally {
@@ -1014,13 +1014,13 @@ export default function App() {
     setBusyAction('save-override')
     try {
       const saved = unwrap(
-        await window.placewright.settings.setAgentOverride(targetAgentId, nextPath)
+        await window.roblue.settings.setAgentOverride(targetAgentId, nextPath)
       )
       setSettings(saved)
       delete overrideDraftsRef.current[targetAgentId]
       setOverrideInput(saved.agentOverridePaths[targetAgentId] ?? '')
       refreshActiveEnvironment()
-      const detected = await window.placewright.agent.list()
+      const detected = await window.roblue.agent.list()
       if (detected.ok) {
         setAgents(detected.value)
       } else {
@@ -1042,7 +1042,7 @@ export default function App() {
     setError(null)
     setBusyAction('agent-refresh')
     try {
-      const detected = unwrap(await window.placewright.agent.list())
+      const detected = unwrap(await window.roblue.agent.list())
       setAgents(detected)
       refreshActiveEnvironment()
       setProbeResult(null)
@@ -1065,7 +1065,7 @@ export default function App() {
     setError(null)
     setBusyAction('agent-select')
     try {
-      const saved = unwrap(await window.placewright.settings.setActiveAgent(agentId))
+      const saved = unwrap(await window.roblue.settings.setActiveAgent(agentId))
       setSettings(saved)
       setActiveAgentId(saved.activeAgentId)
       const draft = overrideDraftsRef.current[saved.activeAgentId]
@@ -1088,7 +1088,7 @@ export default function App() {
     setProbeError(null)
     setBusyAction('probe')
     try {
-      const result = await window.placewright.agent.probe(activeAgentId, activeProject?.id)
+      const result = await window.roblue.agent.probe(activeAgentId, activeProject?.id)
       if (result.ok) {
         setProbeResult(result.value)
       } else {
@@ -1123,7 +1123,7 @@ export default function App() {
       setSetupReopened(false)
       try {
         await loadProjects()
-        const detected = await window.placewright.agent.list()
+        const detected = await window.roblue.agent.list()
         if (detected.ok) {
           setAgents(detected.value)
         }
@@ -1161,14 +1161,14 @@ export default function App() {
   const handleSetupOverrideSave = useCallback(
     async (agentId: AgentId, launcherPath: string) => {
       const saved = unwrap(
-        await window.placewright.settings.setAgentOverride(agentId, launcherPath)
+        await window.roblue.settings.setAgentOverride(agentId, launcherPath)
       )
       setSettings(saved)
       delete overrideDraftsRef.current[agentId]
       if (agentId === activeAgentId) {
         setOverrideInput(saved.agentOverridePaths[agentId] ?? '')
       }
-      const detected = await window.placewright.agent.list()
+      const detected = await window.roblue.agent.list()
       if (detected.ok) {
         setAgents(detected.value)
       }
@@ -1291,7 +1291,7 @@ export default function App() {
             <div className="update-banner__body">
               {updateStatus.phase === 'available' ? (
                 <span>
-                  Placewright{' '}
+                  Roblue{' '}
                   <strong>
                     {updateStatus.availableVersion
                       ? `v${updateStatus.availableVersion}`
@@ -1319,7 +1319,7 @@ export default function App() {
                 <span>Installing update and restarting…</span>
               ) : (
                 <span>
-                  Placewright{' '}
+                  Roblue{' '}
                   <strong>
                     {updateStatus.availableVersion
                       ? `v${updateStatus.availableVersion}`
@@ -1500,8 +1500,8 @@ export default function App() {
               onOpenSetupWizard={handleOpenSetupWizard}
               onAgentsChanged={async () => {
                 const [settingsRes, agentsRes] = await Promise.all([
-                  window.placewright.settings.get(),
-                  window.placewright.agent.list()
+                  window.roblue.settings.get(),
+                  window.roblue.agent.list()
                 ])
                 if (settingsRes.ok) {
                   setSettings(settingsRes.value)

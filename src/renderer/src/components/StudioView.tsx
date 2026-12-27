@@ -147,7 +147,7 @@ export function StudioView({ project, onGoProjects }: StudioViewProps): React.JS
       return
     }
     let cancelled = false
-    void window.placewright.scene
+    void window.roblue.scene
       .status(projectId)
       .then((res) => {
         if (!cancelled && projectIdRef.current === projectId && res.ok) {
@@ -155,7 +155,7 @@ export function StudioView({ project, onGoProjects }: StudioViewProps): React.JS
         }
       })
       .catch(() => undefined)
-    const unsubscribe = window.placewright.scene.onUpdated((event) => {
+    const unsubscribe = window.roblue.scene.onUpdated((event) => {
       if (event.projectId === projectId && mountedRef.current) {
         setSceneStatus(event.status)
       }
@@ -172,14 +172,14 @@ export function StudioView({ project, onGoProjects }: StudioViewProps): React.JS
     setNotice(null)
     setSceneBusy('open')
     try {
-      const res = await window.placewright.scene.openInStudio(projectId)
+      const res = await window.roblue.scene.openInStudio(projectId)
       if (!res.ok) {
         setActionError(res.error)
         return
       }
       setSceneStatus(res.value.status)
       setNotice(res.value.message)
-      const studioRes = await window.placewright.studio.status(projectId, true)
+      const studioRes = await window.roblue.studio.status(projectId, true)
       if (studioRes.ok) {
         setStatus(studioRes.value)
         patchStudioCache(projectId, { status: studioRes.value })
@@ -197,7 +197,7 @@ export function StudioView({ project, onGoProjects }: StudioViewProps): React.JS
     setNotice(null)
     setSceneBusy('create')
     try {
-      const res = await window.placewright.scene.createPlace(projectId)
+      const res = await window.roblue.scene.createPlace(projectId)
       if (!res.ok) {
         setActionError(res.error)
         return
@@ -419,7 +419,7 @@ export function StudioView({ project, onGoProjects }: StudioViewProps): React.JS
       setLoading(true)
     }
     try {
-      const result = await window.placewright.studio.status(id, mode === 'refresh')
+      const result = await window.roblue.studio.status(id, mode === 'refresh')
       if (!mountedRef.current || projectIdRef.current !== id) return
       if (requestSeq !== statusRequestSeqRef.current) return
       if (!result.ok) {
@@ -558,7 +558,7 @@ export function StudioView({ project, onGoProjects }: StudioViewProps): React.JS
       selectedStudioIdRef.current === targetStudioId &&
       consoleRequestSeqRef.current === requestSeq
     try {
-      const result = await window.placewright.studio.console(targetProjectId, targetStudioId)
+      const result = await window.roblue.studio.console(targetProjectId, targetStudioId)
       if (!isCurrent()) return
       if (!result.ok) {
         setConsoleError(result.error)
@@ -645,7 +645,7 @@ export function StudioView({ project, onGoProjects }: StudioViewProps): React.JS
     if (!projectId) return
     const targetProjectId = projectId
     const value = await perform('rojo-start', targetProjectId, null, () =>
-      window.placewright.studio.rojoStart(targetProjectId)
+      window.roblue.studio.rojoStart(targetProjectId)
     )
     if (!mountedRef.current || projectIdRef.current !== targetProjectId) return
     if (value) {
@@ -660,7 +660,7 @@ export function StudioView({ project, onGoProjects }: StudioViewProps): React.JS
     if (!projectId) return
     const targetProjectId = projectId
     const value = await perform('rojo-stop', targetProjectId, null, () =>
-      window.placewright.studio.rojoStop(targetProjectId)
+      window.roblue.studio.rojoStop(targetProjectId)
     )
     if (!mountedRef.current || projectIdRef.current !== targetProjectId) return
     if (value) {
@@ -677,7 +677,7 @@ export function StudioView({ project, onGoProjects }: StudioViewProps): React.JS
       isStart ? 'play-start' : 'play-stop',
       targetProjectId,
       targetStudioId,
-      () => window.placewright.studio.setPlay(targetProjectId, targetStudioId, isStart)
+      () => window.roblue.studio.setPlay(targetProjectId, targetStudioId, isStart)
     )
     if (
       !mountedRef.current ||
@@ -699,7 +699,7 @@ export function StudioView({ project, onGoProjects }: StudioViewProps): React.JS
     const targetProjectId = projectId
     const targetStudioId = activeStudio.id
     const value = await perform('screenshot', targetProjectId, targetStudioId, () =>
-      window.placewright.studio.screenshot(targetProjectId, targetStudioId)
+      window.roblue.studio.screenshot(targetProjectId, targetStudioId)
     )
     if (
       !mountedRef.current ||
@@ -722,7 +722,7 @@ export function StudioView({ project, onGoProjects }: StudioViewProps): React.JS
     const screenshotDataUrl = screenshot.dataUrl
     const suggestedName = `${project.name}-studio`
     const value = await perform('save-screenshot', targetProjectId, null, () =>
-      window.placewright.studio.saveScreenshot(targetProjectId, screenshotDataUrl, suggestedName)
+      window.roblue.studio.saveScreenshot(targetProjectId, screenshotDataUrl, suggestedName)
     )
     if (!mountedRef.current || projectIdRef.current !== targetProjectId) return
     if (!value) return

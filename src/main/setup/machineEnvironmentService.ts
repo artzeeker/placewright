@@ -36,9 +36,9 @@ import {
 import { ROBLOX_CREATOR_HUB_URL } from './toolCatalog'
 
 const VERSION_TIMEOUT_MS = 10_000
-const GIT_PATH_ENV = 'PLACEWRIGHT_GIT_PATH'
-const GH_PATH_ENV = 'PLACEWRIGHT_GH_PATH'
-const ROJO_PATH_ENV = 'PLACEWRIGHT_ROJO_PATH'
+const GIT_PATH_ENV = 'ROBLUE_GIT_PATH'
+const GH_PATH_ENV = 'ROBLUE_GH_PATH'
+const ROJO_PATH_ENV = 'ROBLUE_ROJO_PATH'
 
 export interface MachineEnvironmentServiceOptions {
   agentService: AgentService
@@ -275,7 +275,7 @@ export class MachineEnvironmentService {
         version: null,
         path: path.resolve(overrideRaw),
         message: `${GIT_PATH_ENV} points to a file that does not exist: ${path.resolve(overrideRaw)}`,
-        guidance: ['Fix PLACEWRIGHT_GIT_PATH or install portable MinGit in Placewright.']
+        guidance: ['Fix ROBLUE_GIT_PATH or install portable MinGit in Roblue.']
       }
     }
     if (!resolved || !isFile(resolved)) {
@@ -286,9 +286,9 @@ export class MachineEnvironmentService {
         version: null,
         path: null,
         message:
-          'Git was not found. Install portable MinGit in Placewright (no admin prompt required) or install Git via winget.',
+          'Git was not found. Install portable MinGit in Roblue (no admin prompt required) or install Git via winget.',
         guidance: [
-          'Use Express Setup to install portable MinGit inside Placewright.',
+          'Use Express Setup to install portable MinGit inside Roblue.',
           'Or choose winget in Custom mode to install Git system-wide.'
         ]
       }
@@ -342,7 +342,7 @@ export class MachineEnvironmentService {
         version: null,
         path: path.resolve(overrideRaw),
         message: `${GH_PATH_ENV} points to a file that does not exist: ${path.resolve(overrideRaw)}`,
-        guidance: ['Fix PLACEWRIGHT_GH_PATH or install GitHub CLI inside Placewright.']
+        guidance: ['Fix ROBLUE_GH_PATH or install GitHub CLI inside Roblue.']
       }
     }
     if (!resolved || !isFile(resolved)) {
@@ -425,7 +425,7 @@ export class MachineEnvironmentService {
         version: null,
         path: null,
         message:
-          'Rokit was not found. Install Rokit inside Placewright to manage Rojo, Wally, Selene, StyLua, and Lune.',
+          'Rokit was not found. Install Rokit inside Roblue to manage Rojo, Wally, Selene, StyLua, and Lune.',
         guidance: [
           'Click Install Rokit to download the official Windows binary and run self-install.'
         ]
@@ -497,7 +497,7 @@ export class MachineEnvironmentService {
             version: null,
             path: resolved,
             message: `${ROJO_PATH_ENV} points to a file that does not exist: ${resolved}`,
-            guidance: ['Fix PLACEWRIGHT_ROJO_PATH or install Rojo with Rokit.']
+            guidance: ['Fix ROBLUE_ROJO_PATH or install Rojo with Rokit.']
           }
         }
         toolPath = resolved
@@ -585,7 +585,7 @@ export class MachineEnvironmentService {
         path: result.info.mcpExecutable ?? result.info.studioExecutable,
         message: result.error,
         guidance: [
-          'Update Roblox Studio or check PLACEWRIGHT_STUDIO_MCP_PATH.'
+          'Update Roblox Studio or check ROBLUE_STUDIO_MCP_PATH.'
         ]
       }
     }
@@ -597,7 +597,7 @@ export class MachineEnvironmentService {
         version: null,
         path: null,
         message:
-          'Roblox Studio was not found. Install it directly inside Placewright via winget (Roblox.RobloxStudio) or download the official installer.',
+          'Roblox Studio was not found. Install it directly inside Roblue via winget (Roblox.RobloxStudio) or download the official installer.',
         guidance: [
           'Click Install Roblox Studio (winget) for one-click in-app installation.',
           'Or use Download & Run Installer / open Roblox Creator Hub as a fallback.'
@@ -710,7 +710,7 @@ export class MachineEnvironmentService {
         active?.message ??
         'No installed AI agent was detected. Install any ACP-compatible coding agent (DeepSeek Harness, omp, Claude Code ACP, Codex ACP, Gemini CLI, OpenCode, Goose, Kiro CLI, Copilot CLI, Qwen, Auggie) or add a custom launcher.',
       guidance: [
-        'Placewright automatically detects ACP-compatible agents installed on your PC.',
+        'Roblue automatically detects ACP-compatible agents installed on your PC.',
         'After installing, click Re-check or add a custom ACP agent in Agent & Settings.'
       ]
     }

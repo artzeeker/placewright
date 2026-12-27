@@ -61,7 +61,7 @@ describe('Logger', () => {
   let logPath: string
 
   beforeEach(() => {
-    tempRoot = mkdtempSync(path.join(os.tmpdir(), 'placewright-logger-test-'))
+    tempRoot = mkdtempSync(path.join(os.tmpdir(), 'roblue-logger-test-'))
     logPath = path.join(tempRoot, 'app.log')
   })
 

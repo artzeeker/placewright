@@ -82,9 +82,9 @@ let shuttingDown = false
 let hasUnsavedChanges = false
 let allowCloseWithUnsaved = false
 
-app.setName('Placewright')
+app.setName('Roblue')
 
-const userDataOverride = process.env.PLACEWRIGHT_USER_DATA
+const userDataOverride = process.env.ROBLUE_USER_DATA
 if (userDataOverride) {
   const resolved = path.resolve(userDataOverride)
   mkdirSync(resolved, { recursive: true })
@@ -155,9 +155,9 @@ function initializeRuntime(): Runtime {
   const userDataPath = app.getPath('userData')
   mkdirSync(userDataPath, { recursive: true })
 
-  const logPath = path.join(userDataPath, 'logs', 'placewright.log')
+  const logPath = path.join(userDataPath, 'logs', 'roblue.log')
   const logger = new Logger(logPath)
-  const databasePath = path.join(userDataPath, 'placewright.db')
+  const databasePath = path.join(userDataPath, 'roblue.db')
   const database = new AppDatabase(databasePath)
 
   const projectRepository = new ProjectRepository(database.connection)
@@ -214,7 +214,7 @@ function initializeRuntime(): Runtime {
         ? null
         : cfg.provider === 'custom' && secretVault.has(`directApi.key.${cfg.provider}`) && !cfg.baseUrl
           ? 'Enter a Base URL for your custom OpenAI-compatible provider.'
-          : 'Add an API key in Agent & Settings to use Placewright without installing a CLI agent.'
+          : 'Add an API key in Agent & Settings to use Roblue without installing a CLI agent.'
     }
   }
   const agentService = new AgentService({
@@ -503,7 +503,7 @@ function initializeRuntime(): Runtime {
     isShuttingDown: () => shuttingDown || cleanupStarted
   })
 
-  logger.info('Placewright started', {
+  logger.info('Roblue started', {
     version: app.getVersion(),
     electron: process.versions.electron,
     node: process.versions.node,
@@ -539,7 +539,7 @@ function createWindow(): void {
     minHeight: 680,
     show: false,
     backgroundColor: '#07080a',
-    title: 'Placewright',
+    title: 'Roblue',
     ...(process.platform === 'win32'
       ? {
           titleBarStyle: 'hidden' as const,
@@ -578,7 +578,7 @@ function createWindow(): void {
         cancelId: 0,
         title: 'Unsaved changes',
         message: 'You have unsaved changes in the Code editor.',
-        detail: 'Closing Placewright now will discard your unsaved edits.'
+        detail: 'Closing Roblue now will discard your unsaved edits.'
       })
       if (choice === 1) {
         allowCloseWithUnsaved = true
@@ -621,7 +621,7 @@ function createWindow(): void {
   }
 }
 
-const allowMultipleInstances = process.env.PLACEWRIGHT_ALLOW_MULTIPLE_INSTANCES === '1'
+const allowMultipleInstances = process.env.ROBLUE_ALLOW_MULTIPLE_INSTANCES === '1'
 const hasSingleInstanceLock = allowMultipleInstances || app.requestSingleInstanceLock()
 
 if (!hasSingleInstanceLock) {
@@ -641,15 +641,15 @@ if (!hasSingleInstanceLock) {
   app.whenReady().then(() => {
     if (process.platform === 'win32') {
       app.setAppUserModelId(
-        app.isPackaged ? 'com.placewright.app' : 'com.placewright.app.dev'
+        app.isPackaged ? 'com.roblue.app' : 'com.roblue.app.dev'
       )
     }
     const aboutIcon = resolveAppIconPath('png')
     app.setAboutPanelOptions({
-      applicationName: 'Placewright',
+      applicationName: 'Roblue',
       applicationVersion: app.getVersion(),
-      copyright: 'Copyright © 2026 Placewright',
-      website: 'https://github.com/artzeeker/placewright',
+      copyright: 'Copyright © 2026 Roblue',
+      website: 'https://github.com/artzeeker/roblue',
       ...(aboutIcon ? { iconPath: aboutIcon } : {})
     })
 
@@ -767,7 +767,7 @@ function cleanupRuntime(): Promise<void> {
     }
 
     try {
-      current.logger.info('Placewright stopped')
+      current.logger.info('Roblue stopped')
       current.database.close()
     } catch (error) {
       current.logger.error('Failed to close database', error)

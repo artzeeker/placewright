@@ -232,11 +232,11 @@ export async function glbBufferToObj(
   const io = new NodeIO()
   const doc = await io.readBinary(glbBuffer)
   const objLines: string[] = [
-    '# Exported by Placewright 3D Asset Forge',
+    '# Exported by Roblue 3D Asset Forge',
     `mtllib ${baseName}.mtl`,
     ''
   ]
-  const mtlLines: string[] = ['# Material library exported by Placewright', '']
+  const mtlLines: string[] = ['# Material library exported by Roblue', '']
   const writtenMaterials = new Set<string>()
 
   let vOffset = 1

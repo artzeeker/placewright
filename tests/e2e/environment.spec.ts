@@ -50,7 +50,7 @@ function writeCommandWrapper(
 }
 
 function createFixture(): Fixture {
-  const tempRoot = mkdtempSync(path.join(os.tmpdir(), 'placewright-env-e2e-'))
+  const tempRoot = mkdtempSync(path.join(os.tmpdir(), 'roblue-env-e2e-'))
   const userDataDir = path.join(tempRoot, 'user-data')
   const homeDir = path.join(tempRoot, 'home')
   const projectName = 'Env Demo'
@@ -143,11 +143,11 @@ async function launchApp(
   env.HOME = fixture.homeDir
   env.USERPROFILE = fixture.homeDir
   env.ROKIT_HOME = path.join(fixture.homeDir, 'rokit')
-  env.PLACEWRIGHT_ROBLOX_DIR = path.join(fixture.homeDir, 'AppData', 'Local', 'Roblox')
-  env.PLACEWRIGHT_USER_DATA = fixture.userDataDir
-  env.PLACEWRIGHT_ALLOW_MULTIPLE_INSTANCES = '1'
+  env.ROBLUE_ROBLOX_DIR = path.join(fixture.homeDir, 'AppData', 'Local', 'Roblox')
+  env.ROBLUE_USER_DATA = fixture.userDataDir
+  env.ROBLUE_ALLOW_MULTIPLE_INSTANCES = '1'
   env.ELECTRON_DISABLE_SECURITY_WARNINGS = '1'
-  env.PLACEWRIGHT_STUDIO_MCP_PATH = fixture.fakeStudioMcp
+  env.ROBLUE_STUDIO_MCP_PATH = fixture.fakeStudioMcp
 
   const app = await electron.launch({ args: ['.'], cwd: process.cwd(), env })
   const page = await app.firstWindow()

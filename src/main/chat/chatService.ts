@@ -235,7 +235,7 @@ function describeAgentError(
   if (/authentication|unauthorized|api key.*invalid|\b401\b/i.test(message)) {
     return {
       message,
-      hint: `${agentName} rejected its model credentials. Check the agent's model or sign-in settings outside Placewright, then try again.`
+      hint: `${agentName} rejected its model credentials. Check the agent's model or sign-in settings outside Roblue, then try again.`
     }
   }
 
@@ -2458,7 +2458,7 @@ export class ChatService {
 
   private assertNotShuttingDown(): void {
     if (this.shuttingDown) {
-      throw new Error('Placewright is shutting down.')
+      throw new Error('Roblue is shutting down.')
     }
   }
 

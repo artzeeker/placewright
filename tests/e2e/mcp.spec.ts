@@ -31,9 +31,9 @@ async function launchApp(
     cwd: process.cwd(),
     env: {
       ...process.env,
-      PLACEWRIGHT_USER_DATA: userDataDir,
-      PLACEWRIGHT_STUDIO_MCP_PATH: studioMcpPath,
-      PLACEWRIGHT_ALLOW_MULTIPLE_INSTANCES: '1',
+      ROBLUE_USER_DATA: userDataDir,
+      ROBLUE_STUDIO_MCP_PATH: studioMcpPath,
+      ROBLUE_ALLOW_MULTIPLE_INSTANCES: '1',
       ELECTRON_DISABLE_SECURITY_WARNINGS: '1'
     }
   })
@@ -44,7 +44,7 @@ async function launchApp(
 
 test('shares built-in required Roblox Studio MCP and custom HTTP MCP across all agents', async () => {
   test.setTimeout(90_000)
-  const tempRoot = mkdtempSync(path.join(os.tmpdir(), 'placewright-mcp-e2e-'))
+  const tempRoot = mkdtempSync(path.join(os.tmpdir(), 'roblue-mcp-e2e-'))
   const userDataDir = path.join(tempRoot, 'user-data')
   const projectDir = path.join(tempRoot, 'MCP Game')
   mkdirSync(path.join(projectDir, '.git'), { recursive: true })

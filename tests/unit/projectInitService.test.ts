@@ -30,7 +30,7 @@ describe('ProjectInitService', () => {
   let logger: Logger
 
   beforeEach(() => {
-    tempRoot = mkdtempSync(path.join(os.tmpdir(), 'placewright-init-'))
+    tempRoot = mkdtempSync(path.join(os.tmpdir(), 'roblue-init-'))
     projectDir = path.join(tempRoot, 'SampleGame')
     mkdirSync(projectDir, { recursive: true })
     project = {

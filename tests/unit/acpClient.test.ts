@@ -17,7 +17,7 @@ describe('AcpClient with a mock ACP agent', () => {
   let supervisor: ProcessSupervisor
 
   beforeEach(() => {
-    tempRoot = mkdtempSync(path.join(os.tmpdir(), 'placewright-acp-test-'))
+    tempRoot = mkdtempSync(path.join(os.tmpdir(), 'roblue-acp-test-'))
     cwd = path.join(tempRoot, 'project')
     mkdirSync(cwd, { recursive: true })
     supervisor = new ProcessSupervisor()
@@ -328,11 +328,11 @@ process.stdin.on('data', (chunk) => {
     const launcher = writeMockAgent(
       'grandchild-stdout',
       `import { spawn } from 'node:child_process'
-if (process.env.PLACEWRIGHT_HOLD_STDOUT !== '1') {
+if (process.env.ROBLUE_HOLD_STDOUT !== '1') {
   spawn(process.execPath, ['-e', 'setTimeout(() => process.exit(0), 900)'], {
     stdio: ['ignore', 'inherit', 'ignore'],
     windowsHide: true,
-    env: { ...process.env, PLACEWRIGHT_HOLD_STDOUT: '1' }
+    env: { ...process.env, ROBLUE_HOLD_STDOUT: '1' }
   })
 }
 process.stdin.setEncoding('utf8')

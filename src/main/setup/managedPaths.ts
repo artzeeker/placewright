@@ -4,9 +4,9 @@ import path from 'node:path'
 import type { RojoPluginStatus } from '@shared/contracts'
 import { ROJO_CREATOR_STORE_ASSET_ID } from './toolCatalog'
 
-export const MANAGED_TOOLS_DIR_ENV = 'PLACEWRIGHT_MANAGED_TOOLS_DIR'
-export const DEFAULT_PROJECTS_DIR_ENV = 'PLACEWRIGHT_DEFAULT_PROJECTS_DIR'
-export const ROBLOX_DIR_ENV = 'PLACEWRIGHT_ROBLOX_DIR'
+export const MANAGED_TOOLS_DIR_ENV = 'ROBLUE_MANAGED_TOOLS_DIR'
+export const DEFAULT_PROJECTS_DIR_ENV = 'ROBLUE_DEFAULT_PROJECTS_DIR'
+export const ROBLOX_DIR_ENV = 'ROBLUE_ROBLOX_DIR'
 
 function envValue(env: NodeJS.ProcessEnv, name: string): string | undefined {
   if (env[name] !== undefined) {
@@ -57,9 +57,9 @@ export function getManagedToolsDir(
   if (platform === 'win32') {
     const localAppData =
       envValue(env, 'LOCALAPPDATA')?.trim() || path.join(home, 'AppData', 'Local')
-    return path.join(localAppData, 'Placewright', 'tools')
+    return path.join(localAppData, 'Roblue', 'tools')
   }
-  return path.join(home, '.placewright', 'tools')
+  return path.join(home, '.roblue', 'tools')
 }
 
 export function managedGitCandidates(
@@ -114,7 +114,7 @@ export function getDefaultProjectsDir(
   if (override) {
     return path.resolve(override)
   }
-  return path.join(resolveHomeDir(env), 'Documents', 'Placewright Projects')
+  return path.join(resolveHomeDir(env), 'Documents', 'Roblue Projects')
 }
 
 export function getRobloxRootDir(

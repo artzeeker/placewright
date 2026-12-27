@@ -1,20 +1,20 @@
 {
-  "name": "placewright",
-  "productName": "Placewright",
-  "version": "0.4.0",
+  "name": "roblue",
+  "productName": "Roblue",
+  "version": "0.1.0",
   "private": true,
   "description": "AI-native desktop studio for building Roblox games with AI agents installed on your machine.",
   "author": {
     "name": "Artzeeker",
     "url": "https://github.com/artzeeker"
   },
-  "homepage": "https://github.com/artzeeker/placewright",
+  "homepage": "https://github.com/artzeeker/roblue",
   "repository": {
     "type": "git",
-    "url": "https://github.com/artzeeker/placewright.git"
+    "url": "https://github.com/artzeeker/roblue.git"
   },
   "bugs": {
-    "url": "https://github.com/artzeeker/placewright/issues"
+    "url": "https://github.com/artzeeker/roblue/issues"
   },
   "keywords": [
     "roblox",

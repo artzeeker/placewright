@@ -43,7 +43,7 @@ export function createManifest(options: CreateManifestOptions): RbxSetupManifest
     },
     createdAt: options.createdAt,
     generator: {
-      name: 'Placewright',
+      name: 'Roblue',
       version: options.appVersion
     },
     toolchain: buildToolchain(options.tools, options.pins),
@@ -176,7 +176,7 @@ export function parseManifest(value: unknown): RbxSetupManifest {
 
   if (value.schemaVersion !== 1) {
     throw new Error(
-      `Unsupported .rbxsetup.json schema version: ${String(value.schemaVersion)}. This version of Placewright understands schema version 1.`
+      `Unsupported .rbxsetup.json schema version: ${String(value.schemaVersion)}. This version of Roblue understands schema version 1.`
     )
   }
 
@@ -207,9 +207,9 @@ export function parseManifest(value: unknown): RbxSetupManifest {
     'template.version'
   )
   const generatorName = requireString(value.generator.name, 'generator.name')
-  if (generatorName !== 'Placewright') {
+  if (generatorName !== 'Roblue') {
     throw new Error(
-      'Invalid .rbxsetup.json: generator.name must be "Placewright".'
+      'Invalid .rbxsetup.json: generator.name must be "Roblue".'
     )
   }
   return {
@@ -224,7 +224,7 @@ export function parseManifest(value: unknown): RbxSetupManifest {
     },
     createdAt: requireIsoTimestamp(value.createdAt, 'createdAt'),
     generator: {
-      name: 'Placewright',
+      name: 'Roblue',
       version: requireString(value.generator.version, 'generator.version')
     },
     toolchain: validateToolchain(value.toolchain),

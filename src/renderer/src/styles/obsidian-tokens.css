@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Placewright — Obsidian Rounded Design Tokens & Syntax Highlighting
+   Roblue — Obsidian Rounded Design Tokens & Syntax Highlighting
    Single source of truth for palette, concentric radii, elevation, type scale,
    z-index layering, and highlight.js tokens matching Monaco.
    ========================================================================== */
@@ -74,7 +74,7 @@
   --topbar-height: 44px;
 }
 
-/* ---------- Obsidian highlight.js theme (aligned with Monaco placewright-dark) ---------- */
+/* ---------- Obsidian highlight.js theme (aligned with Monaco roblue-dark) ---------- */
 
 .hljs {
   color: #dcdfe6;

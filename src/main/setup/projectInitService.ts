@@ -200,7 +200,7 @@ export class ProjectInitService {
       {
         id: '.rbxsetup.json',
         relativePath: '.rbxsetup.json',
-        label: 'Placewright manifest',
+        label: 'Roblue manifest',
         description: 'Tracks scaffold template and pinned toolchain metadata.',
         exists: hasFile('.rbxsetup.json'),
         recommended: true

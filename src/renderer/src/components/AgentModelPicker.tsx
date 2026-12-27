@@ -30,7 +30,7 @@ export function useAgentModels(
 
   const fetchModels = useCallback(
     async (force: boolean) => {
-      if (!enabled || !agentId || !window.placewright?.agent?.listModels) {
+      if (!enabled || !agentId || !window.roblue?.agent?.listModels) {
         return
       }
       if (!force) {
@@ -42,7 +42,7 @@ export function useAgentModels(
       }
       setLoading(true)
       try {
-        const res = await window.placewright.agent.listModels(
+        const res = await window.roblue.agent.listModels(
           agentId,
           projectId ?? undefined,
           force

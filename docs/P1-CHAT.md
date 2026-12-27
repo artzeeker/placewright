@@ -1,4 +1,4 @@
-# Placewright — P1 ACP Chat Core
+# Roblue — P1 ACP Chat Core
 
 **English** · [ไทย](./P1-CHAT.th.md)
 
@@ -50,7 +50,7 @@ End-to-end UI verification uses the mock ACP agent fixture (`tests/fixtures/mock
 - **Close vs delete:** **Close chat** terminates the agent process and keeps the transcript; **Delete** removes the session and its local transcript. Neither touches project files.
 - **Project removal:** removing a project first closes its live chat processes, then deletes the project; SQLite cascades its local chat sessions and parts.
 - **No model secrets:** chat tables store transcripts and the ACP session id only. Model credentials remain with DeepSeek Harness; error messages are redacted for key-like strings.
-- **Actionable errors:** model-authentication failures produce an inline error part with a hint to fix the agent's model/sign-in settings outside Placewright. Missing-agent errors tell the user to check Agent & Settings. Unexpected process exits mark the session disconnected and suggest starting a new chat.
+- **Actionable errors:** model-authentication failures produce an inline error part with a hint to fix the agent's model/sign-in settings outside Roblue. Missing-agent errors tell the user to check Agent & Settings. Unexpected process exits mark the session disconnected and suggest starting a new chat.
 
 ## Deliberately deferred
 

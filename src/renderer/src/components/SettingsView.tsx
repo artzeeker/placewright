@@ -219,7 +219,7 @@ export function SettingsView({
 
   useEffect(() => {
     let cancelled = false
-    void window.placewright.settings
+    void window.roblue.settings
       .getDirectApi()
       .then((res) => {
         if (!cancelled && res.ok) {
@@ -230,7 +230,7 @@ export function SettingsView({
         }
       })
       .catch(() => undefined)
-    void window.placewright.agent
+    void window.roblue.agent
       .listInstallable()
       .then((res) => {
         if (!cancelled && res.ok) {
@@ -238,7 +238,7 @@ export function SettingsView({
         }
       })
       .catch(() => undefined)
-    void window.placewright.settings
+    void window.roblue.settings
       .getRobloxOpenCloud()
       .then((res) => {
         if (!cancelled && res.ok) {
@@ -248,7 +248,7 @@ export function SettingsView({
         }
       })
       .catch(() => undefined)
-    void window.placewright.setup
+    void window.roblue.setup
       .getDefaultProjectsDir()
       .then((res) => {
         if (!cancelled && res.ok) {
@@ -256,7 +256,7 @@ export function SettingsView({
         }
       })
       .catch(() => undefined)
-    const unsubscribe = window.placewright.agent.onInstallProgress((event) => {
+    const unsubscribe = window.roblue.agent.onInstallProgress((event) => {
       if (!cancelled) {
         setInstallProgress(event)
       }
@@ -273,7 +273,7 @@ export function SettingsView({
   }, [activeAgentId])
 
   async function refreshInstallableAgents(): Promise<void> {
-    const res = await window.placewright.agent.listInstallable()
+    const res = await window.roblue.agent.listInstallable()
     if (res.ok) {
       setInstallableAgents(res.value)
     }
@@ -285,7 +285,7 @@ export function SettingsView({
     setDaNotice(null)
     setDaError(null)
     try {
-      const res = await window.placewright.settings.setDirectApi({
+      const res = await window.roblue.settings.setDirectApi({
         provider: daProvider,
         baseUrl: daBaseUrl,
         customModel: daCustomModel,
@@ -313,7 +313,7 @@ export function SettingsView({
     setInstallError(null)
     setInstallProgress(null)
     try {
-      const res = await window.placewright.agent.install(agentId)
+      const res = await window.roblue.agent.install(agentId)
       if (!res.ok) {
         setInstallError(res.error)
         return
@@ -338,7 +338,7 @@ export function SettingsView({
     setOcNotice(null)
     setOcError(null)
     try {
-      const res = await window.placewright.settings.setRobloxOpenCloud({
+      const res = await window.roblue.settings.setRobloxOpenCloud({
         creatorType: ocCreatorType,
         creatorId: ocCreatorId,
         ...(clearKey ? { clearApiKey: true } : ocApiKey.trim() ? { apiKey: ocApiKey.trim() } : {})
@@ -361,7 +361,7 @@ export function SettingsView({
     if (pickingDefaultDir) return
     setPickingDefaultDir(true)
     try {
-      const res = await window.placewright.setup.pickDefaultProjectsDir()
+      const res = await window.roblue.setup.pickDefaultProjectsDir()
       if (res.ok && res.value) {
         setDefaultProjectsDir(res.value)
       }
@@ -379,7 +379,7 @@ export function SettingsView({
         .split(/\s+/)
         .map((part) => part.trim())
         .filter((part) => part.length > 0)
-      const res = await window.placewright.agent.addCustom({
+      const res = await window.roblue.agent.addCustom({
         name: customName,
         commandPath: customPath,
         args: parsedArgs
@@ -405,7 +405,7 @@ export function SettingsView({
     setCustomBusy(true)
     setCustomError(null)
     try {
-      const res = await window.placewright.agent.removeCustom(agentId)
+      const res = await window.roblue.agent.removeCustom(agentId)
       if (!res.ok) {
         setCustomError(res.error)
         return
@@ -419,7 +419,7 @@ export function SettingsView({
   }
 
   async function handlePickCustomPath(): Promise<void> {
-    const res = await window.placewright.settings.pickAgentOverride(AGENT_IDS.omp)
+    const res = await window.roblue.settings.pickAgentOverride(AGENT_IDS.omp)
     if (res.ok && res.value) {
       setCustomPath(res.value)
     }
@@ -431,7 +431,7 @@ export function SettingsView({
     setBrowseError(null)
     setBrowsing(true)
     try {
-      const result = await window.placewright.settings.pickAgentOverride(targetAgentId)
+      const result = await window.roblue.settings.pickAgentOverride(targetAgentId)
       if (activeAgentIdRef.current !== targetAgentId) return
       if (!result.ok) {
         setBrowseError(result.error)
@@ -865,7 +865,7 @@ export function SettingsView({
                 value={defaultProjectsDir}
                 readOnly
                 aria-label="Default projects folder"
-                placeholder="Documents\\Placewright Projects"
+                placeholder="Documents\\Roblue Projects"
                 data-testid="settings-default-projects-dir"
               />
               <button
@@ -1267,7 +1267,7 @@ export function SettingsView({
                     onChange={(e) => {
                       const next = e.target.value as DirectApiProviderId
                       setDaProvider(next)
-                      void window.placewright.settings
+                      void window.roblue.settings
                         .setDirectApi({ provider: next })
                         .then((res) => {
                           if (res.ok) setDirectApiStatus(res.value)
@@ -1431,7 +1431,7 @@ export function SettingsView({
                         <button
                           type="button"
                           className="btn btn--ghost btn--small"
-                          onClick={() => void window.placewright.agent.cancelInstall()}
+                          onClick={() => void window.roblue.agent.cancelInstall()}
                         >
                           Cancel
                         </button>

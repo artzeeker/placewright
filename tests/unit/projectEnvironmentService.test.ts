@@ -162,8 +162,8 @@ describe('ProjectEnvironmentService', () => {
     for (const tool of tools) {
       touch(path.join(fakeBin, `${tool}.exe`))
     }
-    if (tools.includes('rojo') && env.PLACEWRIGHT_ROBLOX_DIR) {
-      touch(path.join(env.PLACEWRIGHT_ROBLOX_DIR, 'Plugins', 'Rojo.rbxm'))
+    if (tools.includes('rojo') && env.ROBLUE_ROBLOX_DIR) {
+      touch(path.join(env.ROBLUE_ROBLOX_DIR, 'Plugins', 'Rojo.rbxm'))
     }
   }
 
@@ -234,7 +234,7 @@ describe('ProjectEnvironmentService', () => {
   }
 
   beforeEach(() => {
-    tempRoot = mkdtempSync(path.join(os.tmpdir(), 'placewright-env-test-'))
+    tempRoot = mkdtempSync(path.join(os.tmpdir(), 'roblue-env-test-'))
     homeDir = path.join(tempRoot, 'home')
     fakeBin = path.join(tempRoot, 'bin')
     projectDir = path.join(tempRoot, 'project')
@@ -247,7 +247,7 @@ describe('ProjectEnvironmentService', () => {
       HOME: homeDir,
       LOCALAPPDATA: path.join(tempRoot, 'local'),
       ProgramFiles: path.join(tempRoot, 'program-files'),
-      PLACEWRIGHT_ROBLOX_DIR: path.join(tempRoot, 'Roblox')
+      ROBLUE_ROBLOX_DIR: path.join(tempRoot, 'Roblox')
     }
     project = makeProject()
     writeRokitProject()
@@ -487,7 +487,7 @@ describe('ProjectEnvironmentService', () => {
     expect(status.setup.reason).toMatch(/no rokit\.toml/i)
   })
 
-  it('uses PLACEWRIGHT_ROJO_PATH and reports invalid overrides as broken', async () => {
+  it('uses ROBLUE_ROJO_PATH and reports invalid overrides as broken', async () => {
     const overrideRojo = path.join(tempRoot, 'custom-bin', 'my-rojo.cmd')
     touch(overrideRojo)
     const { runner, calls } = createRunner({
@@ -495,7 +495,7 @@ describe('ProjectEnvironmentService', () => {
     })
     const { service } = createService({
       runner,
-      env: { ...env, PLACEWRIGHT_ROJO_PATH: overrideRojo }
+      env: { ...env, ROBLUE_ROJO_PATH: overrideRojo }
     })
 
     const ready = await service.status(project.id)
@@ -515,13 +515,13 @@ describe('ProjectEnvironmentService', () => {
       runner,
       env: {
         ...env,
-        PLACEWRIGHT_ROJO_PATH: path.join(tempRoot, 'missing-rojo.cmd')
+        ROBLUE_ROJO_PATH: path.join(tempRoot, 'missing-rojo.cmd')
       }
     })
     const broken = await brokenService.status(project.id)
     expect(toolStatus(broken, 'rojo')).toMatchObject({
       status: 'broken',
-      message: expect.stringContaining('PLACEWRIGHT_ROJO_PATH')
+      message: expect.stringContaining('ROBLUE_ROJO_PATH')
     })
     expect(featureGate(broken, 'studio.rojo')?.enabled).toBe(false)
   })
@@ -582,7 +582,7 @@ describe('ProjectEnvironmentService', () => {
   })
 
   it('requires Rojo Studio plugin for Roblox projects and blocks studio.rojo when missing', async () => {
-    rmSync(path.join(env.PLACEWRIGHT_ROBLOX_DIR!, 'Plugins', 'Rojo.rbxm'))
+    rmSync(path.join(env.ROBLUE_ROBLOX_DIR!, 'Plugins', 'Rojo.rbxm'))
     const { service } = createService()
     const status = await service.status(project.id)
     expect(status.ready).toBe(false)
@@ -642,7 +642,7 @@ describe('ProjectEnvironmentService', () => {
     }
     const rokitPath = path.join(projectDir, 'rokit.toml')
     writeFileSync(rokitPath, readFileSync(rokitPath, 'utf8').replace('7.7.1', '7.8.1'))
-    const pluginPath = path.join(env.PLACEWRIGHT_ROBLOX_DIR!, 'Plugins', 'Rojo.rbxm')
+    const pluginPath = path.join(env.ROBLUE_ROBLOX_DIR!, 'Plugins', 'Rojo.rbxm')
     writeFileSync(pluginPath, makeBinary('7.7.1'))
     const { service } = createService({
       runner: createRunner({ versions: { rojo: 'Rojo 7.8.1' } }).runner

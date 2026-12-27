@@ -122,8 +122,8 @@ export function McpServersSection({
   async function loadExtras(): Promise<void> {
     try {
       const [presetsRes, nodeRes] = await Promise.all([
-        window.placewright.mcp.listPresets(),
-        window.placewright.setup.nodeStatus()
+        window.roblue.mcp.listPresets(),
+        window.roblue.setup.nodeStatus()
       ])
       if (presetsRes.ok) setPresets(presetsRes.value)
       if (nodeRes.ok) setNodeStatus(nodeRes.value)
@@ -141,7 +141,7 @@ export function McpServersSection({
     setActionError(null)
     setEnablingPresetId(presetId)
     try {
-      const res = await window.placewright.mcp.enablePreset(presetId)
+      const res = await window.roblue.mcp.enablePreset(presetId)
       if (!res.ok) {
         setActionError(res.error)
         return
@@ -162,7 +162,7 @@ export function McpServersSection({
     setFormError(null)
     setInstallingNode(true)
     try {
-      const res = await window.placewright.setup.installNode()
+      const res = await window.roblue.setup.installNode()
       if (!res.ok) {
         setFormError(res.error)
         return
@@ -207,7 +207,7 @@ export function McpServersSection({
     setActionError(null)
     setProbingId(server.id)
     try {
-      const result = await window.placewright.mcp.probe(server.id)
+      const result = await window.roblue.mcp.probe(server.id)
       if (!result.ok) {
         setActionError(result.error)
         return
@@ -230,7 +230,7 @@ export function McpServersSection({
     setActionError(null)
     setTogglingId(server.id)
     try {
-      const result = await window.placewright.mcp.setEnabled(server.id, enabled)
+      const result = await window.roblue.mcp.setEnabled(server.id, enabled)
       if (!result.ok) {
         setActionError(result.error)
         return
@@ -259,7 +259,7 @@ export function McpServersSection({
     setActionError(null)
     setDeletingId(server.id)
     try {
-      const result = await window.placewright.mcp.delete(server.id)
+      const result = await window.roblue.mcp.delete(server.id)
       if (!result.ok) {
         setActionError(result.error)
         return
@@ -287,7 +287,7 @@ export function McpServersSection({
     setFormError(null)
     setBrowsing(true)
     try {
-      const result = await window.placewright.mcp.pickCommand()
+      const result = await window.roblue.mcp.pickCommand()
       if (!result.ok) {
         setFormError(result.error)
         return
@@ -341,8 +341,8 @@ export function McpServersSection({
     try {
       const result =
         editor.mode === 'create'
-          ? await window.placewright.mcp.create(payload)
-          : await window.placewright.mcp.update(editor.serverId!, payload)
+          ? await window.roblue.mcp.create(payload)
+          : await window.roblue.mcp.update(editor.serverId!, payload)
       if (!result.ok) {
         setFormError(result.error)
         return
@@ -406,7 +406,7 @@ export function McpServersSection({
           <h2 className="label-with-tip">
             MCP servers
             <InfoTip
-              text="Configured once in Placewright and shared automatically with every ACP agent."
+              text="Configured once in Roblue and shared automatically with every ACP agent."
               label="MCP hub details"
               align="left"
             />
@@ -522,7 +522,7 @@ export function McpServersSection({
                   className="quiet-switch"
                   title={
                     server.required
-                      ? 'Required by Placewright'
+                      ? 'Required by Roblue'
                       : server.enabled
                         ? 'Disable for new chats'
                         : 'Enable for new chats'

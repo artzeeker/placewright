@@ -269,7 +269,7 @@ function formatGitFailure(action: string, result: ExecResult): string {
     )
   ) {
     guidance =
-      '\n\nThe local branch and its upstream have diverged. Placewright pulls with fast-forward only; reconcile the commits manually before pulling again.'
+      '\n\nThe local branch and its upstream have diverged. Roblue pulls with fast-forward only; reconcile the commits manually before pulling again.'
   } else if (
     /CONFLICT|Automatic merge failed|fix conflicts|unmerged paths/i.test(raw)
   ) {
@@ -277,7 +277,7 @@ function formatGitFailure(action: string, result: ExecResult): string {
       '\n\nThere are unresolved conflicts. Edit the conflicted files in Code, stage them, and commit.'
   } else if (/not fully merged/i.test(raw)) {
     guidance =
-      '\n\nThe branch has commits that are not merged. Merge it before deleting; Placewright does not force-delete branches.'
+      '\n\nThe branch has commits that are not merged. Merge it before deleting; Roblue does not force-delete branches.'
   }
 
   return `${message}${guidance}`
@@ -2367,8 +2367,8 @@ export class GitService {
     )
     const scriptBody =
       this.platform === 'win32'
-        ? '@echo off\r\necho %~1 | findstr /I "username" >nul\r\nif %ERRORLEVEL%==0 (\r\n  echo x-access-token\r\n) else (\r\n  echo %PLACEWRIGHT_GIT_ASKPASS_TOKEN%\r\n)\r\n'
-        : '#!/bin/sh\ncase "$1" in\n  *Username*|*username*) echo "x-access-token" ;;\n  *) printf "%s\\n" "$PLACEWRIGHT_GIT_ASKPASS_TOKEN" ;;\nesac\n'
+        ? '@echo off\r\necho %~1 | findstr /I "username" >nul\r\nif %ERRORLEVEL%==0 (\r\n  echo x-access-token\r\n) else (\r\n  echo %ROBLUE_GIT_ASKPASS_TOKEN%\r\n)\r\n'
+        : '#!/bin/sh\ncase "$1" in\n  *Username*|*username*) echo "x-access-token" ;;\n  *) printf "%s\\n" "$ROBLUE_GIT_ASKPASS_TOKEN" ;;\nesac\n'
     await writeFile(scriptPath, scriptBody, { encoding: 'utf8' })
     if (this.platform !== 'win32') {
       await chmod(scriptPath, 0o700).catch(() => undefined)
@@ -2381,7 +2381,7 @@ export class GitService {
           GIT_ASKPASS: scriptPath,
           GIT_TERMINAL_PROMPT: '0',
           GCM_INTERACTIVE: 'never',
-          PLACEWRIGHT_GIT_ASKPASS_TOKEN: token
+          ROBLUE_GIT_ASKPASS_TOKEN: token
         }
       })
     } finally {
@@ -2623,7 +2623,7 @@ export class GitService {
         ok: false,
         nested: true,
         root: realRoot,
-        message: `This folder is inside a Git repository at ${realRoot}. Open that repository root as the Placewright project to manage Git here.`
+        message: `This folder is inside a Git repository at ${realRoot}. Open that repository root as the Roblue project to manage Git here.`
       }
     }
     return { ok: true, nested: false, root: realProject, message: null }

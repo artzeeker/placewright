@@ -29,7 +29,7 @@ import {
 } from '../studio/studioMcpClient'
 
 const BUILTIN_LOCKED_MESSAGE =
-  'Roblox Studio MCP is built-in and required by Placewright.'
+  'Roblox Studio MCP is built-in and required by Roblue.'
 const MCP_NAME_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/
 const ENV_NAME_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/
 const HEADER_NAME_PATTERN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/
@@ -909,7 +909,7 @@ export class McpService {
       commandPath: server.resolvedCommand,
       args: server.args,
       env,
-      clientName: 'placewright',
+      clientName: 'roblue',
       clientVersion: this.appVersion,
       connectTimeoutMs: PROBE_TIMEOUT_MS,
       requestTimeoutMs: PROBE_TIMEOUT_MS,
@@ -958,7 +958,7 @@ export class McpService {
             protocolVersion: MCP_PROTOCOL_VERSION,
             capabilities: {},
             clientInfo: {
-              name: 'placewright',
+              name: 'roblue',
               version: this.appVersion
             }
           }
@@ -1235,7 +1235,7 @@ export class McpService {
         protocolVersion: MCP_PROTOCOL_VERSION,
         capabilities: {},
         clientInfo: {
-          name: 'placewright',
+          name: 'roblue',
           version: this.appVersion
         }
       })

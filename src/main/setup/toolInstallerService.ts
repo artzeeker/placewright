@@ -469,7 +469,7 @@ export class ToolInstallerService {
 
         const catalog = this.getCatalog()
         const entry = catalog.tools[toolId]
-        const tempZip = path.join(os.tmpdir(), `placewright-${toolId}-${randomUUID()}.zip`)
+        const tempZip = path.join(os.tmpdir(), `roblue-${toolId}-${randomUUID()}.zip`)
         op.trackTemp(tempZip)
 
         await this.downloadFile(
@@ -485,7 +485,7 @@ export class ToolInstallerService {
             ? os.tmpdir()
             : getManagedToolsDir(this.env, this.platform),
           toolId === 'rokit'
-            ? `placewright-rokit-stage-${randomUUID()}`
+            ? `roblue-rokit-stage-${randomUUID()}`
             : `.staging-${toolId}-${randomUUID()}`
         )
         op.trackTemp(stagingDir)
@@ -889,7 +889,7 @@ export class ToolInstallerService {
     const catalog = this.getCatalog()
     const installerPath = path.join(
       os.tmpdir(),
-      `Placewright-RobloxStudioInstaller-${randomUUID()}.exe`
+      `Roblue-RobloxStudioInstaller-${randomUUID()}.exe`
     )
     await this.downloadFile(
       catalog.studioInstallerUrl,
@@ -916,12 +916,12 @@ export class ToolInstallerService {
       percent: 100,
       bytesDownloaded: null,
       bytesTotal: null,
-      logLine: 'Complete the Roblox Studio installer window; Placewright will detect it automatically.'
+      logLine: 'Complete the Roblox Studio installer window; Roblue will detect it automatically.'
     })
     return {
       launched: true,
       message:
-        'Roblox Studio installer launched. Finish installing and open Studio once so Placewright detects StudioMCP.exe.'
+        'Roblox Studio installer launched. Finish installing and open Studio once so Roblue detects StudioMCP.exe.'
     }
   }
 

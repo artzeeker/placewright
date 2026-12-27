@@ -1,8 +1,8 @@
-import type { PlacewrightApi } from '@shared/contracts'
+import type { RoblueApi } from '@shared/contracts'
 
 declare global {
   interface Window {
-    placewright: PlacewrightApi
+    roblue: RoblueApi
   }
 }
 

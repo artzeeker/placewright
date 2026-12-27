@@ -1,4 +1,4 @@
-# Placewright — P6 Studio Cockpit
+# Roblue — P6 Studio Cockpit
 
 **English** · [ไทย](./P6-STUDIO.th.md)
 
@@ -36,16 +36,16 @@ P6 adds a **Studio** workspace (Studio cockpit) that brings the Roblox loop into
 
 - **`src/main/studio/studioService.ts`** (`StudioService`):
   - **Discovery**: scans `%LOCALAPPDATA%\Roblox\Versions\version-*` for `RobloxStudioBeta.exe` + `StudioMCP.exe`, preferring an installation with both, then Studio-only, then MCP-only; records version dir, Studio exe, MCP exe, `mcp.bat`, and whether an override was used
-  - Integration overrides (developer/test hooks, also usable for unusual installs): `PLACEWRIGHT_STUDIO_MCP_PATH`, `PLACEWRIGHT_STUDIO_VERSIONS_DIR`, `PLACEWRIGHT_ROJO_PATH`
+  - Integration overrides (developer/test hooks, also usable for unusual installs): `ROBLUE_STUDIO_MCP_PATH`, `ROBLUE_STUDIO_VERSIONS_DIR`, `ROBLUE_ROJO_PATH`
   - **Studio MCP states**: `unavailable` (missing Studio/MCP or bad override path), `connected` (tools verified), `unsupported` (required tools missing), `error` (spawn/handshake/process failure)
   - **Instance parsing**: `list_roblox_studios` results normalized to `{ id, name, mode, state, isPlaying, persistedToCloud, placeId, universeId, file }`; for up to 6 instances it also calls `get_studio_state` and merges mode/state/play inference (explicit booleans, `mode` values such as Play/Edit, state strings); failures of a state lookup do not hide the instance
   - **Closed-state message**: distinguishes Studio process not running (`Roblox Studio is closed…`), Studio running but no active place reported, and unknown process state; when Studios are present the message clears
   - **Playtest**: `setPlay(projectId, studioId, isStart)` calls `start_stop_play` with `{ studio_id, is_start }`, then returns fresh cockpit status
   - **Console**: `getConsole` calls `get_console_output`; parses plain text, JSON arrays/objects (`output`/`console`/`logs`/`lines`/`text`), and normalizes CRLF
-  - **Screenshot**: `getScreenshot` calls `screen_capture` with `capture_id: PlacewrightCapture_<timestamp>`; extracts image data from MCP `image` content, embedded `resource.blob`, data URLs, or JSON base64 payloads; validates base64 (max ~25M chars), minimum decoded size, allowed MIME types (PNG/JPEG/WebP/GIF), and **magic bytes** so a declared MIME type must match the detected signature (mismatches, SVG/disallowed types, and JSON false positives are rejected); returns a `data:image/...;base64,...` URL, dimensions when present, timestamp, and caption note
+  - **Screenshot**: `getScreenshot` calls `screen_capture` with `capture_id: RoblueCapture_<timestamp>`; extracts image data from MCP `image` content, embedded `resource.blob`, data URLs, or JSON base64 payloads; validates base64 (max ~25M chars), minimum decoded size, allowed MIME types (PNG/JPEG/WebP/GIF), and **magic bytes** so a declared MIME type must match the detected signature (mismatches, SVG/disallowed types, and JSON false positives are rejected); returns a `data:image/...;base64,...` URL, dimensions when present, timestamp, and caption note
   - **Rojo probe**:
     - finds a `default.project.json` (or the single root `*.project.json`; multiple without default → explicit error, none → guidance to scaffold)
-    - resolves Rojo from `PLACEWRIGHT_ROJO_PATH`, PATH, then `~/.rokit/bin` (Rokit shim needs project context)
+    - resolves Rojo from `ROBLUE_ROJO_PATH`, PATH, then `~/.rokit/bin` (Rokit shim needs project context)
     - runs `rojo --version` with the project as cwd, so a project `rokit.toml` pinned toolchain resolves; reports actionable errors if Rokit cannot resolve Rojo
   - **Rojo lifecycle**:
     - one global Rojo server; allocates a free port starting at `34872` (tries 20 ports)
@@ -110,7 +110,7 @@ npm run test:e2e    # 15 Playwright Electron tests
   6. **real cached Rojo 7.7.1** in a scaffold-like temp project: `rojo serve` started, URL reachable via fetch, stopped cleanly (runs on this machine)
   7. **real StudioMCP proxy** when Studio is installed: connected, protocol `2025-06-18`, required tools present, `supported: true`; with Studio closed reports empty instances and the closed message (runs on this machine)
   8. shared MCP connection across concurrent callers; `isError` snapshot responses do not reset the live session
-  9. missing `PLACEWRIGHT_ROJO_PATH`, discovery TTL caching, and Studio-running detection from MCP without `tasklist`
+  9. missing `ROBLUE_ROJO_PATH`, discovery TTL caching, and Studio-running detection from MCP without `tasklist`
   10. Rojo start concurrency/cancellation, cleanup of a starting child on stop, next-port retry after address-in-use, and project removal stopping Rojo/clearing the probe cache
   11. screenshot validation: disallowed MIME types, malformed data URLs, JSON false positives, and magic-byte/MIME mismatches are rejected; PNG/JPEG magic bytes pass and trailing captions are preserved
   12. negated play/run state flags are treated as not playing
@@ -143,7 +143,7 @@ Full regression suite: all 15 E2E tests pass, including P0–P5 flows.
 
 ## Deliberate limits / deferred
 
-- Placewright does not launch Roblox Studio or install the Rojo Studio plugin; the user opens Studio/place and connects the plugin manually. Rojo runs per project and serves the project file; plugin connection is owned by Studio.
+- Roblue does not launch Roblox Studio or install the Rojo Studio plugin; the user opens Studio/place and connects the plugin manually. Rojo runs per project and serves the project file; plugin connection is owned by Studio.
 - Live open-Studio playtest/console/screenshot response parsing is defensive and needs confirmation with a real open place; the fake fixture matches the documented MCP protocol and P0 schema.
 - Console is **polled** (`get_console_output` every 1.5s) rather than pushed via MCP subscriptions; merging handles cumulative or incremental output, **Clear** is a local view baseline (it does not clear Studio’s console), and closing Studio clears the local view.
 - One global Rojo server at a time (multiple projects cannot run Rojo simultaneously from the cockpit); status clearly reports a server running for another project and refuses to start a second one.

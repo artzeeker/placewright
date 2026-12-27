@@ -111,7 +111,7 @@ export class ToolchainUpdateService {
   }
 
   async resolveLatestPins(refresh = false): Promise<ToolchainPinsSnapshot> {
-    if (this.env.PLACEWRIGHT_OFFLINE_TOOLCHAIN === '1') {
+    if (this.env.ROBLUE_OFFLINE_TOOLCHAIN === '1') {
       return {
         pins: { ...TOOLCHAIN_PINS },
         online: false,
@@ -137,7 +137,7 @@ export class ToolchainUpdateService {
               `https://api.github.com/repos/${meta.repo}/releases/latest`,
               {
                 headers: {
-                  'User-Agent': 'Placewright',
+                  'User-Agent': 'Roblue',
                   Accept: 'application/vnd.github+json'
                 },
                 signal: controller.signal

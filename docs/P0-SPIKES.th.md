@@ -1,4 +1,4 @@
-# Placewright — P0 Foundation และผล Feasibility Spikes
+# Roblue — P0 Foundation และผล Feasibility Spikes
 
 **ไทย** · [English](./P0-SPIKES.md)
 
@@ -28,7 +28,7 @@ P0 foundation ถูก implement และทดสอบแล้ว ส่ว
 - **ACP connection test** (`src/main/acp/probeAcp.ts`): ทำแค่ initialize + `session/new` (ไม่ส่ง prompt) รายงาน protocol version, agent info, capabilities และ config option names แล้วปิด process; UI ระบุชัดว่านี่คือการทดสอบ transport ไม่ใช่การทดสอบ model auth
 - **IPC และ preload** (`src/main/ipc/registerIpc.ts`, `src/preload/index.ts`): typed channel, context isolation, ตรวจ input และตอบกลับเป็น `IpcResult<T>`
 - **React renderer** (`src/renderer`): sidebar, หน้า Projects (empty state, project cards, active-project panel, add/open/reveal/remove), หน้า Agent & Settings (detection, launcher override, ACP test, application diagnostics), accessible labels และธีมเดสก์ท็อปโทนเข้ม
-- **Structured logging** (`src/main/logging/logger.ts`): JSON lines ที่ `<userData>/logs/placewright.log`, rotate ตามขนาด และ redact key ที่ดูเหมือน token/secret รวมถึง bearer string
+- **Structured logging** (`src/main/logging/logger.ts`): JSON lines ที่ `<userData>/logs/roblue.log`, rotate ตามขนาด และ redact key ที่ดูเหมือน token/secret รวมถึง bearer string
 - **Spike scripts**: `scripts/acp-spike.mjs` และ `scripts/studio-spike.mjs`
 
 ## ผลตรวจ DeepSeek Harness ACP
@@ -64,7 +64,7 @@ P0 foundation ถูก implement และทดสอบแล้ว ส่ว
 
 - เมื่อส่ง prompt ด้วย config เริ่มต้นของ session ล้มเหลวภายใน DeepSeek Harness ด้วย ACP error: `Internal error: turn failed: Authentication Fails, Your api key: ****1598 is invalid` (HTTP 401) — API key ของ `deepseek-official` ที่ agent ตั้งไว้ถูกปฏิเสธ
 - การส่ง `model` เป็น initial config option ใน `session/new` ไม่มีผลกับ agent นี้ (`currentValue` ยังเป็น `deepseek-official`) สอดคล้องกับที่ agent ไม่ได้โฆษณา `sessionCapabilities.options` จึงไม่ควรพึ่ง initial config options จนกว่าจะยืนยันได้
-- มี provider `deepseek-account` ปรากฏในรายการโมเดล แต่ Placewright ไม่จัดการ credential และไม่ได้พยายามเลี่ยง authentication ของ agent
+- มี provider `deepseek-account` ปรากฏในรายการโมเดล แต่ Roblue ไม่จัดการ credential และไม่ได้พยายามเลี่ยง authentication ของ agent
 - **ไม่มี fs หรือ terminal client capabilities ถูกขอในช่วง initialize/session creation**; `clientCapabilities: {}` ถูกยอมรับ แต่ต้องตรวจอีกครั้งว่า prompt จริงจะเรียก ACP `fs/*` หรือ `terminal/*` หรือไม่เมื่อ agent มี model auth ที่ใช้งานได้
 
 สิ่งที่ตรวจได้โดยไม่ต้องมี model credential จริง (unit tests กับ mock ACP agent):
@@ -143,7 +143,7 @@ node scripts/acp-spike.mjs --prompt "Reply with exactly OK and do not use tools.
 
 ## งานที่เหลือก่อนปิด P0 / เริ่ม P1
 
-1. **DeepSeek Harness prompt จริง.** แก้หรือเลือก model authentication ของ agent เองนอก Placewright (แอปต้องไม่เก็บ API key ของโมเดล) แล้วทดสอบ prompt → tool call/permission → cancel ผ่าน ACP จริง; บันทึกว่าต้องใช้ file/terminal client capabilities หรือไม่ แล้ว implement เท่าที่จำเป็นใน P1
+1. **DeepSeek Harness prompt จริง.** แก้หรือเลือก model authentication ของ agent เองนอก Roblue (แอปต้องไม่เก็บ API key ของโมเดล) แล้วทดสอบ prompt → tool call/permission → cancel ผ่าน ACP จริง; บันทึกว่าต้องใช้ file/terminal client capabilities หรือไม่ แล้ว implement เท่าที่จำเป็นใน P1
 2. **Model/config options ใน P1.** ตัดสินใจว่าจะเลือกโมเดลผ่าน ACP อย่างไร ถ้า agent รองรับ (เช่น `session/set_config_option`) และไม่พึ่ง initial `configOptions` จนกว่าจะยืนยันกับ agent
 3. **Studio ที่เปิด place อยู่.** รัน `scripts/studio-spike.mjs` ขณะเปิด Studio, ยืนยันว่ามี active studio และบันทึกขั้นตอน `studio_id` สำหรับ P6
 4. **Rojo กับโปรเจ็คจริง.** ยืนยันตอน P3 scaffold: toolchain pin ผ่าน Rokit, `rojo build` และ Rojo serve/sync เข้า Studio

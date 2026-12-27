@@ -27,9 +27,9 @@ vi.setConfig({ testTimeout: 30_000 })
 function createEnv(overrides: Record<string, string | undefined>): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...process.env }
   const managed = new Set([
-    'PLACEWRIGHT_STUDIO_MCP_PATH',
-    'PLACEWRIGHT_STUDIO_VERSIONS_DIR',
-    'PLACEWRIGHT_ROJO_PATH',
+    'ROBLUE_STUDIO_MCP_PATH',
+    'ROBLUE_STUDIO_VERSIONS_DIR',
+    'ROBLUE_ROJO_PATH',
     'FAKE_STUDIO_STATE_FILE',
     'FAKE_STUDIO_TOOL_SET',
     'FAKE_STUDIO_CRASH',
@@ -281,9 +281,9 @@ describe('StudioService', () => {
       projectService,
       supervisor,
       env: createEnv({
-        PLACEWRIGHT_STUDIO_MCP_PATH: fakeMcp,
-        PLACEWRIGHT_STUDIO_VERSIONS_DIR: emptyVersionsDir,
-        PLACEWRIGHT_ROJO_PATH: fakeRojo,
+        ROBLUE_STUDIO_MCP_PATH: fakeMcp,
+        ROBLUE_STUDIO_VERSIONS_DIR: emptyVersionsDir,
+        ROBLUE_ROJO_PATH: fakeRojo,
         FAKE_STUDIO_STATE_FILE: stateFile,
         ...overrides
       }),
@@ -294,7 +294,7 @@ describe('StudioService', () => {
   }
 
   beforeEach(() => {
-    tempRoot = mkdtempSync(path.join(os.tmpdir(), 'placewright-studio-service-test-'))
+    tempRoot = mkdtempSync(path.join(os.tmpdir(), 'roblue-studio-service-test-'))
     projectDir = path.join(tempRoot, 'Studio Project')
     writeProjectFiles(projectDir)
     database = new AppDatabase(path.join(tempRoot, 'app.db'))
@@ -325,8 +325,8 @@ describe('StudioService', () => {
 
   it('reports a missing Studio installation accurately without false-ready controls', async () => {
     const service = makeService({
-      PLACEWRIGHT_STUDIO_MCP_PATH: undefined,
-      PLACEWRIGHT_STUDIO_VERSIONS_DIR: emptyVersionsDir
+      ROBLUE_STUDIO_MCP_PATH: undefined,
+      ROBLUE_STUDIO_VERSIONS_DIR: emptyVersionsDir
     })
 
     const status = await service.getCockpitStatus(projectId)
@@ -342,8 +342,8 @@ describe('StudioService', () => {
     )
 
     const badOverride = makeService({
-      PLACEWRIGHT_STUDIO_MCP_PATH: path.join(tempRoot, 'missing-mcp.exe'),
-      PLACEWRIGHT_STUDIO_VERSIONS_DIR: emptyVersionsDir
+      ROBLUE_STUDIO_MCP_PATH: path.join(tempRoot, 'missing-mcp.exe'),
+      ROBLUE_STUDIO_VERSIONS_DIR: emptyVersionsDir
     })
     const badStatus = await badOverride.getCockpitStatus(projectId)
     expect(badStatus.mcp.state).toBe('unavailable')
@@ -516,9 +516,9 @@ describe('StudioService', () => {
 
   it.skipIf(!existsSync(realRojoPath))('starts and stops a real cached Rojo server when available', async () => {
     const service = makeService({
-      PLACEWRIGHT_ROJO_PATH: realRojoPath,
-      PLACEWRIGHT_STUDIO_MCP_PATH: undefined,
-      PLACEWRIGHT_STUDIO_VERSIONS_DIR: emptyVersionsDir
+      ROBLUE_ROJO_PATH: realRojoPath,
+      ROBLUE_STUDIO_MCP_PATH: undefined,
+      ROBLUE_STUDIO_VERSIONS_DIR: emptyVersionsDir
     })
     const initial = await service.getCockpitStatus(projectId)
     expect(initial.rojo.state).toBe('stopped')
@@ -537,7 +537,7 @@ describe('StudioService', () => {
     const realEnv: NodeJS.ProcessEnv = { ...process.env }
     for (const key of Object.keys(realEnv)) {
       if (
-        /^PLACEWRIGHT_(STUDIO|ROJO)/i.test(key) ||
+        /^ROBLUE_(STUDIO|ROJO)/i.test(key) ||
         /^FAKE_(STUDIO|ROJO)/i.test(key)
       ) {
         delete realEnv[key]
@@ -584,7 +584,7 @@ describe('StudioService', () => {
         `
       })
     )
-    const service = makeService({ PLACEWRIGHT_STUDIO_MCP_PATH: slowMcp })
+    const service = makeService({ ROBLUE_STUDIO_MCP_PATH: slowMcp })
 
     const [firstResult, secondResult, consoleResult] = await Promise.allSettled([
       service.getCockpitStatus(projectId),
@@ -630,7 +630,7 @@ describe('StudioService', () => {
         `
       })
     )
-    const service = makeService({ PLACEWRIGHT_STUDIO_MCP_PATH: errorMcp })
+    const service = makeService({ ROBLUE_STUDIO_MCP_PATH: errorMcp })
 
     const first = await service.getCockpitStatus(projectId)
     expect(first.mcp.state).toBe('error')
@@ -647,13 +647,13 @@ describe('StudioService', () => {
     expect(secondProcesses[0].pid).toBe(pid)
   })
 
-  it('reports a missing PLACEWRIGHT_ROJO_PATH override instead of suggesting rokit install', async () => {
+  it('reports a missing ROBLUE_ROJO_PATH override instead of suggesting rokit install', async () => {
     const missingOverride = path.join(tempRoot, 'missing-rojo.exe')
-    const service = makeService({ PLACEWRIGHT_ROJO_PATH: missingOverride })
+    const service = makeService({ ROBLUE_ROJO_PATH: missingOverride })
 
     const status = await service.getCockpitStatus(projectId)
     expect(status.rojo.state).toBe('unavailable')
-    expect(status.rojo.message).toMatch(/PLACEWRIGHT_ROJO_PATH/i)
+    expect(status.rojo.message).toMatch(/ROBLUE_ROJO_PATH/i)
     expect(status.rojo.message).toMatch(/does not exist/i)
     expect(status.rojo.message).not.toMatch(/rokit install/i)
 
@@ -665,7 +665,7 @@ describe('StudioService', () => {
       tempRoot,
       process.platform === 'win32' ? 'late-studio-mcp.cmd' : 'late-studio-mcp'
     )
-    const service = makeService({ PLACEWRIGHT_STUDIO_MCP_PATH: lateMcp })
+    const service = makeService({ ROBLUE_STUDIO_MCP_PATH: lateMcp })
 
     const initial = await service.getCockpitStatus(projectId)
     expect(initial.mcp.state).toBe('unavailable')
@@ -726,7 +726,7 @@ describe('StudioService', () => {
 
   it('cleans up a Rojo child that is still starting when stopRojo is called', async () => {
     const slowRojo = createScriptLauncher(tempRoot, 'slow-rojo', SLOW_ROJO_SOURCE)
-    const service = makeService({ PLACEWRIGHT_ROJO_PATH: slowRojo })
+    const service = makeService({ ROBLUE_ROJO_PATH: slowRojo })
     const startPromise = service.startRojo(projectId)
     const deadline = Date.now() + 5000
     while (
@@ -752,7 +752,7 @@ describe('StudioService', () => {
     )
     const marker = path.join(tempRoot, 'rojo-first-port.txt')
     const service = makeService({
-      PLACEWRIGHT_ROJO_PATH: retryRojo,
+      ROBLUE_ROJO_PATH: retryRojo,
       FAKE_ROJO_MARKER: marker
     })
 
@@ -826,7 +826,7 @@ describe('StudioService', () => {
         `
       })
     )
-    const service = makeService({ PLACEWRIGHT_STUDIO_MCP_PATH: strictMcp })
+    const service = makeService({ ROBLUE_STUDIO_MCP_PATH: strictMcp })
 
     writeState({ studioOpen: true, playing: false })
     const editShot = await service.getScreenshot(projectId, 'studio-1')
@@ -870,9 +870,9 @@ describe('StudioService', () => {
       projectService,
       supervisor,
       env: createEnv({
-        PLACEWRIGHT_STUDIO_MCP_PATH: warmupMcp,
-        PLACEWRIGHT_STUDIO_VERSIONS_DIR: emptyVersionsDir,
-        PLACEWRIGHT_ROJO_PATH: fakeRojo,
+        ROBLUE_STUDIO_MCP_PATH: warmupMcp,
+        ROBLUE_STUDIO_VERSIONS_DIR: emptyVersionsDir,
+        ROBLUE_ROJO_PATH: fakeRojo,
         FAKE_STUDIO_STATE_FILE: stateFile
       }),
       appVersion: '0.1.0',
@@ -911,9 +911,9 @@ describe('StudioService', () => {
       projectService,
       supervisor,
       env: createEnv({
-        PLACEWRIGHT_STUDIO_MCP_PATH: alwaysEmptyMcp,
-        PLACEWRIGHT_STUDIO_VERSIONS_DIR: emptyVersionsDir,
-        PLACEWRIGHT_ROJO_PATH: fakeRojo,
+        ROBLUE_STUDIO_MCP_PATH: alwaysEmptyMcp,
+        ROBLUE_STUDIO_VERSIONS_DIR: emptyVersionsDir,
+        ROBLUE_ROJO_PATH: fakeRojo,
         FAKE_STUDIO_STATE_FILE: stateFile
       }),
       appVersion: '0.1.0',
@@ -1067,7 +1067,7 @@ describe('inferPlayState', () => {
 
 describe('readRobloxVfsGrantDirectories', () => {
   it('reads agent_assistant grants and ignores markers, malformed JSON, and other plugins', () => {
-    const tempDir = mkdtempSync(path.join(os.tmpdir(), 'placewright-vfs-grants-'))
+    const tempDir = mkdtempSync(path.join(os.tmpdir(), 'roblue-vfs-grants-'))
     try {
       const grantsDir = path.join(tempDir, 'LocalStorage', 'VirtualFileSystem', 'grants')
       mkdirSync(grantsDir, { recursive: true })
@@ -1078,7 +1078,7 @@ describe('readRobloxVfsGrantDirectories', () => {
         JSON.stringify({
           version: 1,
           pluginId: 'agent_assistant',
-          realPath: 'C:\\Users\\Demo\\Documents\\Placewright Projects',
+          realPath: 'C:\\Users\\Demo\\Documents\\Roblue Projects',
           isDirectory: true,
           access: 'ReadWrite'
         })
@@ -1088,7 +1088,7 @@ describe('readRobloxVfsGrantDirectories', () => {
         JSON.stringify({
           version: 1,
           pluginId: 'agent_assistant',
-          realPath: 'c:/users/demo/documents/placewright projects/'
+          realPath: 'c:/users/demo/documents/roblue projects/'
         })
       )
       writeFileSync(
@@ -1100,12 +1100,12 @@ describe('readRobloxVfsGrantDirectories', () => {
         })
       )
       const dirs = readRobloxVfsGrantDirectories(
-        { PLACEWRIGHT_ROBLOX_DIR: tempDir },
+        { ROBLUE_ROBLOX_DIR: tempDir },
         'win32'
       )
       expect(dirs).toHaveLength(1)
       expect(path.win32.resolve(dirs[0]).toLowerCase()).toBe(
-        'c:\\users\\demo\\documents\\placewright projects'
+        'c:\\users\\demo\\documents\\roblue projects'
       )
     } finally {
       rmSync(tempDir, { recursive: true, force: true })

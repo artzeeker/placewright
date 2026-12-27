@@ -212,7 +212,7 @@ describe('procedural 3D sandbox, compiler, and templates', () => {
 
 describe('AssetsService end-to-end with mock ACP agent', () => {
   it('generates, refines, rebuilds params, syncs AssetCatalog.luau, and exports PBR pack', async () => {
-    tempRoot = mkdtempSync(path.join(os.tmpdir(), 'placewright-assets-test-'))
+    tempRoot = mkdtempSync(path.join(os.tmpdir(), 'roblue-assets-test-'))
     const projectDir = path.join(tempRoot, 'My Roblox Game')
     mkdirSync(projectDir, { recursive: true })
     const launcher = createTempLauncher(tempRoot)

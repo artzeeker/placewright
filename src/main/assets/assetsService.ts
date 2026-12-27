@@ -1448,10 +1448,10 @@ export class AssetsService {
           studioId: route.mcp.studioId,
           filePath: modelPath,
           displayName: detail.name,
-          description: detail.prompt ?? `${detail.name} (Placewright 3D Asset Forge)`,
+          description: detail.prompt ?? `${detail.name} (Roblue 3D Asset Forge)`,
           creatorType: route.mcp.creatorType,
           creatorId: route.mcp.creatorId,
-          pollIntervalMs: Number(process.env.PLACEWRIGHT_ROBLOX_POLL_INTERVAL_MS) || undefined,
+          pollIntervalMs: Number(process.env.ROBLUE_ROBLOX_POLL_INTERVAL_MS) || undefined,
           signal: controller.signal,
           onPhase: (phase, message) => {
             this.emitUploadEvent?.({
@@ -1504,7 +1504,7 @@ export class AssetsService {
         assetId: detail.id,
         slug: detail.slug,
         displayName: detail.name,
-        description: detail.prompt ?? `${detail.name} (Placewright 3D Asset Forge)`,
+        description: detail.prompt ?? `${detail.name} (Roblue 3D Asset Forge)`,
         glbBytes,
         validation: detail.validation
       })

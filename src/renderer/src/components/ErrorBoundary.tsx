@@ -34,7 +34,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
       return this.props.children
     }
 
-    const label = this.props.scope ? `${this.props.scope} view` : 'Placewright'
+    const label = this.props.scope ? `${this.props.scope} view` : 'Roblue'
     return (
       <div className="error-boundary" role="alert" data-testid="error-boundary">
         <div className="error-boundary__card">

@@ -97,7 +97,7 @@ describe('ToolInstallerService', () => {
   let logger: Logger
 
   beforeEach(async () => {
-    tempRoot = mkdtempSync(path.join(os.tmpdir(), 'placewright-installer-'))
+    tempRoot = mkdtempSync(path.join(os.tmpdir(), 'roblue-installer-'))
     managedDir = path.join(tempRoot, 'managed')
     rokitHome = path.join(tempRoot, 'rokit-home')
     mkdirSync(managedDir, { recursive: true })
@@ -189,7 +189,7 @@ describe('ToolInstallerService', () => {
   it('downloads, verifies SHA-256, extracts, and installs portable MinGit', async () => {
     const events: SetupProgressEvent[] = []
     const env: NodeJS.ProcessEnv = {
-      PLACEWRIGHT_MANAGED_TOOLS_DIR: managedDir,
+      ROBLUE_MANAGED_TOOLS_DIR: managedDir,
       ROKIT_HOME: rokitHome,
       SystemRoot: process.env.SystemRoot ?? 'C:\\Windows'
     }
@@ -239,7 +239,7 @@ describe('ToolInstallerService', () => {
 
   it('rejects checksum mismatches and does not extract into managed tools dir', async () => {
     const env: NodeJS.ProcessEnv = {
-      PLACEWRIGHT_MANAGED_TOOLS_DIR: managedDir,
+      ROBLUE_MANAGED_TOOLS_DIR: managedDir,
       SystemRoot: process.env.SystemRoot ?? 'C:\\Windows'
     }
     const machineService = {
@@ -277,7 +277,7 @@ describe('ToolInstallerService', () => {
       location: 'https://evil.example.com/git.zip'
     })
     const env: NodeJS.ProcessEnv = {
-      PLACEWRIGHT_MANAGED_TOOLS_DIR: managedDir,
+      ROBLUE_MANAGED_TOOLS_DIR: managedDir,
       SystemRoot: process.env.SystemRoot ?? 'C:\\Windows'
     }
     const machineService = {
@@ -330,7 +330,7 @@ describe('ToolInstallerService', () => {
     mkdirSync(path.join(rokitHome, 'bin'), { recursive: true })
     const rokitShim = path.join(rokitHome, 'bin', 'rokit.exe')
     const env: NodeJS.ProcessEnv = {
-      PLACEWRIGHT_MANAGED_TOOLS_DIR: managedDir,
+      ROBLUE_MANAGED_TOOLS_DIR: managedDir,
       ROKIT_HOME: rokitHome,
       PATH: '',
       SystemRoot: process.env.SystemRoot ?? 'C:\\Windows'
@@ -439,7 +439,7 @@ describe('ToolInstallerService', () => {
     const pluginsDir = path.join(robloxDir, 'Plugins')
     mkdirSync(pluginsDir, { recursive: true })
     const env: NodeJS.ProcessEnv = {
-      PLACEWRIGHT_ROBLOX_DIR: robloxDir,
+      ROBLUE_ROBLOX_DIR: robloxDir,
       SystemRoot: process.env.SystemRoot ?? 'C:\\Windows'
     }
     let syncedVersion = ''

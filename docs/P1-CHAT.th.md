@@ -1,4 +1,4 @@
-# Placewright — P1 ACP Chat Core
+# Roblue — P1 ACP Chat Core
 
 **ไทย** · [English](./P1-CHAT.md)
 
@@ -50,7 +50,7 @@ P1 ACP chat core ถูก implement และมี unit tests + Electron end-t
 - **Close กับ Delete:** **Close chat** หยุด agent process แต่เก็บ transcript; **Delete** ลบ session และ transcript ในเครื่อง; ทั้งสองไม่แตะไฟล์โปรเจ็ค
 - **ลบโปรเจ็ค:** ปิด live chat process ของโปรเจ็คก่อน แล้วค่อยลบโปรเจ็ค; SQLite cascade ลบ chat session/part ในเครื่องของโปรเจ็คนั้น
 - **ไม่มี secret ของโมเดล:** ตารางแชทเก็บ transcript กับ ACP session id เท่านั้น; credential ของโมเดลอยู่ใน DeepSeek Harness และ error message ถูก redact รูปแบบ key
-- **Error ที่บอกทางแก้:** model authentication ล้มเหลวจะสร้าง error part พร้อม hint ให้ไปแก้ model/sign-in ของ agent นอก Placewright; ไม่พบ agent จะบอกให้ตรวจ Agent & Settings; process ปิดโดยไม่คาดคิดจะทำ session เป็น disconnected และแนะนำให้เริ่มแชทใหม่
+- **Error ที่บอกทางแก้:** model authentication ล้มเหลวจะสร้าง error part พร้อม hint ให้ไปแก้ model/sign-in ของ agent นอก Roblue; ไม่พบ agent จะบอกให้ตรวจ Agent & Settings; process ปิดโดยไม่คาดคิดจะทำ session เป็น disconnected และแนะนำให้เริ่มแชทใหม่
 
 ## สิ่งที่ตั้งใจเลื่อนออกไป
 

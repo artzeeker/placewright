@@ -680,7 +680,7 @@ export function readRobloxVfsGrantDirectories(
   env: NodeJS.ProcessEnv = process.env,
   platform: NodeJS.Platform = process.platform
 ): string[] {
-  const overrideDir = envValue(env, 'PLACEWRIGHT_ROBLOX_DIR')?.trim()
+  const overrideDir = envValue(env, 'ROBLUE_ROBLOX_DIR')?.trim()
   const localAppData = envValue(env, 'LOCALAPPDATA')?.trim()
   const robloxDir = overrideDir
     ? path.resolve(overrideDir)
@@ -903,7 +903,7 @@ export class StudioService {
       {
         studio_id: studioId,
         datamodel_type: datamodelType,
-        capture_id: `PlacewrightCapture_${Date.now()}`
+        capture_id: `RoblueCapture_${Date.now()}`
       },
       25_000
     )
@@ -1272,11 +1272,11 @@ export class StudioService {
       return this.studioDiscoveryCache.value
     }
 
-    const overrideRaw = envValue(this.env, 'PLACEWRIGHT_STUDIO_MCP_PATH')?.trim()
+    const overrideRaw = envValue(this.env, 'ROBLUE_STUDIO_MCP_PATH')?.trim()
     const overridePath = overrideRaw ? path.resolve(overrideRaw) : null
     const overrideValid = overridePath ? await isFileAsync(overridePath) : false
 
-    const versionsDirRaw = envValue(this.env, 'PLACEWRIGHT_STUDIO_VERSIONS_DIR')?.trim()
+    const versionsDirRaw = envValue(this.env, 'ROBLUE_STUDIO_VERSIONS_DIR')?.trim()
     const localAppDataRaw = envValue(this.env, 'LOCALAPPDATA')?.trim() ?? ''
     const localAppData = localAppDataRaw ? path.resolve(localAppDataRaw) : null
     const versionsDir =
@@ -1349,7 +1349,7 @@ export class StudioService {
     const installed = Boolean(mcpExecutable || studioExecutable)
     const error =
       overridePath && !overrideValid
-        ? `PLACEWRIGHT_STUDIO_MCP_PATH points to a file that does not exist: ${overridePath}`
+        ? `ROBLUE_STUDIO_MCP_PATH points to a file that does not exist: ${overridePath}`
         : null
 
     const value: StudioDiscovery = {
@@ -1557,7 +1557,7 @@ export class StudioService {
       options.assetName
         .replace(/[^A-Za-z0-9 _-]/g, '')
         .trim()
-        .slice(0, 64) || 'PlacewrightAsset'
+        .slice(0, 64) || 'RoblueAsset'
 
     const client = await this.requireStudioClient(projectId)
     const toolNames = new Set((client.info?.tools ?? []).map((t) => t.name))
@@ -1595,7 +1595,7 @@ export class StudioService {
           : 'Automatic'
       const luauCode = [
         'local ChangeHistoryService = game:GetService("ChangeHistoryService")',
-        'local recording = ChangeHistoryService:TryBeginRecording("Placewright Insert Asset")',
+        'local recording = ChangeHistoryService:TryBeginRecording("Roblue Insert Asset")',
         'local ok, err = pcall(function()',
         `  local root = ${parentPath}`,
         `  local target = root:FindFirstChild("${luauName}")`,
@@ -1766,8 +1766,8 @@ export class StudioService {
     }
 
     const checkPath = modelFilePath ?? project.path
-    const hasMcpOverride = Boolean(envValue(this.env, 'PLACEWRIGHT_STUDIO_MCP_PATH')?.trim())
-    const hasRobloxDirOverride = Boolean(envValue(this.env, 'PLACEWRIGHT_ROBLOX_DIR')?.trim())
+    const hasMcpOverride = Boolean(envValue(this.env, 'ROBLUE_STUDIO_MCP_PATH')?.trim())
+    const hasRobloxDirOverride = Boolean(envValue(this.env, 'ROBLUE_ROBLOX_DIR')?.trim())
     if (!hasMcpOverride || hasRobloxDirOverride) {
       const normalizeDirKey = (value: string): string =>
         this.platform === 'win32'
@@ -1827,7 +1827,7 @@ export class StudioService {
         'request_permission_change',
         {
           studio_id: studioId,
-          reason: 'Allow Placewright to upload generated 3D models to your Roblox account via Studio MCP.',
+          reason: 'Allow Roblue to upload generated 3D models to your Roblox account via Studio MCP.',
           changes: [
             { permission: 'open-cloud:asset:read', allowed: true },
             { permission: 'open-cloud:asset:write', allowed: true }
@@ -1882,7 +1882,7 @@ export class StudioService {
       request: {
         assetType: 'Model',
         displayName: options.displayName.slice(0, 50),
-        description: options.description.slice(0, 1000) || 'Uploaded from Placewright 3D Asset Forge',
+        description: options.description.slice(0, 1000) || 'Uploaded from Roblue 3D Asset Forge',
         creationContext: { creator }
       }
     }
@@ -2035,7 +2035,7 @@ export class StudioService {
     const client = new StudioMcpClient({
       commandPath: mcpPath,
       env: this.env,
-      clientName: 'placewright',
+      clientName: 'roblue',
       clientVersion: this.appVersion,
       logger: this.logger,
       supervisor: this.options.supervisor,
@@ -2072,7 +2072,7 @@ export class StudioService {
     if (Array.isArray(this.options.studioWarmupRetryDelaysMs)) {
       return this.options.studioWarmupRetryDelaysMs
     }
-    if (envValue(this.env, 'PLACEWRIGHT_STUDIO_MCP_PATH')?.trim()) {
+    if (envValue(this.env, 'ROBLUE_STUDIO_MCP_PATH')?.trim()) {
       return []
     }
     const studioRunning = await this.detectStudioProcess(false, 0)
@@ -2270,7 +2270,7 @@ export class StudioService {
     launcher: string | null
     missingOverride: string | null
   } {
-    const override = envValue(this.env, 'PLACEWRIGHT_ROJO_PATH')?.trim()
+    const override = envValue(this.env, 'ROBLUE_ROJO_PATH')?.trim()
     if (override) {
       const resolved = path.resolve(override)
       if (!isFile(resolved)) {
@@ -2367,7 +2367,7 @@ export class StudioService {
         launcher: null,
         version: null,
         projectFile: fileInfo.file,
-        message: `PLACEWRIGHT_ROJO_PATH points to a file that does not exist: ${missingOverride}`
+        message: `ROBLUE_ROJO_PATH points to a file that does not exist: ${missingOverride}`
       }
       this.rojoProbes.set(project.id, probe)
       return probe

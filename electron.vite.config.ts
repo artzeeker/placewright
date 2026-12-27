@@ -5,7 +5,7 @@ import type { Plugin } from 'vite'
 
 function productionCspPlugin(): Plugin {
   return {
-    name: 'placewright-production-csp',
+    name: 'roblue-production-csp',
     apply: 'build',
     transformIndexHtml(html) {
       const policy =

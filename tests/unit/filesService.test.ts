@@ -28,7 +28,7 @@ describe('FilesService', () => {
   let projectId: string
 
   beforeEach(() => {
-    tempRoot = mkdtempSync(path.join(os.tmpdir(), 'placewright-files-test-'))
+    tempRoot = mkdtempSync(path.join(os.tmpdir(), 'roblue-files-test-'))
     projectDir = path.join(tempRoot, 'Neon Runners')
     mkdirSync(path.join(projectDir, 'src', 'shared'), { recursive: true })
     mkdirSync(path.join(projectDir, 'src', 'server'), { recursive: true })
@@ -101,7 +101,7 @@ describe('FilesService', () => {
     expect((await service.read(projectId, 'src/init.luau')).content).toBe(content)
     expect(
       readdirSync(path.join(projectDir, 'src')).filter((name) =>
-        name.startsWith('.placewright-save-')
+        name.startsWith('.roblue-save-')
       )
     ).toEqual([])
 

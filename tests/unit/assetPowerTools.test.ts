@@ -78,7 +78,7 @@ describe('Asset Power Tools (LOD, Splitter, Budget, Studio Live Insert)', () => 
   })
 
   it('computes project budget and performs live Studio MCP insert_asset + execute_luau', async () => {
-    tempRoot = mkdtempSync(path.join(os.tmpdir(), 'placewright-p4-test-'))
+    tempRoot = mkdtempSync(path.join(os.tmpdir(), 'roblue-p4-test-'))
     const projectDir = path.join(tempRoot, 'Budget Game')
     mkdirSync(projectDir, { recursive: true })
     const stateFile = path.join(tempRoot, 'studio-state.json')
@@ -97,7 +97,7 @@ describe('Asset Power Tools (LOD, Splitter, Budget, Studio Live Insert)', () => 
       supervisor,
       env: {
         ...process.env,
-        PLACEWRIGHT_STUDIO_MCP_PATH: mcpLauncher,
+        ROBLUE_STUDIO_MCP_PATH: mcpLauncher,
         FAKE_STUDIO_STATE_FILE: stateFile,
         FAKE_STUDIO_ENABLE_ASSET_TOOLS: '1'
       },
@@ -192,7 +192,7 @@ describe('Asset Power Tools (LOD, Splitter, Budget, Studio Live Insert)', () => 
   })
 
   it('routes upload MCP-first when Studio approves directory, and falls back to Open Cloud API otherwise', async () => {
-    tempRoot = mkdtempSync(path.join(os.tmpdir(), 'placewright-route-test-'))
+    tempRoot = mkdtempSync(path.join(os.tmpdir(), 'roblue-route-test-'))
     const projectDir = path.join(tempRoot, 'Route Game')
     mkdirSync(projectDir, { recursive: true })
     const stateFile = path.join(tempRoot, 'studio-state.json')
@@ -207,8 +207,8 @@ describe('Asset Power Tools (LOD, Splitter, Budget, Studio Live Insert)', () => 
     const supervisor = new ProcessSupervisor()
     const logger = new Logger()
 
-    const prevPoll = process.env.PLACEWRIGHT_ROBLOX_POLL_INTERVAL_MS
-    process.env.PLACEWRIGHT_ROBLOX_POLL_INTERVAL_MS = '15'
+    const prevPoll = process.env.ROBLUE_ROBLOX_POLL_INTERVAL_MS
+    process.env.ROBLUE_ROBLOX_POLL_INTERVAL_MS = '15'
 
     // Case 1: MCP approved directory, NO Open Cloud API key configured
     const studioApproved = new StudioService({
@@ -216,7 +216,7 @@ describe('Asset Power Tools (LOD, Splitter, Budget, Studio Live Insert)', () => 
       supervisor,
       env: {
         ...process.env,
-        PLACEWRIGHT_STUDIO_MCP_PATH: mcpLauncher,
+        ROBLUE_STUDIO_MCP_PATH: mcpLauncher,
         FAKE_STUDIO_STATE_FILE: stateFile,
         FAKE_STUDIO_ENABLE_ASSET_TOOLS: '1',
         FAKE_STUDIO_APPROVED_DIR: projectDir
@@ -251,7 +251,7 @@ describe('Asset Power Tools (LOD, Splitter, Budget, Studio Live Insert)', () => 
         supervisor,
         env: {
           ...process.env,
-          PLACEWRIGHT_STUDIO_MCP_PATH: mcpLauncher,
+          ROBLUE_STUDIO_MCP_PATH: mcpLauncher,
           FAKE_STUDIO_STATE_FILE: stateFile,
           FAKE_STUDIO_ENABLE_ASSET_TOOLS: '1',
           FAKE_STUDIO_APPROVED_DIR: 'C:\\Elsewhere'
@@ -301,8 +301,8 @@ describe('Asset Power Tools (LOD, Splitter, Budget, Studio Live Insert)', () => 
         await studioUnapproved.shutdown()
       }
     } finally {
-      if (prevPoll === undefined) delete process.env.PLACEWRIGHT_ROBLOX_POLL_INTERVAL_MS
-      else process.env.PLACEWRIGHT_ROBLOX_POLL_INTERVAL_MS = prevPoll
+      if (prevPoll === undefined) delete process.env.ROBLUE_ROBLOX_POLL_INTERVAL_MS
+      else process.env.ROBLUE_ROBLOX_POLL_INTERVAL_MS = prevPoll
       await assetsMcp.shutdown()
       await studioApproved.shutdown()
       await supervisor.terminateAll()

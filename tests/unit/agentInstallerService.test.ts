@@ -19,7 +19,7 @@ describe('AgentInstallerService', () => {
   let logger: Logger
 
   beforeEach(() => {
-    tempRoot = mkdtempSync(path.join(os.tmpdir(), 'placewright-agent-inst-'))
+    tempRoot = mkdtempSync(path.join(os.tmpdir(), 'roblue-agent-inst-'))
     fakeBin = path.join(tempRoot, 'bin')
     mkdirSync(fakeBin, { recursive: true })
     supervisor = new ProcessSupervisor()

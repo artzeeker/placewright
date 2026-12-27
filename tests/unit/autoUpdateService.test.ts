@@ -57,14 +57,14 @@ describe('AutoUpdateService', () => {
     await unpackaged.start()
     expect(unpackaged.getStatus().phase).toBe('disabled')
     expect(unpackaged.getStatus().supported).toBe(false)
-    expect(unpackaged.getStatus().reason).toMatch(/installed Placewright builds/i)
+    expect(unpackaged.getStatus().reason).toMatch(/installed Roblue builds/i)
     expect(driverFactory).not.toHaveBeenCalled()
 
     const portable = new AutoUpdateService({
       currentVersion: '0.1.0',
       isPackaged: true,
       platform: 'win32',
-      env: { PORTABLE_EXECUTABLE_FILE: 'C:\\Downloads\\Placewright-Portable.exe' },
+      env: { PORTABLE_EXECUTABLE_FILE: 'C:\\Downloads\\Roblue-Portable.exe' },
       getAutoCheckEnabled: () => true,
       emitStatus: vi.fn(),
       logger,
@@ -80,7 +80,7 @@ describe('AutoUpdateService', () => {
       currentVersion: '0.1.0',
       isPackaged: true,
       platform: 'win32',
-      env: { PLACEWRIGHT_DISABLE_AUTO_UPDATE: '1' },
+      env: { ROBLUE_DISABLE_AUTO_UPDATE: '1' },
       getAutoCheckEnabled: () => true,
       emitStatus: vi.fn(),
       logger,

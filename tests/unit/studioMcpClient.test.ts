@@ -137,7 +137,7 @@ describe('StudioMcpClient', () => {
   let client: StudioMcpClient | null
 
   beforeEach(() => {
-    tempRoot = mkdtempSync(path.join(os.tmpdir(), 'placewright-studio-client-test-'))
+    tempRoot = mkdtempSync(path.join(os.tmpdir(), 'roblue-studio-client-test-'))
     stateFile = path.join(tempRoot, 'studio-state.json')
     client = null
   })
@@ -161,7 +161,7 @@ describe('StudioMcpClient', () => {
     client = new StudioMcpClient({
       commandPath: launcher,
       env: { ...process.env, FAKE_STUDIO_STATE_FILE: stateFile },
-      clientName: 'placewright-test',
+      clientName: 'roblue-test',
       clientVersion: '0.1.0'
     })
 
@@ -338,7 +338,7 @@ describe('StudioMcpClient', () => {
     client = new StudioMcpClient({
       commandPath: launcher,
       env: { ...process.env, FAKE_STUDIO_STATE_FILE: stateFile },
-      clientName: 'placewright-test'
+      clientName: 'roblue-test'
     })
 
     await client.connect()

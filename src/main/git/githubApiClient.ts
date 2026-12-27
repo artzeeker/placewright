@@ -46,11 +46,11 @@ export class GitHubApiClient {
   constructor(options: GitHubApiClientOptions = {}) {
     this.apiBaseUrl = (
       options.apiBaseUrl ??
-      process.env.PLACEWRIGHT_GITHUB_API_BASE_URL ??
+      process.env.ROBLUE_GITHUB_API_BASE_URL ??
       DEFAULT_API_BASE_URL
     ).replace(/\/+$/, '')
     this.fetchFn = options.fetchFn ?? fetch
-    this.userAgent = options.userAgent ?? 'Placewright-Desktop'
+    this.userAgent = options.userAgent ?? 'Roblue-Desktop'
   }
 
   async getCurrentUser(token: string): Promise<GitHubApiUser> {

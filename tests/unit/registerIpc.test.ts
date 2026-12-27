@@ -62,7 +62,7 @@ vi.mock('electron', () => ({
 
 const FOLDER_PICKER_ERROR =
   'Folder must be selected using the native folder picker.'
-const SHUTTING_DOWN_ERROR = 'Placewright is shutting down.'
+const SHUTTING_DOWN_ERROR = 'Roblue is shutting down.'
 
 function makeProject(overrides: Partial<Project> = {}): Project {
   return {
@@ -163,13 +163,13 @@ function createServices() {
 
   const services = {
     appInfo: vi.fn(() => ({
-      name: 'Placewright',
+      name: 'Roblue',
       version: '0.1.0',
       platform: 'win32',
       arch: 'x64',
       userDataPath: '/tmp/user-data',
-      databasePath: '/tmp/user-data/placewright.db',
-      logPath: '/tmp/user-data/logs/placewright.log',
+      databasePath: '/tmp/user-data/roblue.db',
+      logPath: '/tmp/user-data/logs/roblue.log',
       electronVersion: '45.0.0',
       nodeVersion: '22.0.0'
     })),
@@ -356,7 +356,7 @@ describe('registerIpcHandlers', () => {
     electronMock.browserWindow.getFocusedWindow.mockReset()
     electronMock.browserWindow.getFocusedWindow.mockReturnValue(null)
 
-    tempRoot = mkdtempSync(path.join(os.tmpdir(), 'placewright-ipc-test-'))
+    tempRoot = mkdtempSync(path.join(os.tmpdir(), 'roblue-ipc-test-'))
     services = createServices()
     registerIpcHandlers(services as unknown as IpcServices)
   })
@@ -1870,11 +1870,11 @@ describe('registerIpcHandlers', () => {
 
   describe('setup IPC handlers', () => {
     it('validates setup inputs and auto-approves only the default projects dir', async () => {
-      const setupTemp = mkdtempSync(path.join(os.tmpdir(), 'placewright-ipc-setup-'))
-      const prevDefault = process.env.PLACEWRIGHT_DEFAULT_PROJECTS_DIR
-      const prevSkip = process.env.PLACEWRIGHT_SKIP_ONBOARDING
-      process.env.PLACEWRIGHT_DEFAULT_PROJECTS_DIR = path.join(setupTemp, 'Projects')
-      delete process.env.PLACEWRIGHT_SKIP_ONBOARDING
+      const setupTemp = mkdtempSync(path.join(os.tmpdir(), 'roblue-ipc-setup-'))
+      const prevDefault = process.env.ROBLUE_DEFAULT_PROJECTS_DIR
+      const prevSkip = process.env.ROBLUE_SKIP_ONBOARDING
+      process.env.ROBLUE_DEFAULT_PROJECTS_DIR = path.join(setupTemp, 'Projects')
+      delete process.env.ROBLUE_SKIP_ONBOARDING
 
       try {
         const machineMock = {
@@ -1978,10 +1978,10 @@ describe('registerIpcHandlers', () => {
         const resetRes = await invoke<{ completed: boolean }>(IPC_CHANNELS.setupResetOnboarding)
         expect(resetRes.ok && resetRes.value.completed).toBe(false)
       } finally {
-        if (prevDefault === undefined) delete process.env.PLACEWRIGHT_DEFAULT_PROJECTS_DIR
-        else process.env.PLACEWRIGHT_DEFAULT_PROJECTS_DIR = prevDefault
-        if (prevSkip === undefined) delete process.env.PLACEWRIGHT_SKIP_ONBOARDING
-        else process.env.PLACEWRIGHT_SKIP_ONBOARDING = prevSkip
+        if (prevDefault === undefined) delete process.env.ROBLUE_DEFAULT_PROJECTS_DIR
+        else process.env.ROBLUE_DEFAULT_PROJECTS_DIR = prevDefault
+        if (prevSkip === undefined) delete process.env.ROBLUE_SKIP_ONBOARDING
+        else process.env.ROBLUE_SKIP_ONBOARDING = prevSkip
         rmSync(setupTemp, { recursive: true, force: true })
       }
     })

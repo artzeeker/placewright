@@ -14,7 +14,7 @@ describe('SettingsService', () => {
   let service: SettingsService
 
   beforeEach(() => {
-    tempRoot = mkdtempSync(path.join(os.tmpdir(), 'placewright-settings-test-'))
+    tempRoot = mkdtempSync(path.join(os.tmpdir(), 'roblue-settings-test-'))
     database = new AppDatabase(path.join(tempRoot, 'app.db'))
     repository = new SettingsRepository(database.connection)
     service = new SettingsService(repository)
@@ -223,7 +223,7 @@ describe('SettingsService', () => {
     expect(service.getOnboardingCompletedVersion()).toBe(1)
 
     const defaultDir =
-      process.platform === 'win32' ? 'C:\\Projects\\Placewright' : '/tmp/projects'
+      process.platform === 'win32' ? 'C:\\Projects\\Roblue' : '/tmp/projects'
     service.setDefaultProjectsDir(`  ${defaultDir}  `)
     expect(service.getDefaultProjectsDir()).toBe(defaultDir)
 

@@ -1,4 +1,4 @@
-# Placewright — P3 Scaffold & Toolchain
+# Roblue — P3 Scaffold & Toolchain
 
 **English** · [ไทย](./P3-SCAFFOLD.th.md)
 
@@ -52,7 +52,7 @@ Scaffolding is safe by construction: the target must be a new folder or an exist
 
 - **Never overwrite:** a non-empty target is rejected before any files are written; re-running the wizard against the same target fails and leaves the existing scaffold and manifest untouched. Existing empty target folders are accepted; non-folder collisions are refused.
 - **Rollback:** if writing files or `git init` fails, created files, created folders, and a newly created `.git` are removed. Pre-existing empty target folders are left in place and empty.
-- **Explicit toolchain install:** the wizard defaults the install checkbox to checked only when Rokit is available, but the user can uncheck it. The main process only runs `rokit install` when `installToolchain: true`; skipped installs return a manual command. Placewright does not modify system PATH or trust tools on the user's behalf.
+- **Explicit toolchain install:** the wizard defaults the install checkbox to checked only when Rokit is available, but the user can uncheck it. The main process only runs `rokit install` when `installToolchain: true`; skipped installs return a manual command. Roblue does not modify system PATH or trust tools on the user's behalf.
 - **Tool approval:** Rokit's trust policy is respected. When a tool such as Wally has not been trusted, the result includes the exact `rokit trust <owner>/<repo>` guidance and the project remains usable; the user can run it and `rokit install` manually.
 - **Manifest is the record:** `.rbxsetup.json` is written with schema version 1 and all chosen options. It is a record of the scaffold, not a replacement for `rokit.toml` or `wally.toml`.
 - **No commit/remote:** Git initialization creates a repository only. No commit, branch rename, remote, or push is performed.
@@ -83,7 +83,7 @@ New Electron E2E coverage (`tests/e2e/scaffold.spec.ts`):
 Live environment notes:
 
 - Real cached Rojo build succeeds for the generated template; no network was needed for that check because Rojo 7.7.1 is already in Rokit's trusted cache.
-- A live `rokit install` on this machine stops at Rokit's trust check for `UpliftGames/wally` (the cached tools Rojo/Selene/StyLua/Lune are trusted; Wally is not). Placewright reports that as actionable guidance with the exact trust command instead of bypassing it. The toolchain install flow itself is covered with injected fake runner/shim tests and a fake-toolchain E2E.
+- A live `rokit install` on this machine stops at Rokit's trust check for `UpliftGames/wally` (the cached tools Rojo/Selene/StyLua/Lune are trusted; Wally is not). Roblue reports that as actionable guidance with the exact trust command instead of bypassing it. The toolchain install flow itself is covered with injected fake runner/shim tests and a fake-toolchain E2E.
 
 ## Deliberately deferred
 

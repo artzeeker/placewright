@@ -18,7 +18,7 @@ function createLauncher(dir: string, name: string, scriptPath: string): string {
 
 test('Phase A4: Open Cloud upload, Studio Live Insert, LODs, Splitter, and Budget dashboard', async () => {
   test.setTimeout(90_000)
-  const tempRoot = mkdtempSync(path.join(os.tmpdir(), 'placewright-assets-p4-e2e-'))
+  const tempRoot = mkdtempSync(path.join(os.tmpdir(), 'roblue-assets-p4-e2e-'))
   const userDataDir = path.join(tempRoot, 'user-data')
   const projectDir = path.join(tempRoot, 'Cloud Game')
   mkdirSync(path.join(projectDir, '.git'), { recursive: true })
@@ -71,12 +71,12 @@ test('Phase A4: Open Cloud upload, Studio Live Insert, LODs, Splitter, and Budge
     cwd: process.cwd(),
     env: {
       ...process.env,
-      PLACEWRIGHT_USER_DATA: userDataDir,
-      PLACEWRIGHT_ALLOW_MULTIPLE_INSTANCES: '1',
-      PLACEWRIGHT_ALLOW_TEST_VAULT_FALLBACK: '1',
-      PLACEWRIGHT_ROBLOX_OPEN_CLOUD_BASE_URL: `http://127.0.0.1:${port}`,
-      PLACEWRIGHT_ROBLOX_POLL_INTERVAL_MS: '20',
-      PLACEWRIGHT_STUDIO_MCP_PATH: mcpLauncher,
+      ROBLUE_USER_DATA: userDataDir,
+      ROBLUE_ALLOW_MULTIPLE_INSTANCES: '1',
+      ROBLUE_ALLOW_TEST_VAULT_FALLBACK: '1',
+      ROBLUE_ROBLOX_OPEN_CLOUD_BASE_URL: `http://127.0.0.1:${port}`,
+      ROBLUE_ROBLOX_POLL_INTERVAL_MS: '20',
+      ROBLUE_STUDIO_MCP_PATH: mcpLauncher,
       FAKE_STUDIO_STATE_FILE: stateFile,
       FAKE_STUDIO_ENABLE_ASSET_TOOLS: '1',
       ELECTRON_DISABLE_SECURITY_WARNINGS: '1'

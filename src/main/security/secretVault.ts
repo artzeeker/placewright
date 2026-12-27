@@ -64,7 +64,7 @@ export class SecretVault {
         ? options.encryptionProvider
         : loadElectronSafeStorage()
     this.allowTestFallback =
-      options.allowTestFallback ?? process.env.PLACEWRIGHT_ALLOW_TEST_VAULT_FALLBACK === '1'
+      options.allowTestFallback ?? process.env.ROBLUE_ALLOW_TEST_VAULT_FALLBACK === '1'
   }
 
   isAvailable(): boolean {

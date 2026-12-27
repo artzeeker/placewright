@@ -549,7 +549,7 @@ export function useCodeWorkspace({
     tabRequestsRef.current.set(path, requestId)
 
     try {
-      const result = await window.placewright.files.read(pid, path)
+      const result = await window.roblue.files.read(pid, path)
       if (projectIdRef.current !== pid) {
         return
       }
@@ -638,7 +638,7 @@ export function useCodeWorkspace({
     )
 
     try {
-      const result = await window.placewright.files.read(pid, path)
+      const result = await window.roblue.files.read(pid, path)
       if (projectIdRef.current !== pid) {
         return
       }
@@ -722,7 +722,7 @@ export function useCodeWorkspace({
     setSaveError(null)
 
     try {
-      const result = await window.placewright.files.write(
+      const result = await window.roblue.files.write(
         saveProjectId,
         path,
         content,
@@ -1054,7 +1054,7 @@ export function useCodeWorkspace({
     setExplorerError(null)
     try {
       if (form.kind === 'createFile') {
-        const result = await window.placewright.files.createFile(pid, raw, '')
+        const result = await window.roblue.files.createFile(pid, raw, '')
         if (projectIdRef.current !== pid) {
           return
         }
@@ -1069,7 +1069,7 @@ export function useCodeWorkspace({
         onFilesMutatedRef.current?.()
         await openFile(result.value.path)
       } else if (form.kind === 'createFolder') {
-        const result = await window.placewright.files.createDirectory(pid, raw)
+        const result = await window.roblue.files.createDirectory(pid, raw)
         if (projectIdRef.current !== pid) {
           return
         }
@@ -1087,7 +1087,7 @@ export function useCodeWorkspace({
         if (!targetPath) {
           return
         }
-        const result = await window.placewright.files.rename(pid, targetPath, raw)
+        const result = await window.roblue.files.rename(pid, targetPath, raw)
         if (projectIdRef.current !== pid) {
           return
         }
@@ -1147,7 +1147,7 @@ export function useCodeWorkspace({
     }
     setExplorerError(null)
     try {
-      const result = await window.placewright.files.delete(pid, node.path)
+      const result = await window.roblue.files.delete(pid, node.path)
       if (projectIdRef.current !== pid) {
         return
       }
@@ -1197,7 +1197,7 @@ export function useCodeWorkspace({
     let activeRefreshed = false
     for (const tab of cleanTabs) {
       try {
-        const result = await window.placewright.files.read(pid, tab.path)
+        const result = await window.roblue.files.read(pid, tab.path)
         if (projectIdRef.current !== pid) {
           return
         }
@@ -1266,7 +1266,7 @@ export function useCodeWorkspace({
     }
     let result
     try {
-      result = await window.placewright.files.read(pid, path)
+      result = await window.roblue.files.read(pid, path)
     } catch {
       return
     }
@@ -1462,7 +1462,7 @@ export function useCodeWorkspace({
     setSearchLoading(true)
     setSearchError(null)
     try {
-      const result = await window.placewright.files.search(pid, query, caseSensitive)
+      const result = await window.roblue.files.search(pid, query, caseSensitive)
       if (projectIdRef.current !== pid || searchRequestRef.current !== requestId) {
         return
       }
@@ -1540,7 +1540,7 @@ export function useCodeWorkspace({
     setFormatting(true)
     setToolNotice(null)
     try {
-      const result = await window.placewright.files.formatStylua(pid, path, content)
+      const result = await window.roblue.files.formatStylua(pid, path, content)
       if (projectIdRef.current !== pid || activePathRef.current !== path) {
         return
       }
@@ -1584,7 +1584,7 @@ export function useCodeWorkspace({
     setLinting(true)
     setToolNotice(null)
     try {
-      const result = await window.placewright.files.lintSelene(pid)
+      const result = await window.roblue.files.lintSelene(pid)
       if (projectIdRef.current !== pid) {
         return
       }
@@ -1780,7 +1780,7 @@ export function useCodeWorkspace({
 
     void (async () => {
       try {
-        const result = await window.placewright.files.list(projectId)
+        const result = await window.roblue.files.list(projectId)
         if (cancelled) {
           return
         }
@@ -1820,8 +1820,8 @@ export function useCodeWorkspace({
       return
     }
     let active = true
-    void window.placewright.files.watch(projectId).catch(() => undefined)
-    const unsubscribe = window.placewright.files.onChanged((event) => {
+    void window.roblue.files.watch(projectId).catch(() => undefined)
+    const unsubscribe = window.roblue.files.onChanged((event) => {
       if (active) {
         handleFileChangeEventRef.current(event)
       }
@@ -1829,7 +1829,7 @@ export function useCodeWorkspace({
     return () => {
       active = false
       unsubscribe()
-      void window.placewright.files.unwatch().catch(() => undefined)
+      void window.roblue.files.unwatch().catch(() => undefined)
       if (treeRefreshTimerRef.current !== null) {
         window.clearTimeout(treeRefreshTimerRef.current)
         treeRefreshTimerRef.current = null

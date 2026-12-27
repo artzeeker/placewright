@@ -1,4 +1,4 @@
-# Placewright — เอกสารวางแผน
+# Roblue — เอกสารวางแผน
 
 **ไทย** · [English](./PLAN.md)
 
@@ -10,22 +10,22 @@
 
 ## 1. นิยามผลิตภัณฑ์
 
-Placewright คือ workspace บนเดสก์ท็อป Windows สำหรับสร้างเกม Roblox ด้วย AI agent ที่ติดตั้งไว้ในเครื่องอยู่แล้ว
+Roblue คือ workspace บนเดสก์ท็อป Windows สำหรับสร้างเกม Roblox ด้วย AI agent ที่ติดตั้งไว้ในเครื่องอยู่แล้ว
 
-### Placewright คืออะไร
+### Roblue คืออะไร
 
 - **ACP client และหน้าต่างแชท** สำหรับ AI agent ที่ติดตั้งไว้ โดย DeepSeek Harness เป็น agent ตัวแรกที่รองรับ
 - Workspace และ project manager, scaffold tool, หน้ารีวิวการเปลี่ยนแปลง, Git UI และ Studio cockpit
 - Local-first สำหรับไฟล์โปรเจ็คและ metadata ของแอป
 
-### Placewright ไม่ใช่อะไร
+### Roblue ไม่ใช่อะไร
 
 - ไม่ใช่ model runtime และไม่ bundle โมเดล
 - ไม่จัดการ API key ของ model provider และไม่รับ credential ของ agent
 - ไม่มี agent loop หรือ orchestration layer ของตัวเอง
 - ไม่ได้ bundle DeepSeek Harness; แอปเชื่อมต่อกับตัวที่ติดตั้งแยกต่างหาก
 
-Agent เป็นเจ้าของการเลือกโมเดล, การเข้าถึงโมเดล, authentication, credential และการทำงานของ tools ผู้ใช้คุยกับ agent ผ่านหน้าต่างแชทของ Placewright
+Agent เป็นเจ้าของการเลือกโมเดล, การเข้าถึงโมเดล, authentication, credential และการทำงานของ tools ผู้ใช้คุยกับ agent ผ่านหน้าต่างแชทของ Roblue
 
 ### เป้าหมาย MVP
 
@@ -49,13 +49,13 @@ Editor เต็มรูปแบบ, Git panel, GitHub workflow และ Stud
 | Detection | `PATH` → path ติดตั้งเริ่มต้นที่รู้จัก → manual override |
 | Process model | 1 agent process ต่อ 1 chat session ที่เปิดอยู่; หยุดเมื่อปิดแชทหรือปิดแอป |
 | Chat scope | ค่าเริ่มต้นผูกแชทกับโปรเจ็ค; session เก็บ `projectId` แบบ optional |
-| Model และ auth | Agent จัดการเอง; Placewright ไม่เก็บ API key ของโมเดล |
+| Model และ auth | Agent จัดการเอง; Roblue ไม่เก็บ API key ของโมเดล |
 | Guidance | ไฟล์ instructions ของโปรเจ็คที่แก้ไขได้; ไม่มี hidden system prompt |
 | MVP cut | P0–P3 |
 | GitHub | P5 หลังจากตัดสินใจ auth และ scope |
 | การแจกจ่าย | ไม่ bundle DeepSeek Harness; ตรวจหาตัวที่ติดตั้งแล้ว |
 
-ACP profile ถูกตรวจสอบบนเครื่องพัฒนาแล้ว การรัน `dsh --profile acp --help` ระบุว่า serve automation clients ผ่าน Agent Client Protocol stdio Placewright ต้องพึ่ง ACP protocol และ CLI behavior ที่เปิดเผย ไม่พึ่ง internals ของ profile ที่ไม่ได้ระบุไว้ในเอกสาร
+ACP profile ถูกตรวจสอบบนเครื่องพัฒนาแล้ว การรัน `dsh --profile acp --help` ระบุว่า serve automation clients ผ่าน Agent Client Protocol stdio Roblue ต้องพึ่ง ACP protocol และ CLI behavior ที่เปิดเผย ไม่พึ่ง internals ของ profile ที่ไม่ได้ระบุไว้ในเอกสาร
 
 ## 3. Requirements
 
@@ -170,7 +170,7 @@ Guidance อธิบาย workflow ที่ต้องการสำหร�
 ### 6.1 Process boundaries
 
 ```text
-Placewright (Electron)
+Roblue (Electron)
 ├─ Renderer (React + Monaco)
 │   └─ typed IPC ผ่าน preload (context isolation, sandbox, allowlist)
 └─ Main process
@@ -193,7 +193,7 @@ Placewright (Electron)
 | Scaffold manifest | `.rbxsetup.json` ในโปรเจ็ค | Schema มี version; บันทึก template และ tool ที่เลือก |
 | Project registry, settings, chat session, transcript, permission audit | SQLite ใน app data | ไม่เก็บ source code, model key หรือ credential |
 | Token ที่แอปจัดการเอง (เช่น GitHub ในอนาคต) | Windows Credential Manager | ห้ามอยู่ใน SQLite หรือ log |
-| Credential ของ agent | ที่เก็บของ agent เอง | Placewright ไม่อ่านหรือ copy |
+| Credential ของ agent | ที่เก็บของ agent เอง | Roblue ไม่อ่านหรือ copy |
 | Log | log ใน app data | Redact secret/token และ rotate |
 
 ### 6.3 Data model ระดับวางแผน
@@ -249,7 +249,7 @@ Scope: detection ของ agent, settings override, session process lifecycle, 
 - การ reject permission ป้องกันการทำงาน และการ allow ทำให้ทำงานต่อได้
 - ปิดแชทหรือปิดแอปแล้วไม่มี agent process ค้าง
 - กรณีไม่พบ agent หรือ authentication ล้มเหลว แสดงข้อความที่บอกทางแก้ได้
-- Placewright ไม่เก็บ API key ของโมเดลหรือ credential
+- Roblue ไม่เก็บ API key ของโมเดลหรือ credential
 
 ### P2 — Change safety
 

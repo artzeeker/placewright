@@ -537,7 +537,7 @@ export class ToolchainService implements ScaffoldToolchain {
   }
 
   findRojoExecutable(projectDir?: string): string | null {
-    const override = getEnv(this.env, 'PLACEWRIGHT_ROJO_PATH')?.trim()
+    const override = getEnv(this.env, 'ROBLUE_ROJO_PATH')?.trim()
     if (override) {
       const resolved = path.resolve(override)
       return isFile(resolved) ? resolved : null
@@ -874,7 +874,7 @@ export class ToolchainService implements ScaffoldToolchain {
         buildVerified: false,
         error: 'Rokit was not found, so the pinned toolchain could not be installed.',
         guidance: uniqueStrings([
-          'Install Rokit from https://github.com/rojo-rbx/rokit and restart Placewright.',
+          'Install Rokit from https://github.com/rojo-rbx/rokit and restart Roblue.',
           `Manual fallback: open a terminal in "${projectDir}", run "rokit install", then "rojo build ${buildProjectFile ?? 'default.project.json'} -o build/game.rbxlx".`
         ])
       }
@@ -910,7 +910,7 @@ export class ToolchainService implements ScaffoldToolchain {
           buildVerified: false,
           error: `Rokit finished, but the "${tool}" launcher was not found in ${searchedDirectories.join(', ')}.`,
           guidance: [
-            `Re-run "rokit install --force" in "${projectDir}" and restart Placewright.`
+            `Re-run "rokit install --force" in "${projectDir}" and restart Roblue.`
           ]
         }
       }
@@ -973,7 +973,7 @@ export class ToolchainService implements ScaffoldToolchain {
 
     const outputPath = path.join(
       os.tmpdir(),
-      `placewright-scaffold-build-${randomUUID()}.rbxlx`
+      `roblue-scaffold-build-${randomUUID()}.rbxlx`
     )
     let buildResult: ToolCommandResult
     let outputSize = 0

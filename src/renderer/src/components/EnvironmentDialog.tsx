@@ -181,7 +181,7 @@ export function EnvironmentDialog({
       return
     }
     let cancelled = false
-    void window.placewright.setup
+    void window.roblue.setup
       .inspectProject(projectId)
       .then((res) => {
         if (!cancelled && res.ok) {
@@ -230,7 +230,7 @@ export function EnvironmentDialog({
     setSetupResult(null)
     setBusy('setup')
     try {
-      const result = await window.placewright.environment.setup(project.id)
+      const result = await window.roblue.environment.setup(project.id)
       if (!result.ok) {
         setSetupError(result.error)
         return
@@ -248,7 +248,7 @@ export function EnvironmentDialog({
     if (busy) return
     setActionError(null)
     try {
-      const result = await window.placewright.environment.openInstall(toolId)
+      const result = await window.roblue.environment.openInstall(toolId)
       if (!result.ok) {
         setActionError(result.error)
       }
@@ -266,8 +266,8 @@ export function EnvironmentDialog({
     try {
       const result =
         toolId === 'rojo-plugin'
-          ? await window.placewright.setup.installRojoPlugin(project.id)
-          : await window.placewright.setup.installTool({
+          ? await window.roblue.setup.installRojoPlugin(project.id)
+          : await window.roblue.setup.installTool({
               toolId,
               method: toolId === 'git' ? 'managed-mingit' : toolId === 'gh' ? 'managed-zip' : undefined
             })
@@ -295,7 +295,7 @@ export function EnvironmentDialog({
         inspection.missingRecommended.length > 0
           ? inspection.missingRecommended
           : inspection.files.filter((item) => !item.exists).map((item) => item.id)
-      const res = await window.placewright.setup.initializeProject({
+      const res = await window.roblue.setup.initializeProject({
         projectId: project.id,
         files: filesToCreate,
         runRokitInstall: true,
@@ -320,7 +320,7 @@ export function EnvironmentDialog({
     setUpdateResult(null)
     setBusy('check-updates')
     try {
-      const res = await window.placewright.setup.checkProjectToolUpdates(project.id)
+      const res = await window.roblue.setup.checkProjectToolUpdates(project.id)
       if (!res.ok) {
         setActionError(res.error)
         return
@@ -338,7 +338,7 @@ export function EnvironmentDialog({
     setActionError(null)
     setBusy('update-tools')
     try {
-      const res = await window.placewright.setup.updateProjectTools(project.id)
+      const res = await window.roblue.setup.updateProjectTools(project.id)
       if (!res.ok) {
         setActionError(res.error)
         return

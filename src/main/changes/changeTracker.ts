@@ -717,7 +717,7 @@ export class ChangeTracker {
       }
       const targetPath = await assertSafeTargetPath(root, plan.entry.path)
       await mkdir(path.dirname(targetPath), { recursive: true })
-      const tempPath = `${targetPath}.placewright-${randomUUID()}.tmp`
+      const tempPath = `${targetPath}.roblue-${randomUUID()}.tmp`
       try {
         await writeFile(tempPath, plan.baselineBuffer, { flag: 'wx' })
         await assertSafeTargetPath(root, plan.entry.path)
@@ -814,7 +814,7 @@ export class ChangeTracker {
       relative.startsWith(`..${path.sep}`) ||
       path.isAbsolute(relative)
     ) {
-      throw new Error('Refusing to use a change snapshot outside Placewright data.')
+      throw new Error('Refusing to use a change snapshot outside Roblue data.')
     }
     return resolved
   }

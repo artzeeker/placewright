@@ -20,7 +20,7 @@ import {
 
 test('prefills default folder & name, creates unified scene project, runs AI commit, and syncs scene', async () => {
   test.setTimeout(120_000)
-  const tempRoot = mkdtempSync(path.join(os.tmpdir(), 'placewright-upgrades-e2e-'))
+  const tempRoot = mkdtempSync(path.join(os.tmpdir(), 'roblue-upgrades-e2e-'))
   const userDataDir = path.join(tempRoot, 'user-data')
   const defaultProjectsDir = path.join(tempRoot, 'Default Projects')
   const robloxDir = path.join(tempRoot, 'Roblox')
@@ -77,13 +77,13 @@ process.exit(1)
     for (const [key, value] of Object.entries(process.env)) {
       if (value !== undefined) env[key] = value
     }
-    env.PLACEWRIGHT_USER_DATA = userDataDir
-    env.PLACEWRIGHT_DEFAULT_PROJECTS_DIR = defaultProjectsDir
-    env.PLACEWRIGHT_ROBLOX_DIR = robloxDir
-    env.PLACEWRIGHT_ROJO_PATH = fakeRojo
-    env.PLACEWRIGHT_OFFLINE_TOOLCHAIN = '1'
-    env.PLACEWRIGHT_SKIP_ONBOARDING = '1'
-    env.PLACEWRIGHT_ALLOW_MULTIPLE_INSTANCES = '1'
+    env.ROBLUE_USER_DATA = userDataDir
+    env.ROBLUE_DEFAULT_PROJECTS_DIR = defaultProjectsDir
+    env.ROBLUE_ROBLOX_DIR = robloxDir
+    env.ROBLUE_ROJO_PATH = fakeRojo
+    env.ROBLUE_OFFLINE_TOOLCHAIN = '1'
+    env.ROBLUE_SKIP_ONBOARDING = '1'
+    env.ROBLUE_ALLOW_MULTIPLE_INSTANCES = '1'
     env.ELECTRON_DISABLE_SECURITY_WARNINGS = '1'
 
     app = await electron.launch({ args: ['.'], cwd: process.cwd(), env })

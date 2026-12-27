@@ -99,7 +99,7 @@ function projectReadme(manifest: RbxSetupManifest): string {
   return [
     `# ${manifest.project.name}`,
     '',
-    'Created with **Placewright** from the Luau + Rojo starter.',
+    'Created with **Roblue** from the Luau + Rojo starter.',
     '',
     '## Project layout',
     '',
@@ -110,7 +110,7 @@ function projectReadme(manifest: RbxSetupManifest): string {
     '- `default.project.json` — code-only Rojo project file',
     '- `rokit.toml` — pinned toolchain versions',
     '- `wally.toml` — Wally package manifest',
-    '- `.rbxsetup.json` — Placewright scaffold manifest (schema version 1)',
+    '- `.rbxsetup.json` — Roblue scaffold manifest (schema version 1)',
     '',
     '## Toolchain',
     '',
@@ -140,7 +140,7 @@ function agentsGuide(projectName: string): string {
   return [
     `# AGENTS.md`,
     '',
-    `Guidance for AI coding agents working in **${projectName}**, a Placewright Roblox project.`,
+    `Guidance for AI coding agents working in **${projectName}**, a Roblue Roblox project.`,
     '',
     '## Clean separation: Rojo for code, Git for code + place file',
     '',
@@ -163,7 +163,7 @@ function agentsGuide(projectName: string): string {
     '## Git commits',
     '',
     `- When asked by the user to create a commit, inspect \`git status\` and \`git diff\`, stage the relevant files (including \`${placePath}\` when the scene changed), and run \`git commit\` with a concise Conventional Commit message.`,
-    '- Placewright will ask the user for permission before executing commit commands.',
+    '- Roblue will ask the user for permission before executing commit commands.',
     '- Never commit `/build/` files, `*.lock` files, or secrets.',
     '',
     '## Safety and secrets',
@@ -202,7 +202,7 @@ export function buildScaffoldPlan(options: BuildScaffoldPlanOptions): ScaffoldPl
     content: `local Shared = {}
 
 function Shared.greet(name: string): string
-    return "Hello, " .. name .. ", from Placewright!"
+    return "Hello, " .. name .. ", from Roblue!"
 end
 
 return Shared
@@ -241,7 +241,7 @@ print(Shared.greet("client"))
   if (options.tools.lune) {
     files.push({
       relativePath: 'scripts/hello.luau',
-      content: `print("Hello from Lune and Placewright!")
+      content: `print("Hello from Lune and Roblue!")
 `
     })
   }
@@ -288,7 +288,7 @@ function wallyManifest(projectName: string, manifest: RbxSetupManifest): string 
   const slug = toWallySlug(projectName)
   return [
     '[package]',
-    `name = "placewright/${slug}"`,
+    `name = "roblue/${slug}"`,
     'version = "0.1.0"',
     'registry = "https://github.com/UpliftGames/wally-index"',
     'realm = "shared"',

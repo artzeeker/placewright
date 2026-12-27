@@ -33,7 +33,7 @@ function createCommandWrapper(root: string, name: string, fixtureFile: string): 
 }
 
 function createFixture(): Fixture {
-  const tempRoot = mkdtempSync(path.join(os.tmpdir(), 'placewright-studio-e2e-'))
+  const tempRoot = mkdtempSync(path.join(os.tmpdir(), 'roblue-studio-e2e-'))
   const userDataDir = path.join(tempRoot, 'user-data')
   const projectName = 'Studio Demo'
   const projectDir = path.join(tempRoot, projectName)
@@ -71,12 +71,12 @@ async function launchApp(
   for (const [key, value] of Object.entries(process.env)) {
     if (value !== undefined) env[key] = value
   }
-  env.PLACEWRIGHT_USER_DATA = fixture.userDataDir
-  env.PLACEWRIGHT_ALLOW_MULTIPLE_INSTANCES = '1'
+  env.ROBLUE_USER_DATA = fixture.userDataDir
+  env.ROBLUE_ALLOW_MULTIPLE_INSTANCES = '1'
   env.ELECTRON_DISABLE_SECURITY_WARNINGS = '1'
-  env.PLACEWRIGHT_STUDIO_MCP_PATH = fixture.fakeMcp
-  env.PLACEWRIGHT_ROJO_PATH = fixture.fakeRojo
-  env.PLACEWRIGHT_ROBLOX_DIR = path.join(fixture.tempRoot, 'Roblox')
+  env.ROBLUE_STUDIO_MCP_PATH = fixture.fakeMcp
+  env.ROBLUE_ROJO_PATH = fixture.fakeRojo
+  env.ROBLUE_ROBLOX_DIR = path.join(fixture.tempRoot, 'Roblox')
   env.FAKE_STUDIO_STATE_FILE = fixture.stateFile
 
   const app = await electron.launch({ args: ['.'], cwd: process.cwd(), env })

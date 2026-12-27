@@ -1,4 +1,4 @@
-# Placewright — P5 Git & GitHub
+# Roblue — P5 Git & GitHub
 
 **English** · [ไทย](./P5-GIT.th.md)
 
@@ -6,9 +6,9 @@ Related: [README](../README.md) · [Plan](./PLAN.md) · [P3 scaffold](./P3-SCAFF
 
 ## Decision recorded for P5
 
-The planning open decision was GitHub auth/scope. For P5 Placewright **reuses the installed GitHub CLI (`gh`)** and Git's own credential setup:
+The planning open decision was GitHub auth/scope. For P5 Roblue **reuses the installed GitHub CLI (`gh`)** and Git's own credential setup:
 
-- Placewright never stores, injects, or logs GitHub tokens; it runs `gh auth status` / `gh` commands with `GH_PROMPT_DISABLED=1` and `GIT_TERMINAL_PROMPT=0`.
+- Roblue never stores, injects, or logs GitHub tokens; it runs `gh auth status` / `gh` commands with `GH_PROMPT_DISABLED=1` and `GIT_TERMINAL_PROMPT=0`.
 - Local Git and remote operations use the system `git` executable (HTTPS/SSH credentials remain in Git Credential Manager/SSH/Git config). Network errors and auth failures are surfaced with guidance (`gh auth login` + `gh auth setup-git`, or Git Credential Manager).
 - GitHub scope implemented: detect GitHub remotes, open repository/commit/PR links in the browser (strict `https://github.com/<owner>/<repo>/...` validation), **publish a local repository** (`gh repo create --source . --remote origin --push`), and **create/reuse a pull request** (push branch with `-u`, then `gh pr create --fill`).
 - Deferred: in-app clone, custom PR title/body/base UI, issues/releases/Actions, OAuth/PAT management, and direct GitHub API calls.
@@ -111,8 +111,8 @@ npm run test:e2e    # 12 Playwright Electron tests
 
 Real environment checks:
 
-- Git `2.56.1.windows.2`; workspace repo on `main` at `737181c ...`, remote `https://github.com/artzeeker/placewright.git`.
-- GitHub CLI `2.108.0`; `gh auth status` is logged in as `artzeeker`; read-only `gh repo view artzeeker/placewright --json nameWithOwner,defaultBranchRef,url` succeeds (`main`, `https://github.com/artzeeker/placewright`).
+- Git `2.56.1.windows.2`; workspace repo on `main` at `737181c ...`, remote `https://github.com/artzeeker/roblue.git`.
+- GitHub CLI `2.108.0`; `gh auth status` is logged in as `artzeeker`; read-only `gh repo view artzeeker/roblue --json nameWithOwner,defaultBranchRef,url` succeeds (`main`, `https://github.com/artzeeker/roblue`).
 - Real GitHub push/PR/repo-create against the user's account was **not** run from tests (avoids external side effects). Those mutations are verified with real Git + local bare remotes and a PATH-injected fake `gh` in E2E/unit tests; real `gh` read-only auth/repo view and real Git operations are verified.
 - Visual QA at 1320×860: history with merge graph/ref/commit detail/patch and dirty working tree; branches panel; GitHub panel signed in with repo/PR section; remotes panel with URL/add form. Layout and contrast match the rest of the app.
 

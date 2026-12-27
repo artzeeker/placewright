@@ -96,7 +96,7 @@ export function evaluateAutoUpdateSupport(options: {
   platform: NodeJS.Platform
   env: NodeJS.ProcessEnv
 }): AutoUpdateSupport {
-  if (options.env.PLACEWRIGHT_DISABLE_AUTO_UPDATE === '1') {
+  if (options.env.ROBLUE_DISABLE_AUTO_UPDATE === '1') {
     return {
       supported: false,
       reason: 'Automatic updates are disabled by environment configuration.'
@@ -105,7 +105,7 @@ export function evaluateAutoUpdateSupport(options: {
   if (!options.isPackaged) {
     return {
       supported: false,
-      reason: 'Automatic updates are only available in installed Placewright builds.'
+      reason: 'Automatic updates are only available in installed Roblue builds.'
     }
   }
   if (

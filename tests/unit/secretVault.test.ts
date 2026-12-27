@@ -28,7 +28,7 @@ function makeMockProvider(available = true): VaultEncryptionProvider {
 
 describe('SecretVault', () => {
   it('encrypts secrets via safeStorage provider and never writes plaintext to disk', () => {
-    tempRoot = mkdtempSync(path.join(os.tmpdir(), 'placewright-vault-test-'))
+    tempRoot = mkdtempSync(path.join(os.tmpdir(), 'roblue-vault-test-'))
     const vaultPath = path.join(tempRoot, 'secrets.vault.json')
     const vault = new SecretVault(vaultPath, {
       encryptionProvider: makeMockProvider(true),
@@ -53,7 +53,7 @@ describe('SecretVault', () => {
   })
 
   it('refuses to store plaintext when encryption is unavailable and test fallback is off', () => {
-    tempRoot = mkdtempSync(path.join(os.tmpdir(), 'placewright-vault-test-'))
+    tempRoot = mkdtempSync(path.join(os.tmpdir(), 'roblue-vault-test-'))
     const vaultPath = path.join(tempRoot, 'secrets.vault.json')
     const vault = new SecretVault(vaultPath, {
       encryptionProvider: makeMockProvider(false),

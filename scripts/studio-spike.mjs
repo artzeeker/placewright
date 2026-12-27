@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Placewright P0 Studio / Rojo feasibility spike.
+ * Roblue P0 Studio / Rojo feasibility spike.
  *
  * Inventories the local Roblox Studio installation and Rojo toolchain, then
  * connects to the official StudioMCP.exe proxy over stdio, completes the MCP
@@ -192,7 +192,7 @@ async function probeStudioMcp(exePath, timeoutMs = 8000) {
         params: {
           protocolVersion: '2025-06-18',
           capabilities: {},
-          clientInfo: { name: 'placewright-studio-spike', version: '0.1.0' }
+          clientInfo: { name: 'roblue-studio-spike', version: '0.1.0' }
         }
       }) + '\n'
     )

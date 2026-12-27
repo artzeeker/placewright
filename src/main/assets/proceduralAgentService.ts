@@ -60,7 +60,7 @@ export interface GeneratedProceduralAssetOutput {
   attempts: number
 }
 
-const DSL_REFERENCE = `PLACEWRIGHT3D PROCEDURAL DSL REFERENCE (author in Roblox Studs, Y-up, 1 stud = 0.28m):
+const DSL_REFERENCE = `ROBLUE3D PROCEDURAL DSL REFERENCE (author in Roblox Studs, Y-up, 1 stud = 0.28m):
 - Define an optional \`const params = [ ... ];\` array (max 12 controls) with:
   - { key, label, type: 'number', default, min, max, step }
   - { key, label, type: 'color', default: '#rrggbb' }
@@ -182,8 +182,8 @@ export class ProceduralAgentService {
     const limits = PROFILE_LIMITS[request.profile]
     const heightHint = request.targetHeightStuds ?? (request.profile === 'tool' ? 4.5 : 4)
     const initialPrompt = [
-      'PLACEWRIGHT_PROCEDURAL_3D_REQUEST',
-      'Create a Roblox game-ready procedural 3D asset script in JavaScript using ONLY the placewright3d DSL below.',
+      'ROBLUE_PROCEDURAL_3D_REQUEST',
+      'Create a Roblox game-ready procedural 3D asset script in JavaScript using ONLY the roblue3d DSL below.',
       'Do NOT use any tools, do NOT explain your answer, and respond with ONLY a single ```js code block.',
       '',
       DSL_REFERENCE,
@@ -234,8 +234,8 @@ export class ProceduralAgentService {
         : []
 
     const initialPrompt = [
-      'PLACEWRIGHT_PROCEDURAL_3D_REFINE',
-      'Update the existing Placewright procedural 3D JavaScript script according to the user instruction.',
+      'ROBLUE_PROCEDURAL_3D_REFINE',
+      'Update the existing Roblue procedural 3D JavaScript script according to the user instruction.',
       'Do NOT use any tools, do NOT explain your answer, and respond with ONLY a single ```js code block.',
       '',
       DSL_REFERENCE,
@@ -404,8 +404,8 @@ export class ProceduralAgentService {
   private buildRepairPrompt(previous: string, errorDetail: string, profile: RobloxAssetProfile): string {
     const limits = PROFILE_LIMITS[profile]
     return [
-      'PLACEWRIGHT_PROCEDURAL_3D_REPAIR',
-      'Fix the following Placewright procedural 3D JavaScript script so it compiles cleanly and passes Roblox validation.',
+      'ROBLUE_PROCEDURAL_3D_REPAIR',
+      'Fix the following Roblue procedural 3D JavaScript script so it compiles cleanly and passes Roblox validation.',
       'Do NOT use any tools, do NOT explain, respond with ONLY a single ```js code block.',
       '',
       DSL_REFERENCE,

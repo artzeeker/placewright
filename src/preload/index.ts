@@ -51,7 +51,7 @@ import {
   type StudioPermissionRequestResult,
   type McpServerInput,
   type McpServerView,
-  type PlacewrightApi,
+  type RoblueApi,
   type Project,
   type Settings,
   type AppInfo,
@@ -125,7 +125,7 @@ function invoke<T>(channel: string, ...args: unknown[]): Promise<IpcResult<T>> {
   return ipcRenderer.invoke(channel, ...args) as Promise<IpcResult<T>>
 }
 
-const api: PlacewrightApi = {
+const api: RoblueApi = {
   app: {
     info: () => invoke<AppInfo>(IPC_CHANNELS.appInfo),
     setUnsavedChanges: (dirty) =>
@@ -854,7 +854,7 @@ const api: PlacewrightApi = {
 }
 
 if (!process.contextIsolated) {
-  throw new Error('Placewright requires context isolation to be enabled.')
+  throw new Error('Roblue requires context isolation to be enabled.')
 }
 
-contextBridge.exposeInMainWorld('placewright', api)
+contextBridge.exposeInMainWorld('roblue', api)

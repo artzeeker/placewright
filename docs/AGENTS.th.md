@@ -1,4 +1,4 @@
-# Placewright — AI Agent ที่ติดตั้งไว้ (DeepSeek Harness & omp)
+# Roblue — AI Agent ที่ติดตั้งไว้ (DeepSeek Harness & omp)
 
 **ไทย** · [English](./AGENTS.md)
 
@@ -6,14 +6,14 @@
 
 ## สรุป
 
-Placewright รองรับ **ACP agent สองตัวให้เลือก** แทนที่จะผูกกับ DeepSeek Harness ตัวเดียว:
+Roblue รองรับ **ACP agent สองตัวให้เลือก** แทนที่จะผูกกับ DeepSeek Harness ตัวเดียว:
 
 | Agent | Provider id | คำสั่ง launch | การตรวจหา | ACP authentication |
 |---|---|---|---|---|
 | DeepSeek Harness | `deepseek-harness` | `dsh --profile acp` (`dsh.cmd` บน Windows) | `PATH`, default per-user install path, manual override | ไม่มี auto-auth method ที่โฆษณา |
 | omp (Oh My Pi) | `omp` | `omp acp` | `PATH`, `%LOCALAPPDATA%\omp\omp.exe`, manual override | เรียก ACP `authenticate` method id `agent` อัตโนมัติเมื่อ agent มีให้ (ใช้ credential เดิมใต้ `~/.omp`) |
 
-Placewright ยังไม่รันโมเดลเอง ไม่เก็บ API key ของ provider และไม่รับ credential ของ agent การเลือก agent เป็นการเลือกว่าแชทใหม่จะรันผ่าน agent ที่ติดตั้งตัวไหน
+Roblue ยังไม่รันโมเดลเอง ไม่เก็บ API key ของ provider และไม่รับ credential ของ agent การเลือก agent เป็นการเลือกว่าแชทใหม่จะรันผ่าน agent ที่ติดตั้งตัวไหน
 
 ## สิ่งที่ implement
 
@@ -65,7 +65,7 @@ omp ที่ติดตั้ง: `C:\Users\<user>\AppData\Local\omp\omp.exe`,
 - `session/new` คืน config option ids `mode`, `model`, `thinking` และโหมด `default` / `plan`
 - prompt จริง (`Reply with exactly OK and nothing else. Do not use tools.`) จบด้วย `stopReason: "end_turn"` และข้อความ `OK`; update kinds: `available_commands_update`, `session_info_update`, `agent_message_chunk`, `usage_update`; permission requests = 0
 
-สถานะ DeepSeek Harness จริงยังเหมือนเดิม: handshake/session ผ่าน แต่ prompt จริงยังล้มเหลวใน agent ด้วย HTTP 401 จากคีย์ `deepseek-official` ที่ตั้งไว้ ดังนั้น omp จึงเป็นตัวเลือกที่ใช้งานได้ระหว่างรอแก้ config/auth ของ DeepSeek Harness นอก Placewright
+สถานะ DeepSeek Harness จริงยังเหมือนเดิม: handshake/session ผ่าน แต่ prompt จริงยังล้มเหลวใน agent ด้วย HTTP 401 จากคีย์ `deepseek-official` ที่ตั้งไว้ ดังนั้น omp จึงเป็นตัวเลือกที่ใช้งานได้ระหว่างรอแก้ config/auth ของ DeepSeek Harness นอก Roblue
 
 ## Tests
 

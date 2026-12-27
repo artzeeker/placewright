@@ -48,7 +48,7 @@ function sortEntries(entries: ReviewEntry[]): ReviewEntry[] {
 }
 
 async function fetchReviewEntries(projectId: string): Promise<ReviewEntry[]> {
-  const result = await window.placewright.chat.listChanges(projectId)
+  const result = await window.roblue.chat.listChanges(projectId)
   if (!result.ok) {
     throw new Error(result.error)
   }
@@ -96,7 +96,7 @@ export function ReviewPanel({
   // Single push subscription: patch session metadata and change parts in place
   // instead of refetching the whole list on every accept/revert or turn update.
   useEffect(() => {
-    return window.placewright.chat.onEvent((event) => {
+    return window.roblue.chat.onEvent((event) => {
       const currentProjectId = projectIdRef.current
       if (event.type === 'session_updated') {
         const session = event.session
@@ -310,7 +310,7 @@ export function ReviewPanel({
     setBusyKey(`${entry.part.id}:${action}:${singlePath ?? '*'}`)
     setActionError(null)
     try {
-      const result = await window.placewright.chat.decideChanges(
+      const result = await window.roblue.chat.decideChanges(
         entry.sessionId,
         entry.part.turnId,
         action,

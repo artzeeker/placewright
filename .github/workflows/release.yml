@@ -85,9 +85,9 @@ jobs:
           $ver = $pkg.version
           $tag = "v$ver"
           $files = @(
-            "release/Placewright-Setup-$ver-win-x64.exe",
-            "release/Placewright-Setup-$ver-win-x64.exe.blockmap",
-            "release/Placewright-Portable-$ver-win-x64.exe",
+            "release/Roblue-Setup-$ver-win-x64.exe",
+            "release/Roblue-Setup-$ver-win-x64.exe.blockmap",
+            "release/Roblue-Portable-$ver-win-x64.exe",
             "release/latest.yml"
           )
           foreach ($file in $files) {
@@ -100,7 +100,7 @@ jobs:
           $ErrorActionPreference = 'Continue'
           gh release view $tag 1>$null 2>$null
           if ($LASTEXITCODE -ne 0) {
-            gh release create $tag @files --title "Placewright $tag" --generate-notes --latest
+            gh release create $tag @files --title "Roblue $tag" --generate-notes --latest
           } else {
             gh release upload $tag @files --clobber
           }

@@ -537,7 +537,7 @@ export function useChatWorkspace({
     let cancelled = false
     void (async () => {
       try {
-        const result = await window.placewright.chat.listSessions(projectId)
+        const result = await window.roblue.chat.listSessions(projectId)
         if (cancelled || projectIdRef.current !== projectId) {
           return
         }
@@ -619,7 +619,7 @@ export function useChatWorkspace({
     void (async () => {
       const projectIdAtStart = projectIdRef.current
       try {
-        const result = await window.placewright.chat.getSession(sessionId)
+        const result = await window.roblue.chat.getSession(sessionId)
         if (
           cancelled ||
           selectedRef.current !== sessionId ||
@@ -682,7 +682,7 @@ export function useChatWorkspace({
     let cancelled = false
     void (async () => {
       try {
-        const result = await window.placewright.chat.getGuidance(projectId)
+        const result = await window.roblue.chat.getGuidance(projectId)
         if (cancelled || projectIdRef.current !== projectId) {
           return
         }
@@ -708,7 +708,7 @@ export function useChatWorkspace({
   }, [projectId, activeProject?.exists])
 
   useEffect(() => {
-    const unsubscribe = window.placewright.chat.onEvent((event) => {
+    const unsubscribe = window.roblue.chat.onEvent((event) => {
       if (event.type === 'session_removed') {
         setSessions((previous) => previous.filter((session) => session.id !== event.sessionId))
         if (queuedRef.current[event.sessionId]) {
@@ -938,7 +938,7 @@ export function useChatWorkspace({
     setCreating(true)
     setComposerError(null)
     try {
-      const result = await window.placewright.chat.createSession(activeProject.id, {
+      const result = await window.roblue.chat.createSession(activeProject.id, {
         agentId: newChatAgentId,
         modelId: newChatModelId,
         effort: newChatEffort
@@ -1042,7 +1042,7 @@ export function useChatWorkspace({
     setSending(true)
     setComposerError(null)
     try {
-      const result = await window.placewright.chat.sendMessage(sessionId, content)
+      const result = await window.roblue.chat.sendMessage(sessionId, content)
       if (selectedRef.current !== sessionId || projectIdRef.current !== projectIdAtStart) {
         return false
       }
@@ -1153,7 +1153,7 @@ export function useChatWorkspace({
     setStopping(true)
     setComposerError(null)
     try {
-      const result = await window.placewright.chat.cancelTurn(sessionId)
+      const result = await window.roblue.chat.cancelTurn(sessionId)
       if (
         !result.ok &&
         selectedRef.current === sessionId &&
@@ -1182,7 +1182,7 @@ export function useChatWorkspace({
       setPendingPermissionId(permissionId)
       setComposerError(null)
       try {
-        const result = await window.placewright.chat.respondPermission(permissionId, optionId)
+        const result = await window.roblue.chat.respondPermission(permissionId, optionId)
         if (
           !result.ok &&
           selectedRef.current === sessionId &&
@@ -1262,7 +1262,7 @@ export function useChatWorkspace({
       })
 
       try {
-        const result = await window.placewright.chat.decideChanges(
+        const result = await window.roblue.chat.decideChanges(
           sessionId,
           part.turnId,
           action,
@@ -1309,7 +1309,7 @@ export function useChatWorkspace({
     setRestarting(true)
     setComposerError(null)
     try {
-      const result = await window.placewright.chat.restartSession(sessionId)
+      const result = await window.roblue.chat.restartSession(sessionId)
       if (selectedRef.current !== sessionId || projectIdRef.current !== projectIdAtStart) {
         return
       }
@@ -1363,7 +1363,7 @@ export function useChatWorkspace({
     setSessionAction('close')
     setComposerError(null)
     try {
-      const result = await window.placewright.chat.closeSession(sessionId)
+      const result = await window.roblue.chat.closeSession(sessionId)
       if (selectedRef.current !== sessionId || projectIdRef.current !== projectIdAtStart) {
         return
       }
@@ -1411,7 +1411,7 @@ export function useChatWorkspace({
     setSessionAction('delete')
     setComposerError(null)
     try {
-      const result = await window.placewright.chat.deleteSession(sessionId)
+      const result = await window.roblue.chat.deleteSession(sessionId)
       if (selectedRef.current !== sessionId || projectIdRef.current !== projectIdAtStart) {
         return
       }
@@ -1524,7 +1524,7 @@ export function useChatWorkspace({
     setConfigBusyId(option.id)
     setComposerError(null)
     try {
-      const result = await window.placewright.chat.setConfigOption(sessionId, option.id, value)
+      const result = await window.roblue.chat.setConfigOption(sessionId, option.id, value)
       if (selectedRef.current !== sessionId || projectIdRef.current !== projectIdAtStart) {
         return
       }
@@ -1556,7 +1556,7 @@ export function useChatWorkspace({
     setPermissionModeBusy(true)
     setComposerError(null)
     try {
-      const result = await window.placewright.chat.setPermissionMode(sessionId, mode)
+      const result = await window.roblue.chat.setPermissionMode(sessionId, mode)
       if (selectedRef.current !== sessionId || projectIdRef.current !== projectIdAtStart) {
         return
       }
@@ -1611,7 +1611,7 @@ export function useChatWorkspace({
     const projectIdAtStart = projectIdRef.current
     setComposerError(null)
     try {
-      const result = await window.placewright.chat.renameSession(sessionId, trimmed)
+      const result = await window.roblue.chat.renameSession(sessionId, trimmed)
       if (selectedRef.current !== sessionId || projectIdRef.current !== projectIdAtStart) {
         return
       }
@@ -1645,7 +1645,7 @@ export function useChatWorkspace({
     const nextPinned = !current.pinned
     setComposerError(null)
     try {
-      const result = await window.placewright.chat.setSessionPinned(sessionId, nextPinned)
+      const result = await window.roblue.chat.setSessionPinned(sessionId, nextPinned)
       if (selectedRef.current !== sessionId || projectIdRef.current !== projectIdAtStart) {
         return
       }
@@ -1677,7 +1677,7 @@ export function useChatWorkspace({
     const projectIdAtStart = projectIdRef.current
     setComposerError(null)
     try {
-      const result = await window.placewright.chat.exportSession(sessionId)
+      const result = await window.roblue.chat.exportSession(sessionId)
       if (selectedRef.current !== sessionId || projectIdRef.current !== projectIdAtStart) {
         return
       }
@@ -1708,7 +1708,7 @@ export function useChatWorkspace({
     setAuditLoading(true)
     setAuditError(null)
     try {
-      const result = await window.placewright.chat.listPermissionAudit(projectIdToLoad, 100)
+      const result = await window.roblue.chat.listPermissionAudit(projectIdToLoad, 100)
       if (auditRequestRef.current !== requestId || projectIdRef.current !== projectIdToLoad) {
         return
       }

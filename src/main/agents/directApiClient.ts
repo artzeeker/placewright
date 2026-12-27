@@ -327,7 +327,7 @@ export class DirectApiClient {
       {
         role: 'system',
         content: this.allowTools
-          ? `You are Placewright's built-in Roblox development assistant working inside "${targetCwd}". Use provided tools when inspecting or editing project files or interacting with Roblox Studio MCP. Be concise and accurate.`
+          ? `You are Roblue's built-in Roblox development assistant working inside "${targetCwd}". Use provided tools when inspecting or editing project files or interacting with Roblox Studio MCP. Be concise and accurate.`
           : 'You are a helpful coding assistant. Follow the user prompt strictly and do not call tools.'
       }
     ]
@@ -459,7 +459,7 @@ export class DirectApiClient {
           commandPath: server.command,
           args: Array.isArray(server.args) ? (server.args as string[]) : [],
           env,
-          clientName: 'placewright',
+          clientName: 'roblue',
           clientVersion: '1.0.0',
           connectTimeoutMs: 10_000,
           requestTimeoutMs: 30_000,

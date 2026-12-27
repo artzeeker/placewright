@@ -1,4 +1,4 @@
-# Placewright — Installed AI Agents (DeepSeek Harness & omp)
+# Roblue — Installed AI Agents (DeepSeek Harness & omp)
 
 **English** · [ไทย](./AGENTS.th.md)
 
@@ -6,14 +6,14 @@ Related: [README](../README.md) · [Plan](./PLAN.md) · [P1 chat core](./P1-CHAT
 
 ## Summary
 
-Placewright now supports **two selectable ACP agents** instead of being hard-wired to DeepSeek Harness:
+Roblue now supports **two selectable ACP agents** instead of being hard-wired to DeepSeek Harness:
 
 | Agent | Provider id | Launch command | Detection | ACP authentication |
 |---|---|---|---|---|
 | DeepSeek Harness | `deepseek-harness` | `dsh --profile acp` (`dsh.cmd` on Windows) | `PATH`, default per-user install path, manual override | No auto-auth method advertised |
 | omp (Oh My Pi) | `omp` | `omp acp` | `PATH`, `%LOCALAPPDATA%\omp\omp.exe`, manual override | Automatically calls ACP `authenticate` with method id `agent` when the agent offers it (local credentials already configured under `~/.omp`) |
 
-Placewright still does not run a model, store provider API keys, or take over agent credentials. Choosing an agent selects which installed agent new chats run through.
+Roblue still does not run a model, store provider API keys, or take over agent credentials. Choosing an agent selects which installed agent new chats run through.
 
 ## What was built
 
@@ -67,7 +67,7 @@ Installed omp: `C:\Users\<user>\AppData\Local\omp\omp.exe`, version `omp/19.8.12
 - `session/new` returns config option ids `mode`, `model`, `thinking` and modes `default` / `plan`.
 - A real prompt (`Reply with exactly OK and nothing else. Do not use tools.`) completed with `stopReason: "end_turn"` and assistant text `OK`, with update kinds `available_commands_update`, `session_info_update`, `agent_message_chunk`, and `usage_update`; zero permission requests.
 
-DeepSeek Harness live status is unchanged: handshake/session work, while a real prompt still fails inside the agent with HTTP 401 for its configured `deepseek-official` key. Because of that, omp is now a practical alternative while DeepSeek Harness credentials/model configuration are fixed outside Placewright.
+DeepSeek Harness live status is unchanged: handshake/session work, while a real prompt still fails inside the agent with HTTP 401 for its configured `deepseek-official` key. Because of that, omp is now a practical alternative while DeepSeek Harness credentials/model configuration are fixed outside Roblue.
 
 ## Tests
 

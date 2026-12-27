@@ -1,4 +1,4 @@
-# Placewright — P4 File Explorer, Monaco Editor & Review
+# Roblue — P4 File Explorer, Monaco Editor & Review
 
 **English** · [ไทย](./P4-CODE.th.md)
 
@@ -6,7 +6,7 @@ Related: [README](../README.md) · [Plan](./PLAN.md) · [P2 change safety](./P2-
 
 ## Summary
 
-P4 adds a **Code** workspace to Placewright:
+P4 adds a **Code** workspace to Roblue:
 
 - a project **file explorer** with collapsible directories and refresh
 - a local **Monaco editor** with Luau/Lua syntax highlighting, dirty tracking, save, reload, discard, and `Ctrl+S`
@@ -47,7 +47,7 @@ The exit criteria are covered by unit and Electron E2E tests plus visual review 
 - **`MonacoCodeEditor.tsx` + `lib/monaco.ts`**:
   - `monaco-editor@0.58.0` bundled locally via `electron-vite`/Vite (no CDN loader; works under CSP without remote requests)
   - targeted language registrations and file-extension mapping: Luau/Lua (`.luau`/`.lua` open with Monaco's Lua tokenizer and show a **Luau** badge), JSON, TOML/INI, Markdown, YAML, XML/Roblox XML, TypeScript/JavaScript, HTML/CSS, PowerShell/Shell; unknown text files open as plain text
-  - editor worker + JSON worker configured through Vite `?worker` imports; custom `placewright-dark` Monaco theme matching the app
+  - editor worker + JSON worker configured through Vite `?worker` imports; custom `roblue-dark` Monaco theme matching the app
   - `Ctrl+S` editor command saves; dirty state tracked by comparing editor value to the last loaded/saved baseline; mount-once editor avoids cursor resets after Save
 - **CSP adjustment** in `electron.vite.config.ts`: `style-src 'self' 'unsafe-inline'` for Monaco's inline style attributes and `worker-src 'self' blob:` for Vite worker URLs. Script CSP remains `script-src 'self'`, and `object-src`, `base-uri`, `form-action` restrictions are unchanged; no remote content is loaded.
 

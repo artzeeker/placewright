@@ -1,4 +1,4 @@
-# Placewright — P6 Studio Cockpit
+# Roblue — P6 Studio Cockpit
 
 **ไทย** · [English](./P6-STUDIO.md)
 
@@ -36,16 +36,16 @@ P6 เพิ่มหน้า **Studio** (Studio cockpit) รวม loop ขอ
 
 - **`src/main/studio/studioService.ts`** (`StudioService`):
   - **Discovery**: สแกน `%LOCALAPPDATA%\Roblox\Versions\version-*` หา `RobloxStudioBeta.exe` + `StudioMCP.exe` (เลือกที่มีทั้งคู่ก่อน, แล้ว Studio-only, MCP-only); บันทึก version dir, Studio exe, MCP exe, `mcp.bat` และ override
-  - override สำหรับ dev/test (หรือการติดตั้งผิดปกติ): `PLACEWRIGHT_STUDIO_MCP_PATH`, `PLACEWRIGHT_STUDIO_VERSIONS_DIR`, `PLACEWRIGHT_ROJO_PATH`
+  - override สำหรับ dev/test (หรือการติดตั้งผิดปกติ): `ROBLUE_STUDIO_MCP_PATH`, `ROBLUE_STUDIO_VERSIONS_DIR`, `ROBLUE_ROJO_PATH`
   - **Studio MCP states**: `unavailable` (ไม่มี Studio/MCP หรือ override ผิด), `connected` (tools ครบ), `unsupported` (ขาด required tools), `error` (spawn/handshake/process ล้มเหลว)
   - **Instance parsing**: `list_roblox_studios` normalizes เป็น `{ id, name, mode, state, isPlaying, persistedToCloud, placeId, universeId, file }`; เรียก `get_studio_state` เพิ่มถึง 6 instance แล้วรวม mode/state/play (booleans, `mode` Play/Edit, state); ถ้า state lookup ตัวใดพังยังแสดง instance
   - **Closed-state message**: แยก Studio process ไม่ทำงาน (`Roblox Studio is closed…`), Studio ทำงานแต่ไม่มี active place, และไม่ทราบ process state; เมื่อมี Studio แล้ว message เคลียร์
   - **Playtest**: `setPlay(projectId, studioId, isStart)` เรียก `start_stop_play` `{studio_id, is_start}` แล้วคืน status ใหม่
   - **Console**: `getConsole` เรียก `get_console_output`; parse plain text, JSON array/object (`output`/`console`/`logs`/`lines`/`text`) และ normalize CRLF
-  - **Screenshot**: `getScreenshot` เรียก `screen_capture` ด้วย `capture_id: PlacewrightCapture_<timestamp>`; ดึงภาพจาก MCP `image` content, `resource.blob`, data URL หรือ JSON base64; ตรวจ base64 (สูงสุด ~25M ตัวอักษร), ขนาด decoded ขั้นต่ำ, MIME ที่อนุญาต (PNG/JPEG/WebP/GIF) และ **magic bytes** โดย MIME ที่ประกาศต้องตรงกับ signature ที่ตรวจพบ (mismatch, SVG/ชนิดที่ไม่อนุญาต และ JSON false positive ถูกปฏิเสธ); คืน `data:image/...;base64,...`, dimensions ถ้ามี, เวลา และ note
+  - **Screenshot**: `getScreenshot` เรียก `screen_capture` ด้วย `capture_id: RoblueCapture_<timestamp>`; ดึงภาพจาก MCP `image` content, `resource.blob`, data URL หรือ JSON base64; ตรวจ base64 (สูงสุด ~25M ตัวอักษร), ขนาด decoded ขั้นต่ำ, MIME ที่อนุญาต (PNG/JPEG/WebP/GIF) และ **magic bytes** โดย MIME ที่ประกาศต้องตรงกับ signature ที่ตรวจพบ (mismatch, SVG/ชนิดที่ไม่อนุญาต และ JSON false positive ถูกปฏิเสธ); คืน `data:image/...;base64,...`, dimensions ถ้ามี, เวลา และ note
   - **Rojo probe**:
     - หา `default.project.json` (หรือ `*.project.json` เดียวที่ root; ถ้ามีหลายไฟล์ไม่มี default → error ชัดเจน; ไม่มี → แนะนำ scaffold)
-    - หา Rojo จาก `PLACEWRIGHT_ROJO_PATH`, PATH, `~/.rokit/bin` (Rokit shim ต้องมี project context)
+    - หา Rojo จาก `ROBLUE_ROJO_PATH`, PATH, `~/.rokit/bin` (Rokit shim ต้องมี project context)
     - รัน `rojo --version` โดย cwd เป็นโปรเจ็ค เพื่อให้ `rokit.toml` resolve toolchain ที่ pin; error พร้อม guidance
   - **Rojo lifecycle**:
     - Rojo server ใช้ได้ทีละตัว; หา port ว่างเริ่มที่ `34872` (ลอง 20 ports)
@@ -110,7 +110,7 @@ npm run test:e2e    # 15 Playwright Electron tests
   6. **Rojo 7.7.1 จริงจาก cache** ใน temp project แบบ scaffold: `rojo serve` เริ่ม, fetch URL ได้, stop สะอาด (รันบนเครื่องนี้)
   7. **StudioMCP proxy จริง** เมื่อติดตั้ง Studio: connected, protocol `2025-06-18`, required tools ครบ, `supported: true`; เมื่อ Studio ปิดรายงาน studios [] และข้อความ closed (รันบนเครื่องนี้)
   8. ใช้ MCP connection ร่วมกันเมื่อมี caller พร้อมกัน; `isError` ของ snapshot ไม่ทำให้ session ที่ยัง live reset
-  9. `PLACEWRIGHT_ROJO_PATH` หาย, discovery cache แบบ TTL และการตรวจว่า Studio รันอยู่จาก MCP โดยไม่เรียก `tasklist`
+  9. `ROBLUE_ROJO_PATH` หาย, discovery cache แบบ TTL และการตรวจว่า Studio รันอยู่จาก MCP โดยไม่เรียก `tasklist`
   10. startRojo พร้อมกัน/ยกเลิก, cleanup child ที่กำลัง start เมื่อ stopRojo, retry port ถัดไปเมื่อ address-in-use และการลบโปรเจ็คหยุด Rojo/เคลียร์ probe cache
   11. ตรวจ screenshot: ปฏิเสธ MIME ที่ไม่อนุญาต, data URL ผิดรูป, JSON false positive และ magic bytes ไม่ตรงกับ MIME; PNG/JPEG magic ผ่านและ caption ที่ตามหลังยังถูกเก็บ
   12. ค่า play/run แบบปฏิเสธถือว่าไม่ playing
@@ -143,7 +143,7 @@ Full regression: E2E 15 tests ผ่านทั้งหมด รวม P0–P
 
 ## ข้อจำกัดที่ตั้งใจ / เลื่อนออกไป
 
-- Placewright ไม่เปิด Roblox Studio เองและไม่ติดตั้ง Rojo plugin; ผู้ใช้เปิด Studio/place และเชื่อม plugin เอง; Rojo serve ทำหน้าที่เสิร์ฟ project file
+- Roblue ไม่เปิด Roblox Studio เองและไม่ติดตั้ง Rojo plugin; ผู้ใช้เปิด Studio/place และเชื่อม plugin เอง; Rojo serve ทำหน้าที่เสิร์ฟ project file
 - live open-Studio playtest/console/screenshot ต้องยืนยัน response shape กับ place จริง; parser ป้องกันไว้หลายรูปแบบและ fixture ทำตาม MCP protocol/P0 schema
 - Console เป็น **polling** (`get_console_output` ทุก 1.5 วิ) ไม่ใช่ push subscription; merge รองรับ cumulative/incremental; **Clear** เป็น baseline ของ view ในเครื่อง (ไม่ได้ล้าง console ของ Studio) และปิด Studio แล้วเคลียร์ view
 - Rojo ทำงานได้ทีละ server (หลายโปรเจ็คพร้อมกันไม่ได้จาก cockpit); status แจ้งชัดเมื่อรันให้โปรเจ็คอื่นและปฏิเสธการ start ตัวที่สอง

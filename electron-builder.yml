@@ -1,6 +1,6 @@
-appId: com.placewright.app
-productName: Placewright
-copyright: Copyright © 2026 Placewright
+appId: com.roblue.app
+productName: Roblue
+copyright: Copyright © 2026 Roblue
 artifactName: ${productName}-${version}-${os}-${arch}.${ext}
 directories:
   buildResources: build
@@ -13,13 +13,13 @@ files:
 publish:
   provider: github
   owner: artzeeker
-  repo: placewright
+  repo: roblue
   releaseType: release
 asar: true
 win:
   icon: build/icon.ico
-  executableName: Placewright
-  legalTrademarks: Placewright
+  executableName: Roblue
+  legalTrademarks: Roblue
   target:
     - target: nsis
       arch:
@@ -36,7 +36,7 @@ nsis:
   installerHeaderIcon: build/icon.ico
   createDesktopShortcut: true
   createStartMenuShortcut: true
-  shortcutName: Placewright
+  shortcutName: Roblue
   menuCategory: Developer Tools
 portable:
   artifactName: ${productName}-Portable-${version}-${os}-${arch}.${ext}

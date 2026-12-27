@@ -153,11 +153,11 @@ export function ScaffoldWizard({ onClose, onCreated }: ScaffoldWizardProps) {
     let cancelled = false
     void (async () => {
       try {
-        const dirRes = await window.placewright.setup.getDefaultProjectsDir()
+        const dirRes = await window.roblue.setup.getDefaultProjectsDir()
         if (cancelled) return
         if (dirRes.ok && dirRes.value) {
           setParentDir((current) => current || dirRes.value)
-          const nameRes = await window.placewright.setup.suggestProjectName(dirRes.value)
+          const nameRes = await window.roblue.setup.suggestProjectName(dirRes.value)
           if (!cancelled && nameRes.ok && nameRes.value) {
             setProjectName((current) => current || nameRes.value)
           }
@@ -166,7 +166,7 @@ export function ScaffoldWizard({ onClose, onCreated }: ScaffoldWizardProps) {
         // Default directory prefill is best-effort.
       }
       try {
-        const pinsRes = await window.placewright.setup.getLatestToolchainPins(false)
+        const pinsRes = await window.roblue.setup.getLatestToolchainPins(false)
         if (!cancelled && pinsRes.ok) {
           setPinnedToolchain((prev) =>
             prev.map((item) => {
@@ -203,7 +203,7 @@ export function ScaffoldWizard({ onClose, onCreated }: ScaffoldWizardProps) {
     setPreflightError(null)
     void (async () => {
       try {
-        const response = await window.placewright.scaffold.preflight()
+        const response = await window.roblue.scaffold.preflight()
         if (cancelled) return
         if (response.ok) {
           setPreflight(response.value)
@@ -296,7 +296,7 @@ export function ScaffoldWizard({ onClose, onCreated }: ScaffoldWizardProps) {
   async function chooseParentFolder(): Promise<void> {
     setError(null)
     try {
-      const response = await window.placewright.projects.pickFolder()
+      const response = await window.roblue.projects.pickFolder()
       if (!response.ok) {
         setError(response.error)
         return
@@ -341,7 +341,7 @@ export function ScaffoldWizard({ onClose, onCreated }: ScaffoldWizardProps) {
 
     setBusy(true)
     try {
-      const response = await window.placewright.scaffold.create(request)
+      const response = await window.roblue.scaffold.create(request)
       if (!response.ok) {
         setError(response.error)
         return

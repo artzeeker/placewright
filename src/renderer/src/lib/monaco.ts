@@ -240,7 +240,7 @@ monaco.languages.register({
 monaco.languages.setLanguageConfiguration('luau', luauLanguageConfiguration)
 monaco.languages.setMonarchTokensProvider('luau', luauMonarchLanguage)
 
-monaco.editor.defineTheme('placewright-dark', {
+monaco.editor.defineTheme('roblue-dark', {
   base: 'vs-dark',
   inherit: true,
   rules: [
