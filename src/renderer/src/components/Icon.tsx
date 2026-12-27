@@ -39,7 +39,6 @@ export type IconName =
   | 'command'
   | 'chevronLeft'
   | 'sparkles'
-  | 'brandMark'
   | 'cpu'
   | 'globe'
   | 'cube'
@@ -211,14 +210,6 @@ const PATHS: Record<IconName, ReactNode> = {
       <path d="M11 4l1.5 4.4L17 10l-4.5 1.6L11 16l-1.5-4.4L5 10l4.5-1.6L11 4Z" />
       <path d="M18.5 14.5l.7 2 2 .7-2 .7-.7 2-.7-2-2-.7 2-.7.7-2Z" />
       <path d="M18 4v3M16.5 5.5h3" />
-    </>
-  ),
-  brandMark: (
-    <>
-      <rect x="4" y="4" width="6.5" height="6.5" rx="1.8" />
-      <rect x="13.5" y="4" width="6.5" height="6.5" rx="1.8" />
-      <rect x="4" y="13.5" width="6.5" height="6.5" rx="1.8" />
-      <circle cx="16.75" cy="16.75" r="3.25" />
     </>
   ),
   cpu: (
