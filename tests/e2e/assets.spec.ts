@@ -50,16 +50,17 @@ test('Assets workspace creates template, generates AI procedural asset, validate
       projectDir
     )
     await page.getByRole('button', { name: 'Add project' }).click()
-    await expect(page.getByTestId('project-card').filter({ hasText: 'Forge Game' })).toBeVisible()
+    await expect(page.getByTestId('workspace-view')).toBeVisible()
 
-    // Configure mock ACP agent in Agent & Settings
-    await page.getByRole('button', { name: 'Agent & Settings' }).click()
+    // Configure mock ACP agent in Settings -> Agents
+    await page.getByTestId('topbar-settings').click()
+    await page.getByTestId('settings-tab-agents').click()
     await page.getByLabel('Custom launcher path (optional)').fill(dshLauncher)
     await page.getByRole('button', { name: 'Save' }).click()
     await expect(page.getByTestId('active-agent-details')).toContainText('Ready', { timeout: 15_000 })
 
-    // Open Assets workspace
-    await page.getByRole('button', { name: 'Assets' }).click()
+    // Open Assets workspace via top tab bar
+    await page.getByTestId('tab-assets').click()
     await expect(page.getByTestId('assets-view')).toBeVisible({ timeout: 15_000 })
 
     // Create a starter template asset

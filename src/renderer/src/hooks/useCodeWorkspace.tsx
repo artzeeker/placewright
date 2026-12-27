@@ -1,5 +1,4 @@
 import {
-  memo,
   useCallback,
   useEffect,
   useMemo,
@@ -19,43 +18,30 @@ import type {
   SeleneLintResult,
   TextFileContent
 } from '@shared/contracts'
-import { Icon } from './Icon'
-import { MonacoCodeEditor, type MonacoCodeEditorHandle } from './MonacoCodeEditor'
-import { ReviewPanel } from './ReviewPanel'
-import { useConfirmDialog } from './ConfirmDialog'
+import { Icon } from '../components/Icon'
+import type { MonacoCodeEditorHandle } from '../components/MonacoCodeEditor'
+import { useConfirmDialog } from '../components/ConfirmDialog'
 import { languageForPath, languageLabelForPath } from '../lib/languages'
 import {
   featureBlockedMessage,
   isFeatureEnabled,
   useProjectEnvironment
 } from '../lib/environment'
-import '../styles/code-enhancements.css'
 
-interface CodeViewProps {
-  project: Project | null
-  onGoProjects: () => void
-  onGoChat: () => void
-  onDirtyChange?: (dirty: boolean) => void
-  initialFilePath?: string | null
-  onInitialFilePathHandled?: () => void
-  editorFontSize?: number
-}
+export type ExplorerMode = 'files' | 'search'
 
-type CodeMode = 'editor' | 'review'
-type SidebarMode = 'files' | 'search'
-
-interface ToolNotice {
+export interface ToolNotice {
   tone: 'info' | 'warning' | 'error'
   message: string
 }
 
-interface RevealTarget {
+export interface RevealTarget {
   path: string
   line: number
   column: number
 }
 
-interface EditorTab {
+export interface EditorTab {
   path: string
   loadedFile: TextFileContent | null
   draftContent: string
@@ -70,12 +56,12 @@ interface CachedProjectState {
   activePath: string | null
 }
 
-interface ConflictState {
+export interface ConflictState {
   path: string
   message: string
 }
 
-interface CrudFormState {
+export interface CrudFormState {
   kind: 'createFile' | 'createFolder' | 'rename'
   value: string
   targetPath?: string
@@ -93,12 +79,12 @@ function errorMessage(caught: unknown, fallback: string): string {
   return caught instanceof Error ? caught.message : fallback
 }
 
-function baseName(filePath: string): string {
+export function baseName(filePath: string): string {
   const index = filePath.lastIndexOf('/')
   return index >= 0 ? filePath.slice(index + 1) : filePath
 }
 
-function parentDirectory(filePath: string): string {
+export function parentDirectory(filePath: string): string {
   const index = filePath.lastIndexOf('/')
   return index >= 0 ? filePath.slice(0, index) : ''
 }
@@ -209,7 +195,7 @@ function isMissingFileError(message: string): boolean {
   return lower.includes('not found') || lower.includes('enoent') || lower.includes('no such file')
 }
 
-function formatFileSize(bytes: number): string {
+export function formatFileSize(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes < 0) {
     return '0 B'
   }
@@ -227,13 +213,13 @@ function formatFilePath(filePath: string): string {
   return filePath.replace(/\\/g, '/')
 }
 
-function normalizeRelativePath(filePath: string): string {
+export function normalizeRelativePath(filePath: string): string {
   return formatFilePath(filePath)
     .replace(/^\.\/+/, '')
     .replace(/^\/+/, '')
 }
 
-function isLuauOrLuaPath(filePath: string): boolean {
+export function isLuauOrLuaPath(filePath: string): boolean {
   const lower = filePath.toLowerCase()
   return lower.endsWith('.luau') || lower.endsWith('.lua')
 }
@@ -279,172 +265,34 @@ function filterQuickOpenPaths(files: string[], query: string): string[] {
   return scored.slice(0, QUICK_OPEN_LIMIT).map((entry) => entry.path)
 }
 
-interface FileTreeRowProps {
-  node: FileNode
-  depth: number
-  expanded: ReadonlySet<string>
-  selectedPath: string | null
-  dirtyPaths: ReadonlySet<string>
-  disabled: boolean
-  onToggle: (path: string) => void
-  onOpen: (path: string) => void
-  onRename: (node: FileNode) => void
-  onDelete: (node: FileNode) => void
+export interface UseCodeWorkspaceOptions {
+  project: Project | null
+  onDirtyChange?: (dirty: boolean) => void
+  initialFilePath?: string | null
+  onInitialFilePathHandled?: () => void
+  onFileOpened?: () => void
+  onFilesMutated?: () => void
+  onSearchShortcut?: () => void
 }
 
-const FileTreeRow = memo(function FileTreeRow({
-  node,
-  depth,
-  expanded,
-  selectedPath,
-  dirtyPaths,
-  disabled,
-  onToggle,
-  onOpen,
-  onRename,
-  onDelete
-}: FileTreeRowProps): React.JSX.Element {
-  const paddingLeft = `${8 + depth * 14}px`
-
-  if (node.kind === 'directory') {
-    const isExpanded = expanded.has(node.path)
-    return (
-      <div className="file-tree-node" role="treeitem" aria-expanded={isExpanded}>
-        <div className="file-row-wrap">
-          <button
-            type="button"
-            className="file-row file-row--dir"
-            style={{ paddingLeft }}
-            onClick={() => onToggle(node.path)}
-            title={node.path}
-            disabled={disabled}
-          >
-            <Icon name={isExpanded ? 'chevronDown' : 'chevronRight'} size={13} />
-            <Icon name="folder" size={15} />
-            <span className="file-row__name">{node.name}</span>
-          </button>
-          <div className="file-row__actions">
-            <button
-              type="button"
-              className="file-row__action"
-              aria-label="Rename"
-              title={`Rename ${node.name}`}
-              onClick={() => onRename(node)}
-              disabled={disabled}
-            >
-              <Icon name="pencil" size={12} />
-            </button>
-            <button
-              type="button"
-              className="file-row__action file-row__action--danger"
-              aria-label="Delete"
-              title={`Delete ${node.name}`}
-              onClick={() => onDelete(node)}
-              disabled={disabled}
-            >
-              <Icon name="trash" size={12} />
-            </button>
-          </div>
-        </div>
-        {isExpanded && node.children && node.children.length > 0 ? (
-          <div role="group">
-            {node.children.map((child) => (
-              <FileTreeRow
-                key={child.path}
-                node={child}
-                depth={depth + 1}
-                expanded={expanded}
-                selectedPath={selectedPath}
-                dirtyPaths={dirtyPaths}
-                disabled={disabled}
-                onToggle={onToggle}
-                onOpen={onOpen}
-                onRename={onRename}
-                onDelete={onDelete}
-              />
-            ))}
-          </div>
-        ) : null}
-      </div>
-    )
-  }
-
-  const isSelected = selectedPath === node.path
-  const isDirty = dirtyPaths.has(node.path)
-  return (
-    <div role="treeitem" aria-selected={isSelected}>
-      <div className="file-row-wrap">
-        <button
-          type="button"
-          className={`file-row file-row--file ${isSelected ? 'is-selected' : ''}`}
-          style={{ paddingLeft }}
-          onClick={() => onOpen(node.path)}
-          title={node.path}
-          disabled={disabled}
-        >
-          <span className="file-row__spacer" />
-          <Icon name="file" size={15} />
-          <span className="file-row__name">{node.name}</span>
-          {isDirty ? (
-            <span
-              className="file-row__dirty"
-              title="Unsaved changes"
-              aria-label="Unsaved changes"
-            />
-          ) : null}
-        </button>
-        <div className="file-row__actions">
-          <button
-            type="button"
-            className="file-row__action"
-            aria-label="Rename"
-            title={`Rename ${node.name}`}
-            onClick={() => onRename(node)}
-            disabled={disabled}
-          >
-            <Icon name="pencil" size={12} />
-          </button>
-          <button
-            type="button"
-            className="file-row__action file-row__action--danger"
-            aria-label="Delete"
-            title={`Delete ${node.name}`}
-            onClick={() => onDelete(node)}
-            disabled={disabled}
-          >
-            <Icon name="trash" size={12} />
-          </button>
-        </div>
-      </div>
-    </div>
-  )
-})
-
-export function CodeView({
+export function useCodeWorkspace({
   project,
-  onGoProjects,
-  onGoChat,
   onDirtyChange,
   initialFilePath,
   onInitialFilePathHandled,
-  editorFontSize = 13
-}: CodeViewProps): React.JSX.Element {
+  onFileOpened,
+  onFilesMutated,
+  onSearchShortcut
+}: UseCodeWorkspaceOptions) {
   const projectId = project?.id ?? ''
   const projectExists = project?.exists ?? false
   const environment = useProjectEnvironment(projectId)
   const formatEnabled = isFeatureEnabled(environment.status, 'code.format')
   const lintEnabled = isFeatureEnabled(environment.status, 'code.lint')
-  const formatBlockedMessage = featureBlockedMessage(
-    environment.status,
-    'code.format'
-  )
-  const lintBlockedMessage = featureBlockedMessage(
-    environment.status,
-    'code.lint'
-  )
+  const formatBlockedMessage = featureBlockedMessage(environment.status, 'code.format')
+  const lintBlockedMessage = featureBlockedMessage(environment.status, 'code.lint')
 
   const initialCache = useMemo(() => readCachedState(projectId), [projectId])
-  const [mode, setMode] = useState<CodeMode>('editor')
   const [tree, setTree] = useState<ProjectFileTree | null>(null)
   const [treeLoading, setTreeLoading] = useState(false)
   const [treeError, setTreeError] = useState<string | null>(null)
@@ -463,7 +311,7 @@ export function CodeView({
   const [crudBusy, setCrudBusy] = useState(false)
   const [crudError, setCrudError] = useState<string | null>(null)
   const [explorerError, setExplorerError] = useState<string | null>(null)
-  const [sidebarMode, setSidebarMode] = useState<SidebarMode>('files')
+  const [explorerMode, setExplorerMode] = useState<ExplorerMode>('files')
   const [quickOpenOpen, setQuickOpenOpen] = useState(false)
   const [quickOpenQuery, setQuickOpenQuery] = useState('')
   const [quickOpenIndex, setQuickOpenIndex] = useState(0)
@@ -480,7 +328,7 @@ export function CodeView({
   const [toolNotice, setToolNotice] = useState<ToolNotice | null>(null)
   const [pendingReveal, setPendingReveal] = useState<RevealTarget | null>(null)
 
-  const { confirm, dialog } = useConfirmDialog()
+  const { confirm, dialog: confirmDialog } = useConfirmDialog()
 
   const activeTab = useMemo(
     () => tabs.find((tab) => tab.path === activePath) ?? null,
@@ -543,6 +391,13 @@ export function CodeView({
   onDirtyChangeRef.current = onDirtyChange
   const onInitialFilePathHandledRef = useRef(onInitialFilePathHandled)
   onInitialFilePathHandledRef.current = onInitialFilePathHandled
+  const onFileOpenedRef = useRef(onFileOpened)
+  onFileOpenedRef.current = onFileOpened
+  const onFilesMutatedRef = useRef(onFilesMutated)
+  onFilesMutatedRef.current = onFilesMutated
+  const onSearchShortcutRef = useRef(onSearchShortcut)
+  onSearchShortcutRef.current = onSearchShortcut
+
   const openFileRef = useRef<
     ((path: string, options?: { forceReload?: boolean }) => Promise<void>) | null
   >(null)
@@ -630,12 +485,12 @@ export function CodeView({
       return
     }
     if (activePathRef.current === path) {
-      setMode('editor')
+      onFileOpenedRef.current?.()
       return
     }
     captureActiveDraft()
     setActivePath(path)
-    setMode('editor')
+    onFileOpenedRef.current?.()
     setConflict((previous) => (previous?.path === path ? previous : null))
     setSaveError(null)
     setSaveNotice(null)
@@ -650,7 +505,7 @@ export function CodeView({
     if (!path || savingRef.current) {
       return
     }
-    setMode('editor')
+    onFileOpenedRef.current?.()
     if (activePathRef.current !== path) {
       captureActiveDraft()
       setActivePath(path)
@@ -665,7 +520,6 @@ export function CodeView({
         return
       }
       if (existing.loadedFile && !existing.error) {
-        setMode('editor')
         return
       }
     }
@@ -931,6 +785,7 @@ export function CodeView({
       setSaveNotice(`Saved ${new Date(saved.modifiedAt).toLocaleTimeString()}`)
       setSaveError(null)
       setConflict((previous) => (previous?.path === path ? null : previous))
+      onFilesMutatedRef.current?.()
     } catch (caught) {
       if (projectIdRef.current === saveProjectId) {
         const message = errorMessage(caught, 'Could not save file.')
@@ -1211,6 +1066,7 @@ export function CodeView({
         setCrudForm(null)
         expandPath(result.value.path, false)
         setTreeTick((tick) => tick + 1)
+        onFilesMutatedRef.current?.()
         await openFile(result.value.path)
       } else if (form.kind === 'createFolder') {
         const result = await window.placewright.files.createDirectory(pid, raw)
@@ -1225,6 +1081,7 @@ export function CodeView({
         setCrudForm(null)
         expandPath(result.value.path, true)
         setTreeTick((tick) => tick + 1)
+        onFilesMutatedRef.current?.()
       } else {
         const targetPath = form.targetPath
         if (!targetPath) {
@@ -1245,6 +1102,7 @@ export function CodeView({
         applyRenameSuccess(targetPath, raw)
         expandPath(raw, form.targetKind === 'directory')
         setTreeTick((tick) => tick + 1)
+        onFilesMutatedRef.current?.()
       }
     } catch (caught) {
       if (projectIdRef.current === pid) {
@@ -1318,6 +1176,7 @@ export function CodeView({
         setSaveNotice(null)
       }
       setTreeTick((tick) => tick + 1)
+      onFilesMutatedRef.current?.()
     } catch (caught) {
       if (projectIdRef.current === pid) {
         setExplorerError(errorMessage(caught, 'Could not delete entry.'))
@@ -1396,12 +1255,7 @@ export function CodeView({
     }
   }, [])
 
-  const handleReviewFilesChanged = useCallback((): void => {
-    void refreshCleanTabs()
-  }, [refreshCleanTabs])
-
   const handleOpenInEditor = useCallback((relativePath: string): void => {
-    setMode('editor')
     void openFileRef.current?.(relativePath)
   }, [])
 
@@ -1563,7 +1417,6 @@ export function CodeView({
 
   function openQuickOpenFile(filePath: string): void {
     closeQuickOpen()
-    setMode('editor')
     setPendingReveal(null)
     void openFileRef.current?.(filePath)
   }
@@ -1644,7 +1497,6 @@ export function CodeView({
     if (!path) {
       return
     }
-    setMode('editor')
     setPendingReveal({ path, line: match.line, column: match.column })
     expandPath(path, false)
     void openFileRef.current?.(path)
@@ -1655,7 +1507,6 @@ export function CodeView({
     if (!path) {
       return
     }
-    setMode('editor')
     setPendingReveal({ path, line: diagnostic.line, column: diagnostic.column })
     expandPath(path, false)
     void openFileRef.current?.(path)
@@ -1793,23 +1644,24 @@ export function CodeView({
     void handleDeleteNodeRef.current(node)
   }, [])
 
-  function handleCollapseAll(): void {
+  const handleCollapseAll = useCallback((): void => {
     setExpanded(new Set())
-  }
+  }, [])
 
-  function handleExpandTop(): void {
+  const handleExpandTop = useCallback((): void => {
     if (tree) {
       setExpanded(collectTopLevelDirectories(tree.nodes))
     }
-  }
+  }, [tree])
 
-  function handleShowEditor(): void {
-    setMode('editor')
-  }
+  const triggerTreeRefresh = useCallback((): void => {
+    setTreeTick((tick) => tick + 1)
+  }, [])
 
-  function handleShowReview(): void {
-    setMode('review')
-  }
+  const focusSearch = useCallback((): void => {
+    setExplorerMode('search')
+    setSearchFocusTick((tick) => tick + 1)
+  }, [])
 
   openFileRef.current = openFile
   saveRef.current = () => handleSave()
@@ -1831,8 +1683,6 @@ export function CodeView({
     }
   }, [])
 
-  // Leaving Code always follows either clean tabs or a confirmed discard, so
-  // keep open tabs for the next visit but drop any unsaved draft snapshots.
   useEffect(() => {
     const liveDrafts = liveDraftsRef.current
     unmountedRef.current = false
@@ -1856,7 +1706,6 @@ export function CodeView({
     }
   }, [])
 
-  // Reset per-project state when the active project changes, restoring cached tabs.
   useEffect(() => {
     if (loadedProjectIdRef.current === projectId) {
       return
@@ -1870,7 +1719,6 @@ export function CodeView({
     savingRef.current = false
 
     const restored = readCachedState(projectId)
-    setMode('editor')
     setTree(null)
     setTreeError(null)
     setTreeLoading(false)
@@ -1889,7 +1737,7 @@ export function CodeView({
     setCrudBusy(false)
     setCrudError(null)
     setExplorerError(null)
-    setSidebarMode('files')
+    setExplorerMode('files')
     setQuickOpenOpen(false)
     setQuickOpenQuery('')
     setQuickOpenIndex(0)
@@ -1967,8 +1815,6 @@ export function CodeView({
     }
   }, [projectId, projectExists, treeTick])
 
-  // Watch the active project for external file changes (agent edits, disk
-  // updates) and keep the explorer and clean tabs fresh.
   useEffect(() => {
     if (!projectId || !projectExists) {
       return
@@ -2038,7 +1884,7 @@ export function CodeView({
   }, [searchQuery, searchCaseSensitive, projectId, projectExists])
 
   useEffect(() => {
-    if (sidebarMode !== 'search') {
+    if (explorerMode !== 'search') {
       return
     }
     const input = searchInputRef.current
@@ -2049,7 +1895,7 @@ export function CodeView({
     if (searchFocusTick > 0) {
       input.select()
     }
-  }, [sidebarMode, searchFocusTick])
+  }, [explorerMode, searchFocusTick])
 
   useEffect(() => {
     if (!pendingReveal || activePath !== pendingReveal.path) {
@@ -2087,8 +1933,6 @@ export function CodeView({
     editor.setDiagnostics(lintResult?.available ? activeDiagnostics : [])
   }, [activeDiagnostics, lintResult, activePath, activeTab, editorRevision])
 
-  // Keep a lightweight module cache of open tabs (including live dirty drafts)
-  // so switching away from Code and back preserves tabs and the active file.
   useEffect(() => {
     if (!projectId) {
       return
@@ -2127,8 +1971,6 @@ export function CodeView({
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [])
 
-  // Capture global Code shortcuts before Monaco sees them so Ctrl+P and
-  // Ctrl+Shift+F work even while the editor has keyboard focus.
   useEffect(() => {
     const onKeyDownCapture = (event: KeyboardEvent): void => {
       const modifier = event.ctrlKey || event.metaKey
@@ -2142,8 +1984,9 @@ export function CodeView({
         }
         event.preventDefault()
         event.stopPropagation()
-        setSidebarMode('search')
+        setExplorerMode('search')
         setSearchFocusTick((tick) => tick + 1)
+        onSearchShortcutRef.current?.()
         return
       }
       if (!event.shiftKey && key === 'p') {
@@ -2172,7 +2015,6 @@ export function CodeView({
       return
     }
     handledInitialPathRef.current = key
-    setMode('editor')
     void openFileRef.current?.(initialFilePath)
     onInitialFilePathHandledRef.current?.()
   }, [initialFilePath, projectId, projectExists])
@@ -2220,936 +2062,182 @@ export function CodeView({
         ? 'Modified'
         : (saveNotice ?? 'Saved')
 
-  const explorer =
-    project && projectExists ? (
-      <aside className="code-explorer card" aria-label="Project files">
-        <div className="code-explorer__head">
-          <div className="code-explorer__titles">
-            <span className="code-explorer__eyebrow">Explorer</span>
-            <strong title={project.path}>{project.name}</strong>
-          </div>
-          <div className="code-explorer__head-actions">
-            <button
-              type="button"
-              className="icon-btn code-explorer__quick-open"
-              aria-label="Quick open"
-              title="Quick open (Ctrl+P)"
-              onClick={() => openQuickOpenDialog()}
-            >
-              <Icon name="file" size={15} />
-            </button>
-            <button
-              type="button"
-              className="icon-btn"
-              aria-label="Refresh files"
-              title="Refresh files"
-              onClick={() => setTreeTick((tick) => tick + 1)}
-              disabled={treeLoading}
-            >
-              <Icon name="refresh" size={15} />
-            </button>
-            <button
-              type="button"
-              className="icon-btn"
-              aria-label="Collapse all"
-              title="Collapse all folders"
-              onClick={handleCollapseAll}
-              disabled={!tree || tree.nodes.length === 0}
-            >
-              <Icon name="chevronRight" size={15} />
-            </button>
-            <button
-              type="button"
-              className="icon-btn"
-              aria-label="Expand top"
-              title="Expand top-level folders"
-              onClick={handleExpandTop}
-              disabled={!tree || tree.nodes.length === 0}
-            >
-              <Icon name="chevronDown" size={15} />
-            </button>
-          </div>
-        </div>
-
-        <div className="code-explorer__modes" role="group" aria-label="Explorer mode">
-          <button
-            type="button"
-            className={`code-explorer__mode ${sidebarMode === 'files' ? 'is-active' : ''}`}
-            aria-pressed={sidebarMode === 'files'}
-            onClick={() => setSidebarMode('files')}
-          >
-            <Icon name="folder" size={13} />
-            Files
-          </button>
-          <button
-            type="button"
-            className={`code-explorer__mode ${sidebarMode === 'search' ? 'is-active' : ''}`}
-            aria-pressed={sidebarMode === 'search'}
-            title="Workspace search (Ctrl+Shift+F)"
-            onClick={() => {
-              setSidebarMode('search')
-              setSearchFocusTick((tick) => tick + 1)
+  const quickOpenModal = quickOpenOpen ? (
+    <div
+      className="quick-open-backdrop"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) {
+          closeQuickOpen()
+        }
+      }}
+    >
+      <div
+        className="quick-open"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Quick open file"
+        data-testid="quick-open-dialog"
+      >
+        <div className="quick-open__field">
+          <Icon name="search" size={14} />
+          <input
+            ref={quickOpenInputRef}
+            type="text"
+            className="quick-open__input"
+            aria-label="Quick open search"
+            placeholder="Search files by name or path…"
+            value={quickOpenQuery}
+            onChange={(event) => {
+              setQuickOpenQuery(event.target.value)
+              setQuickOpenIndex(0)
             }}
-          >
-            <Icon name="search" size={13} />
-            Search
-          </button>
+            onKeyDown={handleQuickOpenKeyDown}
+            spellCheck={false}
+            autoComplete="off"
+            autoFocus
+          />
+          <kbd className="quick-open__kbd">Esc</kbd>
         </div>
-
-        {sidebarMode === 'files' ? (
-          <>
-            <div className="code-explorer__filter">
-              <Icon name="search" size={13} />
-              <input
-                type="search"
-                className="code-explorer__filter-input"
-                aria-label="Filter files"
-                placeholder="Filter files…"
-                value={filterText}
-                onChange={(event) => setFilterText(event.target.value)}
-                spellCheck={false}
-              />
-              {filterText ? (
-                <button
-                  type="button"
-                  className="code-explorer__filter-clear"
-                  aria-label="Clear filter"
-                  title="Clear filter"
-                  onClick={() => setFilterText('')}
-                >
-                  <Icon name="close" size={11} />
-                </button>
-              ) : null}
-            </div>
-
-            <div className="code-explorer__toolbar">
-              <button
-                type="button"
-                className="btn btn--secondary btn--small"
-                onClick={() => beginCreate('createFile')}
-                disabled={!tree || saving || crudBusy}
-              >
-                <Icon name="plus" size={12} />
-                New file
-              </button>
-              <button
-                type="button"
-                className="btn btn--secondary btn--small"
-                onClick={() => beginCreate('createFolder')}
-                disabled={!tree || saving || crudBusy}
-              >
-                <Icon name="folderPlus" size={12} />
-                New folder
-              </button>
-            </div>
-
-            <div className="code-explorer__body">
-              {explorerError ? (
-                <div className="notice notice--danger" role="alert">
-                  <Icon name="alert" size={15} />
-                  <span>{explorerError}</span>
-                  <button
-                    type="button"
-                    className="global-error__close"
-                    aria-label="Dismiss explorer error"
-                    onClick={() => setExplorerError(null)}
-                  >
-                    <Icon name="close" size={13} />
-                  </button>
-                </div>
-              ) : null}
-
-              {crudForm ? (
-                <form className="explorer-crud" onSubmit={(event) => void submitCrud(event)}>
-                  <label className="explorer-crud__label" htmlFor="explorer-crud-input">
-                    {crudForm.kind === 'createFile'
-                      ? 'New file path'
-                      : crudForm.kind === 'createFolder'
-                        ? 'New folder path'
-                        : 'Rename to'}
-                  </label>
-                  <div className="explorer-crud__row">
-                    <input
-                      id="explorer-crud-input"
-                      ref={crudInputRef}
-                      className="explorer-crud__input"
-                      value={crudForm.value}
-                      onChange={(event) =>
-                        setCrudForm((previous) =>
-                          previous ? { ...previous, value: event.target.value } : previous
-                        )
-                      }
-                      onKeyDown={(event) => {
-                        if (event.key === 'Escape') {
-                          event.preventDefault()
-                          cancelCrud()
-                        }
-                      }}
-                      placeholder={
-                        crudForm.kind === 'createFile'
-                          ? 'src/new-file.luau'
-                          : crudForm.kind === 'createFolder'
-                            ? 'src/new-folder'
-                            : 'new/path'
-                      }
-                      disabled={crudBusy}
-                      autoFocus
-                      spellCheck={false}
-                    />
-                    <button
-                      type="submit"
-                      className="btn btn--primary btn--small"
-                      disabled={crudBusy || !crudForm.value.trim()}
-                    >
-                      {crudBusy ? 'Working…' : crudForm.kind === 'rename' ? 'Rename' : 'Create'}
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn--ghost btn--small"
-                      onClick={cancelCrud}
-                      disabled={crudBusy}
-                    >
-                      Cancel
-                    </button>
-                  </div>
-                  {crudError ? (
-                    <p className="explorer-crud__error" role="alert">
-                      {crudError}
-                    </p>
-                  ) : null}
-                </form>
-              ) : null}
-
-              {treeError && tree ? (
-                <div className="notice notice--danger" role="alert">
-                  <Icon name="alert" size={15} />
-                  <span>{treeError}</span>
-                </div>
-              ) : null}
-
-              {treeLoading && !tree ? (
-                <div className="code-explorer__status" role="status">
-                  <span className="spinner" aria-hidden="true" />
-                  <span>Loading files…</span>
-                </div>
-              ) : treeError && !tree ? (
-                <div className="notice notice--danger" role="alert">
-                  <Icon name="alert" size={15} />
-                  <span>{treeError}</span>
-                </div>
-              ) : tree && tree.nodes.length === 0 ? (
-                <p className="code-explorer__hint">This project folder is empty.</p>
-              ) : tree ? (
-                visibleNodes.length === 0 && isFiltering ? (
-                  <p className="code-explorer__hint">No files match “{filterText.trim()}”.</p>
-                ) : (
-                  <div role="tree" aria-label="Files">
-                    {visibleNodes.map((node) => (
-                      <FileTreeRow
-                        key={node.path}
-                        node={node}
-                        depth={0}
-                        expanded={effectiveExpanded}
-                        selectedPath={activePath}
-                        dirtyPaths={dirtyPaths}
-                        disabled={saving}
-                        onToggle={handleTreeToggle}
-                        onOpen={handleTreeOpen}
-                        onRename={handleTreeRename}
-                        onDelete={handleTreeDelete}
-                      />
-                    ))}
-                  </div>
-                )
-              ) : (
-                <p className="code-explorer__hint">No files loaded.</p>
-              )}
-              {tree?.truncated ? (
-                <p className="code-explorer__hint">
-                  Some entries were omitted because this project is very large.
-                </p>
-              ) : null}
-            </div>
-          </>
+        {quickOpenResults.length === 0 ? (
+          <p className="quick-open__empty">
+            {allFiles.length === 0
+              ? 'No files available in this project.'
+              : `No files match “${quickOpenQuery.trim()}”.`}
+          </p>
         ) : (
-          <div className="workspace-search" data-testid="workspace-search">
-            <form
-              className="workspace-search__form"
-              onSubmit={(event) => {
-                event.preventDefault()
-                submitSearchNow()
-              }}
-            >
-              <div className="workspace-search__field">
-                <Icon name="search" size={13} />
-                <input
-                  ref={searchInputRef}
-                  type="search"
-                  className="workspace-search__input"
-                  aria-label="Search workspace"
-                  placeholder="Search in files…"
-                  value={searchQuery}
-                  onChange={(event) => setSearchQuery(event.target.value)}
-                  spellCheck={false}
-                  autoComplete="off"
-                />
-                {searchQuery ? (
-                  <button
-                    type="button"
-                    className="code-explorer__filter-clear"
-                    aria-label="Clear search"
-                    title="Clear search"
-                    onClick={() => setSearchQuery('')}
-                  >
-                    <Icon name="close" size={11} />
-                  </button>
-                ) : null}
-              </div>
-              <div className="workspace-search__controls">
+          <div className="quick-open__results">
+            {quickOpenResults.map((filePath, index) => {
+              const directory = parentDirectory(filePath)
+              const isHighlighted = index === highlightedQuickIndex
+              return (
                 <button
+                  key={filePath}
                   type="button"
-                  className={`workspace-search__case ${searchCaseSensitive ? 'is-active' : ''}`}
-                  aria-pressed={searchCaseSensitive}
-                  title="Match case"
-                  onClick={() => setSearchCaseSensitive((previous) => !previous)}
+                  className={`quick-open__item ${isHighlighted ? 'is-active' : ''}`}
+                  onMouseEnter={() => setQuickOpenIndex(index)}
+                  onClick={() => openQuickOpenFile(filePath)}
                 >
-                  Aa
+                  <Icon name="file" size={13} />
+                  <span className="quick-open__path">
+                    {directory ? <span className="quick-open__dir">{directory}/</span> : null}
+                    <span className="quick-open__name">{baseName(filePath)}</span>
+                  </span>
                 </button>
-                <button
-                  type="submit"
-                  className="btn btn--secondary btn--small workspace-search__submit"
-                  disabled={!searchQuery.trim() || searchLoading}
-                  title="Run search now"
-                >
-                  {searchLoading ? 'Searching…' : 'Find'}
-                </button>
-              </div>
-            </form>
-            <div className="workspace-search__body">
-              {searchError ? (
-                <div className="notice notice--danger" role="alert">
-                  <Icon name="alert" size={15} />
-                  <span>{searchError}</span>
-                </div>
-              ) : !searchQuery.trim() ? (
-                <p className="code-explorer__hint">
-                  Search file contents across the project. Press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+
-                  <kbd>F</kbd> to jump here.
-                </p>
-              ) : searchLoading && !searchResults ? (
-                <div className="code-explorer__status" role="status">
-                  <span className="spinner" aria-hidden="true" />
-                  <span>Searching…</span>
-                </div>
-              ) : searchResults ? (
-                searchResults.matches.length === 0 ? (
-                  <p className="code-explorer__hint">No matches for “{searchResults.query}”.</p>
-                ) : (
-                  <>
-                    <p className="workspace-search__summary">
-                      {searchResults.matches.length} match
-                      {searchResults.matches.length === 1 ? '' : 'es'}
-                      {searchResults.truncated ? ' · truncated' : ''}
-                    </p>
-                    <div className="workspace-search__results">
-                      {searchResults.matches.map((match, index) => (
-                        <button
-                          key={`${match.path}:${match.line}:${match.column}:${index}`}
-                          type="button"
-                          className="search-result"
-                          title={`${match.path}:${match.line}:${match.column}`}
-                          onClick={() => handleOpenSearchMatch(match)}
-                        >
-                          <span className="search-result__loc">
-                            <code>{match.path}</code>
-                            <span>:{match.line}</span>
-                          </span>
-                          <code className="search-result__preview">{match.preview || ' '}</code>
-                        </button>
-                      ))}
-                    </div>
-                    {searchResults.truncated ? (
-                      <p className="workspace-search__truncated">
-                        Results were truncated. Refine the query to see more matches.
-                      </p>
-                    ) : null}
-                  </>
-                )
-              ) : searchLoading ? (
-                <div className="code-explorer__status" role="status">
-                  <span className="spinner" aria-hidden="true" />
-                  <span>Searching…</span>
-                </div>
-              ) : null}
-            </div>
+              )
+            })}
           </div>
         )}
-      </aside>
-    ) : null
-
-  return (
-    <div className="view code-view">
-      <header className="page-header code-page-header">
-        <div>
-          <p className="eyebrow">Files &amp; review</p>
-          <h1>Code</h1>
-          <p className="page-subtitle">
-            Browse project files, edit with Monaco, and review each agent turn side by side.
-          </p>
-        </div>
-        {project ? (
-          <div className="project-context" title={project.path}>
-            <Icon name="folder" size={16} />
-            <div className="project-context__text">
-              <span>{project.name}</span>
-              <code>{project.path}</code>
-            </div>
-          </div>
-        ) : null}
-      </header>
-
-      {!project ? (
-        <section className="chat-empty card">
-          <div className="chat-empty__glyph" aria-hidden="true">
-            <Icon name="code" size={26} />
-          </div>
-          <p className="eyebrow">No active project</p>
-          <h2>Open a project to browse its code</h2>
-          <p>
-            The Code workspace reads files from the active project folder. Open or add a project,
-            then return here to edit and review agent changes.
-          </p>
-          <button type="button" className="btn btn--primary" onClick={onGoProjects}>
-            <Icon name="folder" size={16} />
-            Go to Projects
-          </button>
-        </section>
-      ) : !project.exists ? (
-        <div className="chat-inline-warning" role="alert">
-          <Icon name="alert" size={16} />
+        <div className="quick-open__footer">
           <span>
-            Project folder not found: <code>{project.path}</code>. Reconnect the project before
-            browsing files.
+            <kbd>↑</kbd>
+            <kbd>↓</kbd> navigate
           </span>
-          <button type="button" className="btn btn--secondary btn--small" onClick={onGoProjects}>
-            Go to Projects
-          </button>
+          <span>
+            <kbd>Enter</kbd> open
+          </span>
+          <span>
+            <kbd>Esc</kbd> close
+          </span>
+          <span className="quick-open__count">
+            {quickOpenResults.length}
+            {allFiles.length > quickOpenResults.length ? ` of ${allFiles.length}` : ''} files
+          </span>
         </div>
-      ) : (
-        <div className="code-layout">
-          {explorer}
-          <section className="code-main card">
-            <div className="code-topbar">
-              <div className="code-tabs" role="tablist" aria-label="Code workspace">
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={mode === 'editor'}
-                  className={`code-tab ${mode === 'editor' ? 'is-active' : ''}`}
-                  onClick={handleShowEditor}
-                >
-                  <Icon name="code" size={15} />
-                  Editor
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={mode === 'review'}
-                  className={`code-tab ${mode === 'review' ? 'is-active' : ''}`}
-                  onClick={handleShowReview}
-                >
-                  <Icon name="columns" size={15} />
-                  Review
-                </button>
-              </div>
-
-              {mode === 'editor' && activeTab?.loadedFile ? (
-                <div className="editor-actions">
-                  {dirty ? (
-                    <span className="dirty-badge">Unsaved changes</span>
-                  ) : saveNotice ? (
-                    <span className="save-note">{saveNotice}</span>
-                  ) : null}
-                  {isLuauOrLuaPath(activeTab.path) ? (
-                    <button
-                      type="button"
-                      className="btn btn--secondary btn--small editor-tool-btn"
-                      title={
-                        formatEnabled
-                          ? 'Format with StyLua'
-                          : (formatBlockedMessage ??
-                            'StyLua is not available for this project')
-                      }
-                      aria-busy={formatting}
-                      onClick={() => void handleFormat()}
-                      disabled={saving || fileLoading || formatting || !formatEnabled}
-                    >
-                      {formatting ? 'Formatting…' : 'Format'}
-                    </button>
-                  ) : null}
-                  <button
-                    type="button"
-                    className="btn btn--secondary btn--small editor-tool-btn"
-                    title={
-                      lintEnabled
-                        ? 'Lint workspace with Selene'
-                        : (lintBlockedMessage ??
-                          'Selene is not available for this project')
-                    }
-                    aria-busy={linting}
-                    onClick={() => void handleLint()}
-                    disabled={saving || linting || !lintEnabled}
-                  >
-                    {linting ? 'Linting…' : 'Lint'}
-                  </button>
-                  {dirty ? (
-                    <button
-                      type="button"
-                      className="btn btn--secondary btn--small"
-                      onClick={() => void handleDiscard()}
-                      disabled={saving}
-                    >
-                      Discard
-                    </button>
-                  ) : null}
-                  <button
-                    type="button"
-                    className="btn btn--secondary btn--small"
-                    onClick={() => void handleReload()}
-                    disabled={saving || fileLoading}
-                  >
-                    <Icon name="refresh" size={13} />
-                    Reload
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn--primary btn--small"
-                    onClick={() => void handleSave()}
-                    disabled={!dirty || saving || fileLoading}
-                  >
-                    {saving ? 'Saving…' : 'Save'}
-                  </button>
-                </div>
-              ) : null}
-            </div>
-
-            <div className="editor-pane" hidden={mode !== 'editor'}>
-              {tabs.length > 0 ? (
-                <div className="editor-tabs" role="tablist" aria-label="Open files">
-                  {tabs.map((tab) => {
-                    const isActive = tab.path === activePath
-                    return (
-                      <div
-                        key={tab.path}
-                        className={`editor-tab ${isActive ? 'is-active' : ''} ${
-                          tab.dirty ? 'is-dirty' : ''
-                        }`}
-                        role="presentation"
-                      >
-                        <button
-                          type="button"
-                          role="tab"
-                          aria-selected={isActive}
-                          className="editor-tab__button"
-                          title={tab.path}
-                          onClick={() => void activateTab(tab.path)}
-                          disabled={saving}
-                        >
-                          <span className="editor-tab__name">{baseName(tab.path)}</span>
-                          {tab.dirty ? (
-                            <span className="editor-tab__dirty" title="Unsaved changes" />
-                          ) : null}
-                          {tab.externalChanged ? (
-                            <span
-                              className="editor-tab__external"
-                              title="Changed on disk"
-                              aria-label="Changed on disk"
-                            />
-                          ) : null}
-                        </button>
-                        <button
-                          type="button"
-                          className="editor-tab__close"
-                          aria-label={`Close ${baseName(tab.path)}`}
-                          title="Close tab"
-                          onClick={() => void handleCloseTab(tab.path)}
-                          disabled={saving}
-                        >
-                          <Icon name="close" size={11} />
-                        </button>
-                      </div>
-                    )
-                  })}
-                </div>
-              ) : null}
-
-              {activePath ? (
-                <div className="editor-filebar">
-                  <Icon name="file" size={14} />
-                  <code title={activePath}>{activePath}</code>
-                  {activeTab?.loading ? <span className="save-note">Loading…</span> : null}
-                </div>
-              ) : null}
-
-              {activeTab?.externalChanged && activeTab.loadedFile ? (
-                <div
-                  className="notice notice--warning editor-conflict editor-external-change"
-                  role="alert"
-                  data-testid="external-change-banner"
-                >
-                  <Icon name="alert" size={15} />
-                  <div className="editor-conflict__body">
-                    <strong>File changed on disk</strong>
-                    <span>This file changed on disk while you had unsaved edits.</span>
-                    <div className="editor-conflict__actions">
-                      <button
-                        type="button"
-                        className="btn btn--secondary btn--small"
-                        onClick={() => void handleExternalReload(activeTab.path)}
-                        disabled={saving}
-                      >
-                        Reload from disk
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn--ghost btn--small"
-                        onClick={() => dismissExternalChanged(activeTab.path)}
-                        disabled={saving}
-                      >
-                        Keep mine
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              ) : null}
-
-              {conflict && conflictIsActive ? (
-                <div className="notice notice--warning editor-conflict" role="alert">
-                  <Icon name="alert" size={15} />
-                  <div className="editor-conflict__body">
-                    <strong>File changed on disk</strong>
-                    <span>{conflict.message}</span>
-                    <div className="editor-conflict__actions">
-                      <button
-                        type="button"
-                        className="btn btn--secondary btn--small"
-                        onClick={() => void handleConflictReload()}
-                        disabled={saving}
-                      >
-                        Reload from disk
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn--danger-soft btn--small"
-                        onClick={() => void handleOverwriteConflict()}
-                        disabled={saving}
-                      >
-                        Overwrite anyway
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              ) : null}
-
-              {saveError ? (
-                <div className="notice notice--danger editor-notice" role="alert">
-                  <Icon name="alert" size={15} />
-                  <span>{saveError}</span>
-                </div>
-              ) : null}
-
-              {toolNotice ? (
-                <div
-                  className={`notice editor-notice code-inline-notice code-inline-notice--${toolNotice.tone}`}
-                  role={toolNotice.tone === 'error' ? 'alert' : 'status'}
-                  data-testid="code-tool-notice"
-                >
-                  <Icon name={toolNotice.tone === 'info' ? 'info' : 'alert'} size={15} />
-                  <span>{toolNotice.message}</span>
-                  <button
-                    type="button"
-                    className="code-inline-notice__dismiss"
-                    aria-label="Dismiss notice"
-                    title="Dismiss"
-                    onClick={() => setToolNotice(null)}
-                  >
-                    <Icon name="close" size={12} />
-                  </button>
-                </div>
-              ) : null}
-
-              {lintResult && !lintResult.available && lintResult.message ? (
-                <div
-                  className="notice editor-notice code-inline-notice code-inline-notice--info"
-                  role="status"
-                  data-testid="lint-unavailable"
-                >
-                  <Icon name="info" size={15} />
-                  <span>{lintResult.message}</span>
-                  <button
-                    type="button"
-                    className="code-inline-notice__dismiss"
-                    aria-label="Dismiss lint notice"
-                    title="Dismiss"
-                    onClick={() => setLintResult(null)}
-                  >
-                    <Icon name="close" size={12} />
-                  </button>
-                </div>
-              ) : null}
-
-              <div className="editor-body">
-                {!activeTab ? (
-                  <div className="editor-placeholder">
-                    <Icon name="file" size={26} />
-                    <h3>Select a file to start editing</h3>
-                    <p>
-                      Choose a file from the explorer. Luau and Lua files open with syntax
-                      highlighting and can be saved back to the project with <kbd>Ctrl</kbd>+
-                      <kbd>S</kbd>.
-                    </p>
-                  </div>
-                ) : activeTab.loading ? (
-                  <div className="editor-placeholder" role="status">
-                    <span className="spinner" aria-hidden="true" />
-                    <p>Opening {activeTab.path}…</p>
-                  </div>
-                ) : activeTab.error ? (
-                  <div className="editor-placeholder">
-                    <div className="notice notice--danger" role="alert">
-                      <Icon name="alert" size={16} />
-                      <span>{activeTab.error}</span>
-                    </div>
-                    <button
-                      type="button"
-                      className="btn btn--secondary btn--small"
-                      onClick={() => void openFile(activeTab.path)}
-                    >
-                      Retry
-                    </button>
-                  </div>
-                ) : activeTab.loadedFile ? (
-                  <MonacoCodeEditor
-                    key={`${activeTab.path}:${editorRevision}`}
-                    ref={editorRef}
-                    filePath={activeTab.path}
-                    defaultValue={activeTab.draftContent}
-                    savedValue={activeTab.loadedFile.content}
-                    languageId={languageId}
-                    fontSize={editorFontSize}
-                    onDirtyChange={(nextDirty) =>
-                      handleEditorDirtyChange(activeTab.path, nextDirty)
-                    }
-                    onCursorChange={handleCursorChange}
-                    onSave={() => void handleSave()}
-                    onBeforeDispose={(value, isDirtyValue) =>
-                      handleEditorBeforeDispose(activeTab.path, value, isDirtyValue)
-                    }
-                  />
-                ) : (
-                  <div className="editor-placeholder" role="status">
-                    <span className="spinner" aria-hidden="true" />
-                    <p>Opening {activeTab.path}…</p>
-                  </div>
-                )}
-              </div>
-
-              {lintResult &&
-              lintResult.available &&
-              (lintResult.diagnostics.length > 0 || lintResult.message) ? (
-                <section
-                  className="problems-panel"
-                  aria-label="Problems"
-                  data-testid="problems-panel"
-                >
-                  <div className="problems-panel__head">
-                    <button
-                      type="button"
-                      className="problems-panel__toggle"
-                      aria-expanded={problemsExpanded}
-                      onClick={() => setProblemsExpanded((previous) => !previous)}
-                    >
-                      <Icon name={problemsExpanded ? 'chevronDown' : 'chevronRight'} size={12} />
-                      <span>Problems</span>
-                      <span className="problems-panel__count">{lintResult.diagnostics.length}</span>
-                    </button>
-                    <span className="problems-panel__source">Selene</span>
-                  </div>
-                  {problemsExpanded ? (
-                    <div className="problems-panel__list">
-                      {lintResult.message ? (
-                        <p className="problems-panel__message">{lintResult.message}</p>
-                      ) : null}
-                      {lintResult.diagnostics.map((diagnostic, index) => (
-                        <button
-                          key={`${diagnostic.path}:${diagnostic.line}:${diagnostic.column}:${diagnostic.code}:${index}`}
-                          type="button"
-                          className={`problem-row problem-row--${diagnostic.severity}`}
-                          title={`${diagnostic.path}:${diagnostic.line}:${diagnostic.column} ${diagnostic.message}`}
-                          onClick={() => handleOpenDiagnostic(diagnostic)}
-                        >
-                          <span
-                            className={`problem-row__severity problem-row__severity--${diagnostic.severity}`}
-                          >
-                            {diagnostic.severity === 'error' ? 'Error' : 'Warning'}
-                          </span>
-                          <span className="problem-row__loc">
-                            <code>{normalizeRelativePath(diagnostic.path)}</code>
-                            <span>
-                              :{diagnostic.line}:{diagnostic.column}
-                            </span>
-                          </span>
-                          <span className="problem-row__message">{diagnostic.message}</span>
-                          {diagnostic.code ? (
-                            <span className="problem-row__code">{diagnostic.code}</span>
-                          ) : null}
-                        </button>
-                      ))}
-                    </div>
-                  ) : null}
-                </section>
-              ) : null}
-
-              {activeTab?.loadedFile ? (
-                <div className="editor-statusbar" data-testid="editor-statusbar">
-                  <div className="editor-statusbar__group">
-                    <span className="editor-statusbar__item">
-                      Ln {cursor.line}, Col {cursor.column}
-                    </span>
-                    <span className="editor-statusbar__sep" aria-hidden="true">
-                      ·
-                    </span>
-                    <span className="language-badge" title="Language">
-                      {languageBadge}
-                    </span>
-                    <span className="editor-statusbar__sep" aria-hidden="true">
-                      ·
-                    </span>
-                    <span className="editor-statusbar__item">
-                      {formatFileSize(activeTab.loadedFile.size)}
-                    </span>
-                  </div>
-                  <div className="editor-statusbar__group">
-                    {activePath ? (
-                      <span
-                        className="editor-statusbar__item editor-statusbar__path"
-                        title={activePath}
-                      >
-                        {baseName(activePath)}
-                      </span>
-                    ) : null}
-                    <span
-                      className={`editor-statusbar__state ${
-                        conflictIsActive
-                          ? 'editor-statusbar__state--warn'
-                          : dirty
-                            ? 'editor-statusbar__state--dirty'
-                            : 'editor-statusbar__state--saved'
-                      }`}
-                    >
-                      {statusText}
-                    </span>
-                  </div>
-                </div>
-              ) : null}
-            </div>
-
-            {mode === 'review' ? (
-              <ReviewPanel
-                project={project}
-                onGoChat={onGoChat}
-                onFilesChanged={handleReviewFilesChanged}
-                onOpenInEditor={handleOpenInEditor}
-              />
-            ) : null}
-          </section>
-        </div>
-      )}
-      {quickOpenOpen ? (
-        <div
-          className="quick-open-backdrop"
-          onMouseDown={(event) => {
-            if (event.target === event.currentTarget) {
-              closeQuickOpen()
-            }
-          }}
-        >
-          <div
-            className="quick-open"
-            role="dialog"
-            aria-modal="true"
-            aria-label="Quick open file"
-            data-testid="quick-open-dialog"
-          >
-            <div className="quick-open__field">
-              <Icon name="search" size={14} />
-              <input
-                ref={quickOpenInputRef}
-                type="text"
-                className="quick-open__input"
-                aria-label="Quick open search"
-                placeholder="Search files by name or path…"
-                value={quickOpenQuery}
-                onChange={(event) => {
-                  setQuickOpenQuery(event.target.value)
-                  setQuickOpenIndex(0)
-                }}
-                onKeyDown={handleQuickOpenKeyDown}
-                spellCheck={false}
-                autoComplete="off"
-                autoFocus
-              />
-              <kbd className="quick-open__kbd">Esc</kbd>
-            </div>
-            {quickOpenResults.length === 0 ? (
-              <p className="quick-open__empty">
-                {allFiles.length === 0
-                  ? 'No files available in this project.'
-                  : `No files match “${quickOpenQuery.trim()}”.`}
-              </p>
-            ) : (
-              <div className="quick-open__results">
-                {quickOpenResults.map((filePath, index) => {
-                  const directory = parentDirectory(filePath)
-                  const isHighlighted = index === highlightedQuickIndex
-                  return (
-                    <button
-                      key={filePath}
-                      type="button"
-                      className={`quick-open__item ${isHighlighted ? 'is-active' : ''}`}
-                      onMouseEnter={() => setQuickOpenIndex(index)}
-                      onClick={() => openQuickOpenFile(filePath)}
-                    >
-                      <Icon name="file" size={13} />
-                      <span className="quick-open__path">
-                        {directory ? <span className="quick-open__dir">{directory}/</span> : null}
-                        <span className="quick-open__name">{baseName(filePath)}</span>
-                      </span>
-                    </button>
-                  )
-                })}
-              </div>
-            )}
-            <div className="quick-open__footer">
-              <span>
-                <kbd>↑</kbd>
-                <kbd>↓</kbd> navigate
-              </span>
-              <span>
-                <kbd>Enter</kbd> open
-              </span>
-              <span>
-                <kbd>Esc</kbd> close
-              </span>
-              <span className="quick-open__count">
-                {quickOpenResults.length}
-                {allFiles.length > quickOpenResults.length ? ` of ${allFiles.length}` : ''} files
-              </span>
-            </div>
-          </div>
-        </div>
-      ) : null}
-      {dialog}
+      </div>
     </div>
-  )
+  ) : null
+
+  return {
+    tree,
+    treeLoading,
+    treeError,
+    visibleNodes,
+    isFiltering,
+    effectiveExpanded,
+    filterText,
+    setFilterText,
+    explorerMode,
+    setExplorerMode,
+    tabs,
+    activeTab,
+    activePath,
+    dirty,
+    dirtyPaths,
+    codeDirty,
+    fileLoading,
+    editorRevision,
+    editorRef,
+    saving,
+    saveError,
+    saveNotice,
+    conflict,
+    conflictIsActive,
+    cursor,
+    languageId,
+    languageBadge,
+    statusText,
+    crudForm,
+    setCrudForm,
+    crudBusy,
+    crudError,
+    crudInputRef,
+    explorerError,
+    setExplorerError,
+    searchInputRef,
+    searchQuery,
+    setSearchQuery,
+    searchCaseSensitive,
+    setSearchCaseSensitive,
+    searchResults,
+    searchLoading,
+    searchError,
+    formatting,
+    linting,
+    lintResult,
+    setLintResult,
+    problemsExpanded,
+    setProblemsExpanded,
+    toolNotice,
+    setToolNotice,
+    formatEnabled,
+    lintEnabled,
+    formatBlockedMessage,
+    lintBlockedMessage,
+    openFile,
+    activateTab,
+    handleCloseTab,
+    handleSave,
+    handleDiscard,
+    handleReload,
+    handleConflictReload,
+    handleOverwriteConflict,
+    handleExternalReload,
+    dismissExternalChanged,
+    handleFormat,
+    handleLint,
+    handleEditorDirtyChange,
+    handleCursorChange,
+    handleEditorBeforeDispose,
+    beginCreate,
+    cancelCrud,
+    submitCrud,
+    handleTreeToggle,
+    handleTreeOpen,
+    handleTreeRename,
+    handleTreeDelete,
+    handleCollapseAll,
+    handleExpandTop,
+    triggerTreeRefresh,
+    refreshCleanTabs,
+    handleOpenInEditor,
+    openQuickOpenDialog,
+    submitSearchNow,
+    handleOpenSearchMatch,
+    handleOpenDiagnostic,
+    focusSearch,
+    confirmDialog,
+    quickOpenModal
+  }
 }
+
+export type CodeWorkspaceController = ReturnType<typeof useCodeWorkspace>

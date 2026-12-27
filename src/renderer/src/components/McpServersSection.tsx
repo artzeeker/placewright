@@ -11,6 +11,7 @@ import {
 } from '@shared/contracts'
 import { useConfirmDialog } from './ConfirmDialog'
 import { Icon } from './Icon'
+import { InfoTip } from './InfoTip'
 import { StatusPill, type Tone } from './StatusPill'
 
 interface McpServersSectionProps {
@@ -402,11 +403,15 @@ export function McpServersSection({
           <Icon name="plug" size={20} />
         </div>
         <div className="settings-card__titles">
-          <h2>MCP servers</h2>
-          <p>
-            Configure MCP servers once in Placewright — shared automatically with every AI agent
-            over ACP.
-          </p>
+          <h2 className="label-with-tip">
+            MCP servers
+            <InfoTip
+              text="Configured once in Placewright and shared automatically with every ACP agent."
+              label="MCP hub details"
+              align="left"
+            />
+          </h2>
+          <p>Shared across all agents.</p>
         </div>
         <div className="mcp-head-actions">
           <button

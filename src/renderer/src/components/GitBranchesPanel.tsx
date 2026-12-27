@@ -41,8 +41,7 @@ export function GitBranchesPanel({
         <div>
           <h2>Branches</h2>
           <p>
-            Current branch: <code>{currentBranch ?? 'detached HEAD'}</code>. Switches let Git
-            protect uncommitted work; conflicts are reported here.
+            Current: <code>{currentBranch ?? 'detached HEAD'}</code>
           </p>
         </div>
       </div>
@@ -78,10 +77,7 @@ export function GitBranchesPanel({
           />
           <span>Switch to the new branch</span>
         </label>
-        <p className="field-hint">
-          Names cannot contain spaces, <code>..</code>, or characters Git rejects. Creation
-          never discards uncommitted changes.
-        </p>
+        <p className="field-hint">Never discards uncommitted changes.</p>
       </form>
 
       <div className="branch-list" data-testid="branch-list">

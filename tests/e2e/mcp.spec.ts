@@ -112,10 +112,11 @@ test('shares built-in required Roblox Studio MCP and custom HTTP MCP across all 
       projectDir
     )
     await page.getByRole('button', { name: 'Add project' }).click()
-    await expect(page.getByTestId('project-card').filter({ hasText: 'MCP Game' })).toBeVisible()
+    await expect(page.getByTestId('workspace-view')).toBeVisible()
 
-    // Open Agent & Settings, configure both agents, inspect MCP hub
-    await page.getByRole('button', { name: 'Agent & Settings' }).click()
+    // Open Settings -> Agents, configure both agents, then inspect MCP & Cloud tab
+    await page.getByTestId('topbar-settings').click()
+    await page.getByTestId('settings-tab-agents').click()
     await page.getByLabel('Custom launcher path (optional)').fill(dshLauncher)
     await page.getByRole('button', { name: 'Save' }).click()
     await expect(
@@ -130,6 +131,7 @@ test('shares built-in required Roblox Studio MCP and custom HTTP MCP across all 
     ).toBeVisible({ timeout: 15_000 })
     await page.getByTestId('agent-choice-deepseek-harness').click()
 
+    await page.getByTestId('settings-tab-integrations').click()
     // Built-in required Roblox Studio MCP
     const mcpCard = page.getByTestId('mcp-servers-card')
     await expect(mcpCard).toBeVisible()
@@ -163,8 +165,8 @@ test('shares built-in required Roblox Studio MCP and custom HTTP MCP across all 
     await expect(customRow).toContainText('1 tool', { timeout: 15_000 })
     await expect(customRow).toContainText('e2e_lookup')
 
-    // Open Chat, verify indicator shows 2 active, test echo-mcp with DeepSeek Harness
-    await page.getByRole('button', { name: 'Chat', exact: true }).click()
+    // Open Workspace (Chat pane), verify indicator shows 2 active, test echo-mcp with DeepSeek Harness
+    await page.getByTestId('tab-workspace').click()
     await expect(page.getByTestId('chat-mcp-indicator')).toContainText('2 active', {
       timeout: 10_000
     })
@@ -191,7 +193,8 @@ test('shares built-in required Roblox Studio MCP and custom HTTP MCP across all 
     // Relaunch and confirm custom HTTP MCP server persisted
     await app.close()
     ;({ app, page } = await launchApp(userDataDir, studioMcpLauncher))
-    await page.getByRole('button', { name: 'Agent & Settings' }).click()
+    await page.getByTestId('topbar-settings').click()
+    await page.getByTestId('settings-tab-integrations').click()
     await expect(page.getByTestId('mcp-server-roblox-studio')).toBeVisible({ timeout: 10_000 })
     await expect(page.getByTestId('mcp-servers-card')).toContainText('custom-http', {
       timeout: 10_000

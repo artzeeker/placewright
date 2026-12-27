@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import type { Project } from '@shared/contracts'
 import { Icon } from './Icon'
+import { InfoTip } from './InfoTip'
 import { StatusPill } from './StatusPill'
 import { formatRelativeTime } from '../lib/format'
 import { getProjectThumbnail, getStudioCache, subscribeStudioCache } from '../lib/studioCache'
-import { useProjectEnvironment } from '../lib/environment'
 import '../styles/views-quiet-studio.css'
 
 const FOCUSABLE_SELECTOR = [
@@ -197,9 +197,7 @@ function CloneRepoDialog({
       >
         <header className="clone-dialog__head">
           <div className="clone-dialog__titles">
-            <p className="eyebrow">Git</p>
             <h2>Clone repository</h2>
-            <p>Clone a remote repository into a local folder and open it as a project.</p>
           </div>
           <button
             type="button"
@@ -215,7 +213,14 @@ function CloneRepoDialog({
         <form className="clone-dialog__form" onSubmit={(event) => void handleSubmit(event)}>
           <div className="clone-dialog__body">
             <div className="clone-field">
-              <label htmlFor="clone-repo-url">Repository URL</label>
+              <label htmlFor="clone-repo-url" className="label-with-tip">
+                Repository URL
+                <InfoTip
+                  text="Use an HTTPS or SSH URL (e.g. git@github.com:owner/repo.git). Embedded HTTP passwords are not allowed."
+                  label="Repository URL format"
+                  align="left"
+                />
+              </label>
               <input
                 ref={urlInputRef}
                 id="clone-repo-url"
@@ -227,10 +232,6 @@ function CloneRepoDialog({
                 autoComplete="off"
                 disabled={cloning}
               />
-              <p className="field-hint">
-                Use an HTTPS or SSH URL (for example git@github.com:owner/repo.git). Embedded
-                HTTP passwords are not allowed.
-              </p>
             </div>
             <div className="clone-field">
               <label htmlFor="clone-parent-dir">Parent folder</label>
@@ -253,9 +254,7 @@ function CloneRepoDialog({
                   {browsing ? 'Browsing…' : 'Browse…'}
                 </button>
               </div>
-              <p className="field-hint">
-                Choose the folder that will contain the cloned repository.
-              </p>
+              <p className="field-hint">Folder that will contain the repository.</p>
             </div>
             <div className="clone-field">
               <label htmlFor="clone-folder-name">Folder name (optional)</label>
@@ -311,8 +310,6 @@ interface ProjectsViewProps {
   onReveal: (project: Project) => void
   onRelocateProject?: (project: Project) => void
   onClonedProject?: (project: Project) => void
-  onOpenChat: () => void
-  onOpenEnvironment?: () => void
 }
 
 export function ProjectsView({
@@ -325,60 +322,71 @@ export function ProjectsView({
   onRemove,
   onReveal,
   onRelocateProject,
-  onClonedProject,
-  onOpenChat,
-  onOpenEnvironment
+  onClonedProject
 }: ProjectsViewProps) {
-  const activeProject = projects.find((project) => project.id === activeProjectId) ?? null
-  const activeEnvironment = useProjectEnvironment(activeProject?.id ?? '')
-  const activeEnvironmentStatus =
-    activeEnvironment.projectId === (activeProject?.id ?? '')
-      ? activeEnvironment.status
-      : null
   const adding = busyAction === 'add'
   const [, setStudioRevision] = useState(0)
   const [cloneOpen, setCloneOpen] = useState(false)
+  const [filterQuery, setFilterQuery] = useState('')
 
   // Studio captures and Rojo lifecycle updates land in the shared studio cache;
   // refresh the lightweight card thumbnails and live dots when that happens.
   useEffect(() => subscribeStudioCache(() => setStudioRevision((revision) => revision + 1)), [])
 
+  const normalizedFilter = filterQuery.trim().toLowerCase()
+  const visibleProjects = normalizedFilter
+    ? projects.filter(
+        (project) =>
+          project.name.toLowerCase().includes(normalizedFilter) ||
+          project.path.toLowerCase().includes(normalizedFilter)
+      )
+    : projects
+
   return (
-    <div className="view projects-view">
-      <header className="page-header">
+    <div className="view projects-view starter-view" data-testid="starter-view">
+      <header className="page-header starter-header">
         <div>
-          <p className="eyebrow">Workspace</p>
           <h1>Projects</h1>
-          <p className="page-subtitle">
-            Local Roblox projects connected to the AI agents installed on your machine.
-          </p>
         </div>
         <div className="page-header__actions">
-            <button
-              type="button"
-              className="btn btn--secondary"
-              onClick={() => onAdd()}
-              disabled={adding || busyAction !== null}
+          {projects.length >= 6 ? (
+            <div className="starter-search">
+              <Icon name="search" size={13} />
+              <input
+                type="search"
+                aria-label="Filter projects"
+                placeholder="Filter projects…"
+                value={filterQuery}
+                onChange={(event) => setFilterQuery(event.target.value)}
+                spellCheck={false}
+              />
+            </div>
+          ) : null}
+          <button
+            type="button"
+            className="btn btn--secondary"
+            onClick={() => onAdd()}
+            disabled={adding || busyAction !== null}
           >
-              <Icon name={adding ? 'refresh' : 'folder'} size={17} />
-              {adding ? 'Opening…' : 'Add project'}
-            </button>
-            <button
-              type="button"
-              className="btn btn--secondary"
-              onClick={() => setCloneOpen(true)}
-              disabled={busyAction !== null}
-            >
-              <Icon name="git" size={16} />
-              Clone repo
-            </button>
-            <button
-              type="button"
-              className="btn btn--primary"
-              onClick={() => onNewProject()}
-              disabled={busyAction !== null}
+            <Icon name={adding ? 'refresh' : 'folder'} size={16} />
+            {adding ? 'Opening…' : 'Add project'}
+          </button>
+          <button
+            type="button"
+            className="btn btn--secondary"
+            onClick={() => setCloneOpen(true)}
+            disabled={busyAction !== null}
           >
-            <Icon name="folderPlus" size={17} />
+            <Icon name="git" size={15} />
+            Clone repo
+          </button>
+          <button
+            type="button"
+            className="btn btn--primary"
+            onClick={() => onNewProject()}
+            disabled={busyAction !== null}
+          >
+            <Icon name="folderPlus" size={16} />
             New project
           </button>
         </div>
@@ -389,11 +397,8 @@ export function ProjectsView({
           <div className="empty-state__art" aria-hidden="true">
             <Icon name="folderPlus" size={24} />
           </div>
-          <p className="eyebrow">No projects yet</p>
-          <h2>Start with a project folder</h2>
-          <p className="empty-state__copy">
-            Open an existing local Roblox project or scaffold a new Rojo workspace.
-          </p>
+          <h2>No projects yet</h2>
+          <p className="empty-state__copy">Create or open a Roblox project folder.</p>
           <div className="empty-state__actions">
             <button
               type="button"
@@ -413,224 +418,149 @@ export function ProjectsView({
               <Icon name="folder" size={17} />
               {adding ? 'Opening folder picker…' : 'Add existing folder'}
             </button>
+            <button
+              type="button"
+              className="btn btn--secondary btn--large"
+              onClick={() => setCloneOpen(true)}
+              disabled={busyAction !== null}
+            >
+              <Icon name="git" size={16} />
+              Clone repo
+            </button>
           </div>
         </section>
+      ) : visibleProjects.length === 0 ? (
+        <section className="empty-state projects-empty">
+          <p className="empty-state__copy">No projects match &ldquo;{filterQuery.trim()}&rdquo;.</p>
+          <button type="button" className="btn btn--secondary" onClick={() => setFilterQuery('')}>
+            Clear filter
+          </button>
+        </section>
       ) : (
-        <div className="projects-layout">
-          <section className="project-list" aria-label="Registered projects">
-            {projects.map((project) => {
-              const isActive = project.id === activeProjectId
-              const opening = busyAction === `open:${project.id}`
-              const removing = busyAction === `remove:${project.id}`
-              const revealing = busyAction === `reveal:${project.id}`
-              const relocating = busyAction === `relocate:${project.id}`
-              const cache = getStudioCache(project.id)
-              const thumbnail =
-                getProjectThumbnail(project.id) ?? cache.screenshot?.dataUrl ?? null
-              const rojoRunning = cache.status?.rojo?.state === 'running'
+        <section className="project-list starter-grid" aria-label="Registered projects">
+          {visibleProjects.map((project) => {
+            const isActive = project.id === activeProjectId
+            const opening = busyAction === `open:${project.id}`
+            const removing = busyAction === `remove:${project.id}`
+            const revealing = busyAction === `reveal:${project.id}`
+            const relocating = busyAction === `relocate:${project.id}`
+            const cache = getStudioCache(project.id)
+            const thumbnail =
+              getProjectThumbnail(project.id) ?? cache.screenshot?.dataUrl ?? null
+            const rojoRunning = cache.status?.rojo?.state === 'running'
 
-              return (
-                <article
-                  key={project.id}
-                  className={`project-card ${isActive ? 'is-active' : ''}`}
-                  data-testid="project-card"
-                >
-                  <div className="project-card__thumb">
-                    {thumbnail ? (
-                      <img
-                        className="project-card__thumb-img"
-                        src={thumbnail}
-                        alt={`${project.name} Studio screenshot`}
-                        draggable={false}
-                      />
-                    ) : (
-                      <div className="project-card__wire" aria-hidden="true" />
-                    )}
-                    <span className="project-card__thumb-tag">
-                      {thumbnail ? (
-                        'Last Studio shot'
-                      ) : (
-                        <>
-                          {rojoRunning ? (
-                            <span
-                              className="status-dot status-dot--success project-card__rojo-dot"
-                              aria-hidden="true"
-                            />
-                          ) : null}
-                          {project.isGitRepo ? 'Git' : 'Local folder'}
-                        </>
-                      )}
-                    </span>
-                  </div>
-
-                  <div className="project-card__body">
-                    <div className="project-card__heading">
-                      <h3 title={project.name}>{project.name}</h3>
-                      {isActive ? <StatusPill tone="accent">Active</StatusPill> : null}
-                      {!project.exists ? <StatusPill tone="danger">Folder missing</StatusPill> : null}
-                      <StatusPill tone="neutral">
-                        {project.isGitRepo ? 'Git repository' : 'No Git'}
-                      </StatusPill>
-                    </div>
-                    <p className="project-card__path" title={project.path}>
-                      {project.path}
-                    </p>
-                    <p className="project-card__meta">
-                      {project.exists ? 'Last opened ' : 'Folder not found · Last opened '}
-                      {formatRelativeTime(project.lastOpenedAt)}
-                    </p>
-                  </div>
-
-                  <div className="project-card__actions">
-                    <button
-                      type="button"
-                      className="btn btn--small btn--primary project-card__open"
-                      onClick={() => onOpen(project)}
-                      disabled={!project.exists || busyAction !== null}
-                    >
-                      {opening ? 'Opening…' : 'Open'}
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn--small btn--secondary project-card__reveal"
-                      title="Show folder in Explorer"
-                      onClick={() => onReveal(project)}
-                      disabled={!project.exists || busyAction !== null}
-                    >
-                      <Icon name={revealing ? 'refresh' : 'external'} size={14} />
-                      {revealing ? 'Revealing…' : 'Reveal'}
-                    </button>
-                    {onRelocateProject && !project.exists ? (
-                      <button
-                        type="button"
-                        className="btn btn--small btn--secondary project-card__relocate"
-                        onClick={() => onRelocateProject(project)}
-                        disabled={busyAction !== null}
-                        title="Choose the folder's new location"
-                      >
-                        <Icon name={relocating ? 'refresh' : 'folder'} size={14} />
-                        {relocating ? 'Relocating…' : 'Relocate folder…'}
-                      </button>
-                    ) : null}
-                    {onRelocateProject && project.exists ? (
-                      <button
-                        type="button"
-                        className="icon-btn project-card__relocate-icon"
-                        title="Relocate folder…"
-                        aria-label={`Relocate folder for ${project.name}`}
-                        onClick={() => onRelocateProject(project)}
-                        disabled={busyAction !== null}
-                      >
-                        <Icon name={relocating ? 'refresh' : 'folder'} size={15} />
-                      </button>
-                    ) : null}
-                    <button
-                      type="button"
-                      className="btn btn--ghost btn--small project-card__remove"
-                      title="Remove from workspace (files stay on disk)"
-                      onClick={() => onRemove(project)}
-                      disabled={busyAction !== null}
-                    >
-                      <Icon name={removing ? 'refresh' : 'trash'} size={14} />
-                      {removing ? 'Removing…' : 'Remove'}
-                    </button>
-                  </div>
-                </article>
-              )
-            })}
-          </section>
-
-          <aside className="workspace-aside">
-            {activeProject ? (
-              <section className="card side-card">
-                <p className="eyebrow">Active project</p>
-                <h2>{activeProject.name}</h2>
-                <dl className="side-card__facts">
-                  <div>
-                    <dt>Location</dt>
-                    <dd className="mono-break">{activeProject.path}</dd>
-                  </div>
-                  <div>
-                    <dt>Last opened</dt>
-                    <dd>{formatRelativeTime(activeProject.lastOpenedAt)}</dd>
-                  </div>
-                  <div>
-                    <dt>Git</dt>
-                    <dd>{activeProject.isGitRepo ? 'Repository detected' : 'Not a Git repository'}</dd>
-                  </div>
-                </dl>
-                {!activeProject.exists ? (
-                  <div className="notice notice--danger">
-                    <Icon name="alert" size={16} />
-                    <span>The project folder is no longer at this path.</span>
-                  </div>
-                ) : null}
-                {activeProject.exists ? (
-                  <p className="environment-side-card__status">
-                    <span
-                      className={`status-dot status-dot--${
-                        !activeEnvironmentStatus
-                          ? 'neutral'
-                          : activeEnvironmentStatus.ready
-                            ? 'success'
-                            : 'warning'
-                      }`}
-                      aria-hidden="true"
+            return (
+              <article
+                key={project.id}
+                className={`project-card ${isActive ? 'is-active' : ''}`}
+                data-testid="project-card"
+                onDoubleClick={() => {
+                  if (project.exists && busyAction === null) {
+                    onOpen(project)
+                  }
+                }}
+              >
+                <div className="project-card__thumb">
+                  {thumbnail ? (
+                    <img
+                      className="project-card__thumb-img"
+                      src={thumbnail}
+                      alt={`${project.name} Studio screenshot`}
+                      draggable={false}
                     />
-                    <span>
-                      {activeEnvironmentStatus
-                        ? activeEnvironmentStatus.summary
-                        : activeEnvironment.loading
-                          ? 'Checking environment…'
-                          : 'Environment status unavailable'}
-                    </span>
+                  ) : (
+                    <div className="project-card__wire" aria-hidden="true" />
+                  )}
+                  <span className="project-card__thumb-tag">
+                    {thumbnail ? (
+                      'Studio'
+                    ) : (
+                      <>
+                        {rojoRunning ? (
+                          <span
+                            className="status-dot status-dot--success project-card__rojo-dot"
+                            aria-hidden="true"
+                          />
+                        ) : null}
+                        {project.isGitRepo ? 'Git' : 'Local'}
+                      </>
+                    )}
+                  </span>
+                </div>
+
+                <div className="project-card__body">
+                  <div className="project-card__heading">
+                    <h3 title={project.name}>{project.name}</h3>
+                    {isActive ? <StatusPill tone="accent">Last opened</StatusPill> : null}
+                    {!project.exists ? <StatusPill tone="danger">Missing</StatusPill> : null}
+                  </div>
+                  <p className="project-card__path" title={project.path}>
+                    {project.path}
                   </p>
-                ) : null}
-                <div className="side-card__actions">
+                  <p className="project-card__meta">
+                    {project.exists ? '' : 'Folder missing · '}
+                    {formatRelativeTime(project.lastOpenedAt)}
+                  </p>
+                </div>
+
+                <div className="project-card__actions">
                   <button
                     type="button"
-                    className="btn btn--primary-soft"
-                    onClick={() => onOpenChat()}
-                    disabled={!activeProject.exists || busyAction !== null}
+                    className="btn btn--small btn--primary project-card__open"
+                    onClick={() => onOpen(project)}
+                    disabled={!project.exists || busyAction !== null}
                   >
-                    <Icon name="message" size={16} />
-                    Open chat
+                    {opening ? 'Opening…' : 'Open'}
                   </button>
                   <button
                     type="button"
-                    className="btn btn--secondary"
-                    onClick={() => onReveal(activeProject)}
-                    disabled={!activeProject.exists || busyAction !== null}
+                    className="icon-btn project-card__relocate-icon"
+                    title="Show folder in Explorer"
+                    aria-label={`Reveal ${project.name}`}
+                    onClick={() => onReveal(project)}
+                    disabled={!project.exists || busyAction !== null}
                   >
-                    <Icon name="external" size={16} />
-                    Reveal
+                    <Icon name={revealing ? 'refresh' : 'external'} size={14} />
                   </button>
-                  {onOpenEnvironment ? (
+                  {onRelocateProject && !project.exists ? (
                     <button
                       type="button"
-                      className="btn btn--secondary"
-                      onClick={onOpenEnvironment}
-                      disabled={!activeProject.exists || busyAction !== null}
+                      className="btn btn--small btn--secondary project-card__relocate"
+                      onClick={() => onRelocateProject(project)}
+                      disabled={busyAction !== null}
+                      title="Choose the folder's new location"
                     >
-                      <Icon name="shield" size={16} />
-                      Environment
+                      <Icon name={relocating ? 'refresh' : 'folder'} size={14} />
+                      {relocating ? 'Relocating…' : 'Relocate…'}
                     </button>
                   ) : null}
+                  {onRelocateProject && project.exists ? (
+                    <button
+                      type="button"
+                      className="icon-btn project-card__relocate-icon"
+                      title="Relocate folder…"
+                      aria-label={`Relocate folder for ${project.name}`}
+                      onClick={() => onRelocateProject(project)}
+                      disabled={busyAction !== null}
+                    >
+                      <Icon name={relocating ? 'refresh' : 'folder'} size={14} />
+                    </button>
+                  ) : null}
+                  <button
+                    type="button"
+                    className="btn btn--ghost btn--small project-card__remove"
+                    title="Remove from workspace (files stay on disk)"
+                    onClick={() => onRemove(project)}
+                    disabled={busyAction !== null}
+                  >
+                    <Icon name={removing ? 'refresh' : 'trash'} size={14} />
+                    {removing ? 'Removing…' : 'Remove'}
+                  </button>
                 </div>
-              </section>
-            ) : (
-              <section className="card side-card side-card--muted">
-                <div className="side-card__glyph" aria-hidden="true">
-                  <Icon name="folder" size={18} />
-                </div>
-                <h2>Choose an active project</h2>
-                <p>
-                  Select a project to make it your active workspace for Chat, Code, Git, and Studio.
-                </p>
-              </section>
-            )}
-          </aside>
-        </div>
+              </article>
+            )
+          })}
+        </section>
       )}
       {cloneOpen ? (
         <CloneRepoDialog

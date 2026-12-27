@@ -152,21 +152,21 @@ test('runs first-launch setup pipeline, creates project, hands off to AI Chat, f
     expect(existsSync(path.join(createdDir, 'AGENTS.md'))).toBe(true)
     expect(existsSync(path.join(createdDir, '.rbxsetup.json'))).toBe(true)
 
-    // Hand off directly into AI Chat with a session ready to type.
+    // Hand off directly into Workspace (with Chat pane ready to type).
     await page.getByTestId('setup-finish-chat').click()
     await expect(pipeline).toHaveCount(0)
-    await expect(page.getByRole('heading', { name: 'Chat', exact: true })).toBeVisible()
+    await expect(page.getByTestId('workspace-view')).toBeVisible()
     const composer = page.getByLabel('Message DeepSeek Harness')
     await expect(composer).toBeEnabled({ timeout: 20_000 })
 
-    // Relaunch fast-paths straight into workspace without Setup Pipeline.
+    // Relaunch fast-paths straight into Starter without Setup Pipeline.
     await app.close()
     ;({ app, page } = await launchApp(fixture))
-    await expect(page.getByRole('heading', { name: 'Projects' })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Projects', exact: true })).toBeVisible()
     await expect(page.getByTestId('setup-pipeline')).toHaveCount(0)
 
     // Re-open Setup Wizard from Settings and test non-destructive auto-init on a bare folder.
-    await page.getByRole('button', { name: 'Agent & Settings' }).click()
+    await page.getByTestId('topbar-settings').click()
     await page.getByTestId('settings-open-setup-wizard').click()
     await expect(page.getByTestId('setup-pipeline')).toBeVisible()
     await page.getByTestId('setup-rail-project').click()

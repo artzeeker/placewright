@@ -90,7 +90,7 @@ async function addProject(
   page: Page,
   fixture: Fixture
 ): Promise<void> {
-  await expect(page.getByRole('heading', { name: 'Projects' })).toBeVisible({
+  await expect(page.getByRole('heading', { name: 'Projects', exact: true })).toBeVisible({
     timeout: 20_000
   })
   await app.evaluate(
@@ -103,9 +103,7 @@ async function addProject(
     fixture.projectDir
   )
   await page.getByRole('button', { name: 'Add project' }).click()
-  await expect(
-    page.getByTestId('project-card').filter({ hasText: fixture.projectName })
-  ).toBeVisible()
+  await expect(page.getByTestId('workspace-view')).toBeVisible()
 }
 
 test('operates the Studio cockpit: Rojo lifecycle, closed/open states, playtest, console, and screenshots', async () => {
@@ -117,7 +115,7 @@ test('operates the Studio cockpit: Rojo lifecycle, closed/open states, playtest,
   try {
     ;({ app, page } = await launchApp(fixture))
     await addProject(app, page, fixture)
-    await page.getByRole('button', { name: 'Studio', exact: true }).click()
+    await page.getByTestId('tab-studio').click()
     await expect(page.getByRole('heading', { name: 'Studio', exact: true })).toBeVisible()
     await expect(page.getByTestId('studio-rojo-card')).toBeVisible({ timeout: 20_000 })
     await expect(page.getByTestId('studio-connection-card')).toBeVisible()

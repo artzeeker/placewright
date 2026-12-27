@@ -20,24 +20,21 @@ import type {
   IpcResult,
   McpServerView,
   Project,
-  Settings
+  Settings,
+  StartupView
 } from '@shared/contracts'
 import { AGENT_IDS } from '@shared/contracts'
-import { AppSettingsView } from './components/AppSettingsView'
 import { CommandPalette } from './components/CommandPalette'
 import { EnvironmentDialog } from './components/EnvironmentDialog'
 import { Icon } from './components/Icon'
-import { ChatView } from './components/ChatView'
 import { useConfirmDialog } from './components/ConfirmDialog'
 import { ErrorBoundary } from './components/ErrorBoundary'
-import { GitView } from './components/GitView'
 import { ProjectsView } from './components/ProjectsView'
 import { ScaffoldWizard } from './components/ScaffoldWizard'
 import { SettingsView } from './components/SettingsView'
 import { SetupPipeline } from './components/SetupPipeline'
 import { StudioView } from './components/StudioView'
-import { Sidebar, type View } from './components/Sidebar'
-import { TopControlBar } from './components/TopControlBar'
+import { TopTabBar, type AppView, type SettingsTab } from './components/TopTabBar'
 import {
   getStudioCache,
   patchStudioCache,
@@ -46,9 +43,9 @@ import {
 } from './lib/studioCache'
 import { refreshEnvironment } from './lib/environment'
 
-// CodeView pulls in Monaco (~7 MB), so load it only when the Code view opens.
-const CodeView = lazy(() =>
-  import('./components/CodeView').then((mod) => ({ default: mod.CodeView }))
+// WorkspaceView pulls in Monaco (~7 MB), so load it lazily.
+const WorkspaceView = lazy(() =>
+  import('./components/WorkspaceView').then((mod) => ({ default: mod.WorkspaceView }))
 )
 // AssetsView pulls in Three.js (~1.5 MB), so load it lazily as well.
 const AssetsView = lazy(() =>
@@ -66,8 +63,26 @@ function toMessage(error: unknown): string {
   return error instanceof Error && error.message ? error.message : 'Unexpected error.'
 }
 
+function mapStartupView(startupView: StartupView | undefined): AppView {
+  switch (startupView) {
+    case 'workspace':
+    case 'chat':
+    case 'code':
+      return 'workspace'
+    case 'assets':
+      return 'assets'
+    case 'studio':
+      return 'studio'
+    case 'projects':
+    default:
+      return 'starter'
+  }
+}
+
 export default function App() {
-  const [view, setView] = useState<View>('projects')
+  const [view, setView] = useState<AppView>('starter')
+  const [returnView, setReturnView] = useState<Exclude<AppView, 'settings'>>('starter')
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>('general')
   const [projects, setProjects] = useState<Project[]>([])
   const [settings, setSettings] = useState<Settings | null>(null)
   const [agents, setAgents] = useState<AgentDetection[]>([])
@@ -91,14 +106,10 @@ export default function App() {
   const [requestedCodeFile, setRequestedCodeFile] = useState<string | null>(null)
   const [probeResult, setProbeResult] = useState<AcpProbeResult | null>(null)
   const [probeError, setProbeError] = useState<string | null>(null)
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
-    try {
-      return window.localStorage.getItem('placewright:sidebar-collapsed') === 'true'
-    } catch {
-      return false
-    }
-  })
   const [paletteOpen, setPaletteOpen] = useState(false)
+  const [toggleLeftSignal, setToggleLeftSignal] = useState(0)
+  const [toggleRightSignal, setToggleRightSignal] = useState(0)
+  const [openChatSignal, setOpenChatSignal] = useState(0)
   const [gitSummary, setGitSummary] = useState<{
     branch: string | null
     dirtyCount: number
@@ -108,9 +119,11 @@ export default function App() {
     projectId: string
     cache: StudioProjectCache | null
   }>({ projectId: '', cache: null })
+
   const overrideDraftsRef = useRef<Partial<Record<AgentId, string>>>({})
   const allowUnloadRef = useRef(false)
   const autoInstallAfterDownloadRef = useRef(false)
+  const scaffoldCreatedRef = useRef(false)
   const activeProjectIdRef = useRef(activeProjectId)
   activeProjectIdRef.current = activeProjectId
   const pendingRequestRef = useRef(0)
@@ -164,11 +177,10 @@ export default function App() {
           )
           if (hasValidActive) {
             setActiveProjectId(activeId)
-            if (
-              settingsResult.value.startupView &&
-              settingsResult.value.startupView !== 'projects'
-            ) {
-              setView(settingsResult.value.startupView)
+            const initialView = mapStartupView(settingsResult.value.startupView)
+            if (initialView !== 'starter') {
+              setView(initialView)
+              setReturnView(initialView as Exclude<AppView, 'settings'>)
             }
           }
         } else {
@@ -252,7 +264,6 @@ export default function App() {
     })
   }, [])
 
-  // Keep the main process informed so closing the window can guard unsaved Code edits.
   useEffect(() => {
     void window.placewright.app.setUnsavedChanges(codeDirty).catch(() => undefined)
     return () => {
@@ -272,10 +283,6 @@ export default function App() {
       }
       event.preventDefault()
       event.returnValue = ''
-      // Electron fires BrowserWindow's close event before beforeunload, so the
-      // main-process discard dialog has already run when this guard is reached.
-      // Re-issue the close on the next tick so the renderer guard cannot
-      // deadlock a close the main process already approved.
       retryTimer = window.setTimeout(() => {
         allowUnloadRef.current = true
         window.close()
@@ -290,7 +297,6 @@ export default function App() {
     }
   }, [codeDirty])
 
-  // A requested cross-view file only applies to the project that requested it.
   useEffect(() => {
     setRequestedCodeFile(null)
   }, [activeProjectId])
@@ -304,17 +310,71 @@ export default function App() {
     [agents, activeAgentId]
   )
 
-  const toggleSidebar = useCallback((): void => {
-    setSidebarCollapsed((current) => {
-      const next = !current
-      try {
-        window.localStorage.setItem('placewright:sidebar-collapsed', next ? 'true' : 'false')
-      } catch {
-        // Sidebar preference persistence is best-effort.
-      }
-      return next
+  const confirmLeaveDirtyCode = useCallback(async (): Promise<boolean> => {
+    if (view !== 'workspace' || !codeDirty) {
+      return true
+    }
+    const confirmed = await confirm({
+      title: 'Discard unsaved changes?',
+      message: 'You have unsaved changes in the code editor.',
+      detail: 'Leaving the Workspace now will discard those edits.',
+      confirmLabel: 'Discard and leave',
+      cancelLabel: 'Stay in Workspace',
+      tone: 'danger'
     })
-  }, [])
+    if (confirmed) {
+      setCodeDirty(false)
+    }
+    return confirmed
+  }, [codeDirty, confirm, view])
+
+  const handleNavigate = useCallback(
+    async (nextView: AppView): Promise<void> => {
+      if (nextView === view) {
+        return
+      }
+      if (nextView === 'workspace' || nextView === 'assets' || nextView === 'studio') {
+        if (!activeProjectIdRef.current) {
+          setView('starter')
+          return
+        }
+      }
+      if (view === 'workspace' && nextView !== 'workspace') {
+        const ok = await confirmLeaveDirtyCode()
+        if (!ok) return
+      }
+      if (nextView !== 'settings') {
+        setReturnView(nextView)
+      }
+      setView(nextView)
+    },
+    [confirmLeaveDirtyCode, view]
+  )
+
+  const handleOpenSettings = useCallback(
+    async (tab?: SettingsTab): Promise<void> => {
+      if (view === 'workspace') {
+        const ok = await confirmLeaveDirtyCode()
+        if (!ok) return
+      }
+      if (view !== 'settings') {
+        setReturnView(view)
+      }
+      if (tab) {
+        setSettingsTab(tab)
+      }
+      setView('settings')
+    },
+    [confirmLeaveDirtyCode, view]
+  )
+
+  const handleBackFromSettings = useCallback((): void => {
+    if (returnView !== 'starter' && !activeProjectIdRef.current) {
+      setView('starter')
+      return
+    }
+    setView(returnView)
+  }, [returnView])
 
   const closePalette = useCallback((): void => {
     setPaletteOpen(false)
@@ -331,15 +391,24 @@ export default function App() {
         setPaletteOpen((open) => !open)
       } else if (key === 'b') {
         event.preventDefault()
-        toggleSidebar()
+        setToggleRightSignal((n) => n + 1)
+      } else if (key === ',') {
+        event.preventDefault()
+        if (view === 'settings') {
+          handleBackFromSettings()
+        } else {
+          void handleOpenSettings()
+        }
+      } else if (activeProjectIdRef.current && (key === '1' || key === '2' || key === '3')) {
+        event.preventDefault()
+        const target: AppView = key === '1' ? 'workspace' : key === '2' ? 'assets' : 'studio'
+        void handleNavigate(target)
       }
     }
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [toggleSidebar])
+  }, [handleBackFromSettings, handleNavigate, handleOpenSettings, view])
 
-  // Fetch a lightweight Git hint once per active project; failures are silent
-  // because the Git view reports repository errors in detail.
   const refreshGitSummary = useCallback((projectId: string | undefined): void => {
     if (!projectId) {
       setGitSummary({ branch: null, dirtyCount: 0 })
@@ -357,9 +426,7 @@ export default function App() {
           dirtyCount: status.isRepo ? status.files.length : 0
         })
       })
-      .catch(() => {
-        // Git hints are optional and quietly omitted when unavailable.
-      })
+      .catch(() => undefined)
   }, [])
 
   useEffect(() => {
@@ -367,7 +434,6 @@ export default function App() {
     refreshGitSummary(activeProject?.id)
   }, [activeProject?.id, refreshGitSummary])
 
-  // Watch the active project's tracked place/*.rbxlx file for Studio saves.
   useEffect(() => {
     const id = activeProject?.id
     if (!id) {
@@ -380,8 +446,6 @@ export default function App() {
     }
   }, [activeProject?.id])
 
-  // Mirror the shared Studio cache so the sidebar status dot reacts to top bar
-  // and Studio actions without any additional polling.
   useEffect(() => {
     const id = activeProject?.id
     if (!id) {
@@ -414,7 +478,7 @@ export default function App() {
           : (result.value.studios[0]?.id ?? null)
       patchStudioCache(id, { status: result.value, selectedStudioId })
     } catch {
-      // Status refresh failures leave the last known snapshot in place.
+      // Leave last snapshot intact.
     }
   }, [])
 
@@ -443,7 +507,7 @@ export default function App() {
         )
       )
     } catch {
-      // Pending change hints are advisory; keep the last known count on failure.
+      // Advisory badge; keep previous value.
     }
   }, [])
 
@@ -453,8 +517,6 @@ export default function App() {
     void refreshPendingChanges()
   }, [activeProjectId, refreshPendingChanges])
 
-  // Refresh the pending-change hint only when a changes part is created or
-  // updated, keeping event subscription overhead negligible.
   useEffect(() => {
     let timer: number | null = null
     const unsubscribe = window.placewright.chat.onEvent((event) => {
@@ -507,6 +569,10 @@ export default function App() {
     if (busyAction) {
       return
     }
+    if (view === 'workspace') {
+      const ok = await confirmLeaveDirtyCode()
+      if (!ok) return
+    }
     setError(null)
     setBusyAction('add')
     try {
@@ -524,6 +590,8 @@ export default function App() {
       setProbeResult(null)
       setProbeError(null)
       await loadProjects()
+      setReturnView('workspace')
+      setView('workspace')
     } catch (caught) {
       setError(toMessage(caught))
     } finally {
@@ -534,6 +602,10 @@ export default function App() {
   async function handleOpenProject(project: Project): Promise<void> {
     if (busyAction) {
       return
+    }
+    if (view === 'workspace' && project.id !== activeProjectId) {
+      const ok = await confirmLeaveDirtyCode()
+      if (!ok) return
     }
     setError(null)
     setBusyAction(`open:${project.id}`)
@@ -547,6 +619,8 @@ export default function App() {
       setProbeResult(null)
       setProbeError(null)
       await loadProjects()
+      setReturnView('workspace')
+      setView('workspace')
     } catch (caught) {
       setError(toMessage(caught))
     } finally {
@@ -561,7 +635,7 @@ export default function App() {
     const confirmed = await confirm({
       title: `Remove "${project.name}" from Placewright?`,
       message:
-        'Files on disk will not be deleted, but local chat history and pending review snapshots for this project will be permanently removed.',
+        'Files on disk stay intact. Local chat history and review snapshots for this project will be removed.',
       confirmLabel: 'Remove project',
       cancelLabel: 'Cancel',
       tone: 'danger'
@@ -580,6 +654,8 @@ export default function App() {
         setSettings((current) => (current ? { ...current, activeProjectId: '' } : current))
         setProbeResult(null)
         setProbeError(null)
+        setReturnView('starter')
+        setView('starter')
       }
       if (!remaining.some((item) => item.id === activeProjectId) && activeProjectId !== project.id) {
         setActiveProjectId('')
@@ -634,6 +710,7 @@ export default function App() {
   }
 
   async function handleScaffoldCreated(project: Project): Promise<void> {
+    scaffoldCreatedRef.current = true
     setActiveProjectId(project.id)
     setSettings((current) =>
       current ? { ...current, activeProjectId: project.id } : current
@@ -645,6 +722,15 @@ export default function App() {
       await loadProjects()
     } catch (caught) {
       setError(toMessage(caught))
+    }
+  }
+
+  function handleScaffoldClose(): void {
+    setScaffoldOpen(false)
+    if (scaffoldCreatedRef.current) {
+      scaffoldCreatedRef.current = false
+      setReturnView('workspace')
+      setView('workspace')
     }
   }
 
@@ -664,7 +750,8 @@ export default function App() {
     setProbeError(null)
     setRequestedCodeFile(null)
     setError(null)
-    setView('projects')
+    setReturnView('workspace')
+    setView('workspace')
     try {
       await loadProjects()
     } catch (caught) {
@@ -848,7 +935,7 @@ export default function App() {
         title: 'Discard unsaved changes and update?',
         message: 'You have unsaved changes in the code editor.',
         detail:
-          'Placewright will download the update, install it automatically, and restart, discarding those edits.',
+          'Placewright will download the update, install it, and restart, discarding those edits.',
         confirmLabel: 'Discard & update',
         cancelLabel: 'Cancel',
         tone: 'danger'
@@ -888,7 +975,6 @@ export default function App() {
       const confirmed = await confirm({
         title: 'Discard unsaved changes and restart?',
         message: 'You have unsaved changes in the code editor.',
-        detail: 'Restarting Placewright to install the update will discard those edits.',
         confirmLabel: 'Discard & restart',
         cancelLabel: 'Cancel',
         tone: 'danger'
@@ -1015,38 +1101,6 @@ export default function App() {
     }
   }
 
-  const handleNavigate = useCallback(
-    async (nextView: View): Promise<void> => {
-      if (nextView === view) {
-        return
-      }
-      if (view === 'code' && codeDirty && nextView !== 'code') {
-        const confirmed = await confirm({
-          title: 'Discard unsaved changes?',
-          message: 'You have unsaved changes in the code editor.',
-          detail: 'Leaving Code now will discard those edits.',
-          confirmLabel: 'Discard and leave',
-          cancelLabel: 'Stay in Code',
-          tone: 'danger'
-        })
-        if (!confirmed) {
-          return
-        }
-        setCodeDirty(false)
-      }
-      setView(nextView)
-    },
-    [codeDirty, confirm, view]
-  )
-
-  const handleOpenCodeFile = useCallback(
-    (relativePath: string) => {
-      setRequestedCodeFile(relativePath)
-      void handleNavigate('code')
-    },
-    [handleNavigate]
-  )
-
   const handleProjectsChanged = useCallback(() => {
     void loadProjects().catch((caught) => {
       setError(toMessage(caught))
@@ -1085,11 +1139,14 @@ export default function App() {
         void refreshEnvironment(project.id)
         if (openChat) {
           setAutoStartChatProjectId(project.id)
-          setView('chat')
-          return
+          setOpenChatSignal((n) => n + 1)
         }
+        setReturnView('workspace')
+        setView('workspace')
+        return
       }
-      setView('projects')
+      setReturnView('starter')
+      setView('starter')
     },
     [loadProjects, refreshMcpServers]
   )
@@ -1126,7 +1183,9 @@ export default function App() {
 
   const handleSendAssetToChat = useCallback((draftText: string) => {
     setRequestedChatDraft(draftText)
-    setView('chat')
+    setOpenChatSignal((n) => n + 1)
+    setReturnView('workspace')
+    setView('workspace')
   }, [])
 
   const handleRequestedChatDraftConsumed = useCallback(() => {
@@ -1163,47 +1222,47 @@ export default function App() {
         updateStatus.phase === 'downloaded' ||
         dismissedUpdateVersion !== updateStatus.availableVersion)
   )
+  const inProject = Boolean(
+    activeProject &&
+      (view === 'workspace' ||
+        view === 'assets' ||
+        view === 'studio' ||
+        (view === 'settings' && returnView !== 'starter'))
+  )
 
   return (
-    <div className={`app-shell ${sidebarCollapsed ? 'app-shell--sidebar-collapsed' : ''}`}>
-      <Sidebar
+    <div className="app-shell">
+      <TopTabBar
         view={view}
-        projectCount={projects.length}
-        agent={activeAgent}
-        version={appInfo?.version ?? ''}
-        onNavigate={(nextView) => void handleNavigate(nextView)}
-        collapsed={sidebarCollapsed}
-        onToggleCollapse={toggleSidebar}
+        inProject={inProject}
+        activeProject={activeProject}
+        projects={projects}
+        activeAgent={activeAgent}
+        gitBranch={gitSummary.branch}
         pendingChangesCount={pendingChangesCount}
         gitDirtyCount={gitSummary.dirtyCount}
         studioLive={studioLive}
         updateAvailable={updateAvailableHint}
+        onNavigate={(nextView) => void handleNavigate(nextView)}
+        onBackFromSettings={handleBackFromSettings}
+        onOpenSettings={(tab) => void handleOpenSettings(tab)}
+        onSelectProject={(project) => void handleOpenProject(project)}
+        onGoStarter={() => void handleNavigate('starter')}
+        onNewProject={() => setScaffoldOpen(true)}
+        onAddProject={() => void handleAddProject()}
+        onOpenPalette={() => setPaletteOpen(true)}
+        onOpenEnvironment={() => setEnvironmentOpen(true)}
       />
 
-      <div className="workspace-column">
-        <TopControlBar
-          activeProject={activeProject}
-          gitBranch={gitSummary.branch}
-          sidebarCollapsed={sidebarCollapsed}
-          onToggleSidebar={toggleSidebar}
-          onNavigate={(nextView) => void handleNavigate(nextView)}
-          onOpenPalette={() => setPaletteOpen(true)}
-          onOpenEnvironment={() => setEnvironmentOpen(true)}
-        />
-
-        <main
-          className={`content ${
-            view === 'chat'
-              ? 'content--chat'
-              : view === 'code'
-                ? 'content--code'
-                : view === 'git'
-                  ? 'content--git'
-                  : view === 'assets'
-                    ? 'content--assets'
-                    : ''
-          }`}
-        >
+      <main
+        className={`content ${
+          view === 'workspace'
+            ? 'content--workspace'
+            : view === 'assets'
+              ? 'content--assets'
+              : ''
+        }`}
+      >
         {error ? (
           <div className="global-error" role="alert">
             <Icon name="alert" size={17} />
@@ -1243,7 +1302,7 @@ export default function App() {
               ) : updateStatus.phase === 'downloading' ? (
                 <>
                   <span>
-                    Downloading update
+                    Downloading
                     {updateStatus.availableVersion
                       ? ` v${updateStatus.availableVersion}`
                       : ''}
@@ -1304,7 +1363,7 @@ export default function App() {
                   <button
                     type="button"
                     className="btn btn--ghost btn--sm"
-                    onClick={() => setView('settings')}
+                    onClick={() => void handleOpenSettings('updates')}
                   >
                     Later
                   </button>
@@ -1319,7 +1378,7 @@ export default function App() {
             <span className="spinner" aria-hidden="true" />
             <p>Opening your workspace…</p>
           </div>
-        ) : view === 'projects' ? (
+        ) : view === 'starter' ? (
           <ErrorBoundary scope="projects">
             <ProjectsView
               projects={projects}
@@ -1332,58 +1391,42 @@ export default function App() {
               onReveal={(project) => void handleRevealProject(project)}
               onRelocateProject={(project) => void handleRelocateProject(project)}
               onClonedProject={(project) => void handleClonedProject(project)}
-              onOpenChat={() => void handleNavigate('chat')}
-              onOpenEnvironment={() => setEnvironmentOpen(true)}
             />
           </ErrorBoundary>
-        ) : view === 'code' ? (
-          <ErrorBoundary scope="code">
-            <Suspense fallback={<div className="view-loading">Loading Code workspace…</div>}>
-              <CodeView
+        ) : view === 'workspace' ? (
+          <ErrorBoundary scope="workspace">
+            <Suspense fallback={<div className="view-loading">Loading Workspace…</div>}>
+              <WorkspaceView
                 project={activeProject}
-                onGoProjects={() => void handleNavigate('projects')}
-                onGoChat={() => void handleNavigate('chat')}
-                onDirtyChange={setCodeDirty}
-                initialFilePath={requestedCodeFile}
-                onInitialFilePathHandled={handleCodeRequestHandled}
+                agent={activeAgent}
+                agents={agents}
+                activeAgentId={activeAgentId}
+                featureAgentConfig={settings?.featureAgents?.chat}
+                gitFeatureAgentConfig={settings?.featureAgents?.git}
+                defaultModelByAgent={settings?.defaultModelByAgent}
+                defaultEffortByAgent={settings?.defaultEffortByAgent}
+                mcpServers={mcpServers}
+                pendingChangesCount={pendingChangesCount}
                 editorFontSize={settings?.editorFontSize ?? 13}
+                autoStartChatProjectId={autoStartChatProjectId}
+                initialChatDraft={requestedChatDraft}
+                initialCodeFile={requestedCodeFile}
+                toggleLeftSignal={toggleLeftSignal}
+                toggleRightSignal={toggleRightSignal}
+                openChatSignal={openChatSignal}
+                onSelectAgent={(agentId) => void handleSelectAgent(agentId)}
+                onSetChatFeatureAgent={(cfg) => void handleSetFeatureAgent('chat', cfg)}
+                onSetGitFeatureAgent={(cfg) => void handleSetFeatureAgent('git', cfg)}
+                onGoStarter={() => void handleNavigate('starter')}
+                onGoSettings={() => void handleOpenSettings('agents')}
+                onDirtyChange={setCodeDirty}
+                onAutoStartConsumed={handleAutoStartConsumed}
+                onInitialChatDraftConsumed={handleRequestedChatDraftConsumed}
+                onInitialCodeFileHandled={handleCodeRequestHandled}
+                onProjectsChanged={handleProjectsChanged}
+                onGitSummaryChange={setGitSummary}
               />
             </Suspense>
-          </ErrorBoundary>
-        ) : view === 'git' ? (
-          <ErrorBoundary scope="git">
-            <GitView
-              project={activeProject}
-              agents={agents}
-              activeAgentId={activeAgentId}
-              featureAgentConfig={settings?.featureAgents?.git}
-              onSetFeatureAgent={(cfg) => void handleSetFeatureAgent('git', cfg)}
-              onGoProjects={() => void handleNavigate('projects')}
-              onProjectsChanged={handleProjectsChanged}
-              onOpenCodeFile={handleOpenCodeFile}
-            />
-          </ErrorBoundary>
-        ) : view === 'chat' ? (
-          <ErrorBoundary scope="chat">
-            <ChatView
-              activeProject={activeProject}
-              agent={activeAgent}
-              agents={agents}
-              activeAgentId={activeAgentId}
-              featureAgentConfig={settings?.featureAgents?.chat}
-              defaultModelByAgent={settings?.defaultModelByAgent}
-              defaultEffortByAgent={settings?.defaultEffortByAgent}
-              onSelectAgent={(agentId) => void handleSelectAgent(agentId)}
-              onSetFeatureAgent={(cfg) => void handleSetFeatureAgent('chat', cfg)}
-              mcpServers={mcpServers}
-              onGoProjects={() => void handleNavigate('projects')}
-              onGoSettings={() => void handleNavigate('settings')}
-              onOpenCodeFile={handleOpenCodeFile}
-              autoStartProjectId={autoStartChatProjectId}
-              onAutoStartConsumed={handleAutoStartConsumed}
-              initialDraftText={requestedChatDraft}
-              onInitialDraftConsumed={handleRequestedChatDraftConsumed}
-            />
           </ErrorBoundary>
         ) : view === 'assets' ? (
           <ErrorBoundary scope="assets">
@@ -1397,8 +1440,8 @@ export default function App() {
                 defaultModelByAgent={settings?.defaultModelByAgent}
                 defaultEffortByAgent={settings?.defaultEffortByAgent}
                 onSetFeatureAgent={(cfg) => void handleSetFeatureAgent('assets', cfg)}
-                onGoProjects={() => void handleNavigate('projects')}
-                onGoSettings={() => void handleNavigate('settings')}
+                onGoProjects={() => void handleNavigate('starter')}
+                onGoSettings={() => void handleOpenSettings('agents')}
                 onSendToChat={handleSendAssetToChat}
               />
             </Suspense>
@@ -1407,48 +1450,13 @@ export default function App() {
           <ErrorBoundary scope="studio">
             <StudioView
               project={activeProject}
-              onGoProjects={() => void handleNavigate('projects')}
-            />
-          </ErrorBoundary>
-        ) : view === 'app-settings' ? (
-          <ErrorBoundary scope="settings">
-            <AppSettingsView
-              settings={settings}
-              agents={agents}
-              activeProjectId={activeProjectId || null}
-              appInfo={appInfo}
-              busyAction={busyAction}
-              updateStatus={updateStatus}
-              onUpdatePreferences={(patch) => void handleUpdatePreferences(patch)}
-              onSelectDefaultAgent={(agentId) => void handleSelectAgent(agentId)}
-              onSetDefaultAgentModel={(agentId, modelId) =>
-                void handleSetDefaultAgentModel(agentId, modelId)
-              }
-              onSetDefaultAgentEffort={(agentId, effort) =>
-                void handleSetDefaultAgentEffort(agentId, effort)
-              }
-              onSetDefaultAgentPermission={(agentId, mode) =>
-                void handleSetDefaultAgentPermission(agentId, mode)
-              }
-              onSetFeatureAgent={(feature, cfg) =>
-                void handleSetFeatureAgent(feature, cfg)
-              }
-              onSetDesktopNotifications={(enabled) =>
-                void handleSetDesktopNotifications(enabled)
-              }
-              onSetAutoCheckUpdates={(enabled) =>
-                void handleSetAutoCheckUpdates(enabled)
-              }
-              onCheckForUpdates={() => void handleCheckForUpdates()}
-              onDownloadUpdate={() => void handleDownloadUpdate()}
-              onInstallUpdate={() => void handleInstallUpdate()}
-              onOpenAgentSettings={() => void handleNavigate('settings')}
-              onOpenSetupWizard={handleOpenSetupWizard}
+              onGoProjects={() => void handleNavigate('starter')}
             />
           </ErrorBoundary>
         ) : (
           <ErrorBoundary scope="settings">
             <SettingsView
+              initialTab={settingsTab}
               settings={settings}
               agents={agents}
               activeAgentId={activeAgentId}
@@ -1464,6 +1472,19 @@ export default function App() {
               onSelectAgent={(agentId) => void handleSelectAgent(agentId)}
               onRefreshAgent={() => void handleRefreshAgent()}
               onProbe={() => void handleProbe()}
+              onUpdatePreferences={(patch) => void handleUpdatePreferences(patch)}
+              onSetDefaultAgentModel={(agentId, modelId) =>
+                void handleSetDefaultAgentModel(agentId, modelId)
+              }
+              onSetDefaultAgentEffort={(agentId, effort) =>
+                void handleSetDefaultAgentEffort(agentId, effort)
+              }
+              onSetDefaultAgentPermission={(agentId, mode) =>
+                void handleSetDefaultAgentPermission(agentId, mode)
+              }
+              onSetFeatureAgent={(feature, cfg) =>
+                void handleSetFeatureAgent(feature, cfg)
+              }
               onSetDesktopNotifications={(enabled) =>
                 void handleSetDesktopNotifications(enabled)
               }
@@ -1477,7 +1498,6 @@ export default function App() {
               mcpServers={mcpServers}
               onRefreshMcp={refreshMcpServers}
               onOpenSetupWizard={handleOpenSetupWizard}
-              onOpenAppSettings={() => void handleNavigate('app-settings')}
               onAgentsChanged={async () => {
                 const [settingsRes, agentsRes] = await Promise.all([
                   window.placewright.settings.get(),
@@ -1494,8 +1514,7 @@ export default function App() {
             />
           </ErrorBoundary>
         )}
-        </main>
-      </div>
+      </main>
 
       {paletteOpen ? (
         <CommandPalette
@@ -1505,7 +1524,8 @@ export default function App() {
           onNavigate={(nextView) => void handleNavigate(nextView)}
           onNewProject={() => setScaffoldOpen(true)}
           onAddProject={() => void handleAddProject()}
-          onToggleSidebar={toggleSidebar}
+          onToggleChatPane={() => setToggleLeftSignal((n) => n + 1)}
+          onToggleRightPane={() => setToggleRightSignal((n) => n + 1)}
           onRefreshStudio={() => void refreshStudioStatus()}
           onSelectProject={(project) => void handleOpenProject(project)}
         />
@@ -1513,7 +1533,7 @@ export default function App() {
 
       {scaffoldOpen ? (
         <ScaffoldWizard
-          onClose={() => setScaffoldOpen(false)}
+          onClose={handleScaffoldClose}
           onCreated={(project) => void handleScaffoldCreated(project)}
         />
       ) : null}

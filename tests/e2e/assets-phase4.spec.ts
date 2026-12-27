@@ -97,10 +97,11 @@ test('Phase A4: Open Cloud upload, Studio Live Insert, LODs, Splitter, and Budge
       projectDir
     )
     await page.getByRole('button', { name: 'Add project' }).click()
-    await expect(page.getByTestId('project-card').filter({ hasText: 'Cloud Game' })).toBeVisible()
+    await expect(page.getByTestId('workspace-view')).toBeVisible()
 
-    // 2. Configure Roblox Open Cloud credentials in Settings
-    await page.getByRole('button', { name: 'Agent & Settings' }).click()
+    // 2. Configure Roblox Open Cloud credentials in Settings -> MCP & Cloud
+    await page.getByTestId('topbar-settings').click()
+    await page.getByTestId('settings-tab-integrations').click()
     const ocCard = page.getByTestId('roblox-open-cloud-card')
     await expect(ocCard).toBeVisible()
     await page.getByLabel('Roblox User ID').fill('123456')
@@ -114,7 +115,7 @@ test('Phase A4: Open Cloud upload, Studio Live Insert, LODs, Splitter, and Budge
     expect(vaultRaw).not.toContain('mock-open-cloud-key-7890')
 
     // 3. Create Treasure Chest template in Assets workspace
-    await page.getByRole('button', { name: 'Assets' }).click()
+    await page.getByTestId('tab-assets').click()
     await expect(page.getByTestId('assets-view')).toBeVisible({ timeout: 15_000 })
     await page.getByTestId('assets-templates-btn').click()
     await page.getByTestId('template-card-treasure-chest').click()

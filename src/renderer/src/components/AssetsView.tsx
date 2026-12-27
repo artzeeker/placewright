@@ -1243,9 +1243,7 @@ export function AssetsView({
             </div>
           </div>
           {!assetAgentReady ? (
-            <div className="assets-notice">
-              Agent not ready. Choose another agent above, use Starter Templates or Import below, or configure one in Settings.
-            </div>
+            <div className="assets-notice">Agent not ready — use Templates, Import, or Settings.</div>
           ) : null}
           {genEvent && genEvent.phase !== 'done' ? (
             <div className="assets-gen-status" data-testid="assets-gen-status">

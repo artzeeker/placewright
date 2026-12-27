@@ -1,0 +1,1853 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import type {
+  AgentDetection,
+  AgentId,
+  ChangesPart,
+  ChatConfigOptionView,
+  ChatEvent,
+  ChatPermissionMode,
+  ChatSessionDetail,
+  ChatSessionState,
+  ChatSessionSummary,
+  ChatSessionUsage,
+  FeatureAgentConfig,
+  McpServerView,
+  PermissionAuditEntry,
+  Project
+} from '@shared/contracts'
+import { agentDisplayName, BUILTIN_ROBLOX_MCP_ID } from '@shared/contracts'
+import { getChatDraft } from '../components/ChatComposer'
+import type { DraftOverride } from '../components/ChatComposer'
+import { useConfirmDialog } from '../components/ConfirmDialog'
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error && error.message ? error.message : 'Unexpected error.'
+}
+
+function toSummary(detail: ChatSessionDetail): ChatSessionSummary {
+  return {
+    id: detail.id,
+    projectId: detail.projectId,
+    title: detail.title,
+    agentId: detail.agentId,
+    createdAt: detail.createdAt,
+    updatedAt: detail.updatedAt,
+    state: detail.state,
+    error: detail.error,
+    pinned: detail.pinned,
+    permissionMode: detail.permissionMode,
+    modelId: detail.modelId,
+    effort: detail.effort,
+    usage: detail.usage,
+    configOptions: detail.configOptions
+  }
+}
+
+function upsertSession(
+  sessions: ChatSessionSummary[],
+  summary: ChatSessionSummary
+): ChatSessionSummary[] {
+  const exists = sessions.some((session) => session.id === summary.id)
+  const next = exists
+    ? sessions.map((session) => (session.id === summary.id ? summary : session))
+    : [summary, ...sessions]
+  return sortSessions(next)
+}
+
+function sortSessions(sessions: ChatSessionSummary[]): ChatSessionSummary[] {
+  return [...sessions].sort((left, right) => {
+    if (left.pinned !== right.pinned) {
+      return left.pinned ? -1 : 1
+    }
+    const updated = right.updatedAt.localeCompare(left.updatedAt)
+    if (updated !== 0) {
+      return updated
+    }
+    return right.createdAt.localeCompare(left.createdAt)
+  })
+}
+
+function formatTokenCount(value: number): string {
+  if (value >= 1_000_000) {
+    const millions = value / 1_000_000
+    return `${millions >= 10 ? Math.round(millions) : Number(millions.toFixed(1))}m`
+  }
+  if (value >= 10_000) {
+    const thousands = value / 1_000
+    return `${thousands >= 100 ? Math.round(thousands) : Number(thousands.toFixed(1))}k`
+  }
+  return value.toLocaleString('en-US')
+}
+
+function isNumeric(value: number | null | undefined): value is number {
+  return typeof value === 'number' && Number.isFinite(value)
+}
+
+function describeUsage(usage: ChatSessionUsage | null): { text: string; title: string } | null {
+  if (!usage) {
+    return null
+  }
+  const details: string[] = []
+  if (isNumeric(usage.inputTokens)) {
+    details.push(`Input ${usage.inputTokens.toLocaleString('en-US')}`)
+  }
+  if (isNumeric(usage.outputTokens)) {
+    details.push(`Output ${usage.outputTokens.toLocaleString('en-US')}`)
+  }
+  if (isNumeric(usage.totalTokens)) {
+    details.push(`Total ${usage.totalTokens.toLocaleString('en-US')}`)
+  }
+  if (isNumeric(usage.contextUsed)) {
+    details.push(`Context ${usage.contextUsed.toLocaleString('en-US')}`)
+  }
+  if (isNumeric(usage.contextSize)) {
+    details.push(`Context size ${usage.contextSize.toLocaleString('en-US')}`)
+  }
+
+  let text: string | null = null
+  if (isNumeric(usage.contextUsed) && isNumeric(usage.contextSize) && usage.contextSize > 0) {
+    text = `${formatTokenCount(usage.contextUsed)} / ${formatTokenCount(usage.contextSize)} tokens`
+  } else if (isNumeric(usage.totalTokens)) {
+    text = `${formatTokenCount(usage.totalTokens)} tokens`
+  } else if (isNumeric(usage.inputTokens) && isNumeric(usage.outputTokens)) {
+    text = `${formatTokenCount(usage.inputTokens)} in · ${formatTokenCount(usage.outputTokens)} out tokens`
+  } else if (isNumeric(usage.inputTokens)) {
+    text = `${formatTokenCount(usage.inputTokens)} input tokens`
+  } else if (isNumeric(usage.outputTokens)) {
+    text = `${formatTokenCount(usage.outputTokens)} output tokens`
+  } else if (isNumeric(usage.contextUsed)) {
+    text = `${formatTokenCount(usage.contextUsed)} context tokens`
+  } else if (isNumeric(usage.contextSize)) {
+    text = `${formatTokenCount(usage.contextSize)} context limit`
+  }
+  if (!text) {
+    return null
+  }
+  return { text, title: details.length > 0 ? details.join(' · ') : text }
+}
+
+export function auditBadge(entry: PermissionAuditEntry): {
+  label: string
+  tone: 'success' | 'danger' | 'neutral' | 'warning'
+} {
+  switch (entry.scope) {
+    case 'allow_always':
+      return { label: 'Allowed · Session', tone: 'success' }
+    case 'allow_once':
+      return { label: 'Allowed · Once', tone: 'success' }
+    case 'reject_always':
+      return { label: 'Rejected · Session', tone: 'danger' }
+    case 'reject_once':
+      return { label: 'Rejected · Once', tone: 'danger' }
+    case 'cancelled':
+      return { label: 'Cancelled', tone: 'neutral' }
+    case 'reject':
+    default:
+      return entry.decision === 'allow'
+        ? { label: 'Allowed', tone: 'success' }
+        : entry.decision === 'cancelled'
+          ? { label: 'Cancelled', tone: 'neutral' }
+          : { label: 'Rejected', tone: 'danger' }
+  }
+}
+
+function applyDelta(detail: ChatSessionDetail, partId: string, delta: string): ChatSessionDetail {
+  let changed = false
+  const parts = detail.parts.map((part) => {
+    if (part.id !== partId) {
+      return part
+    }
+    if (part.kind === 'agent_message' || part.kind === 'thinking') {
+      changed = true
+      return { ...part, text: part.text + delta }
+    }
+    return part
+  })
+  return changed ? { ...detail, parts } : detail
+}
+
+function applyPartEvent(detail: ChatSessionDetail, event: ChatEvent): ChatSessionDetail {
+  if (event.type === 'part_created') {
+    if (detail.parts.some((part) => part.id === event.part.id)) {
+      return detail
+    }
+    return {
+      ...detail,
+      parts: [...detail.parts, event.part].sort((left, right) => left.seq - right.seq)
+    }
+  }
+
+  if (event.type === 'part_delta') {
+    return applyDelta(detail, event.partId, event.delta)
+  }
+
+  if (event.type === 'part_updated') {
+    return {
+      ...detail,
+      parts: detail.parts.map((part) => (part.id === event.part.id ? event.part : part))
+    }
+  }
+
+  return detail
+}
+
+function replayBufferedEvents(
+  detail: ChatSessionDetail,
+  events: ChatEvent[],
+  sessionId: string
+): ChatSessionDetail {
+  let next = detail
+  for (const event of events) {
+    if (event.type === 'session_updated') {
+      if (event.session.id !== sessionId) {
+        continue
+      }
+      if (next.updatedAt > event.session.updatedAt) {
+        continue
+      }
+      next = { ...next, ...event.session }
+      continue
+    }
+    if (event.type === 'session_removed') {
+      continue
+    }
+    if (event.sessionId !== sessionId) {
+      continue
+    }
+    if (event.type === 'part_created') {
+      // Dedupe parts already present in the getSession snapshot.
+      if (next.parts.some((part) => part.id === event.part.id)) {
+        continue
+      }
+      next = {
+        ...next,
+        parts: [...next.parts, event.part].sort((left, right) => left.seq - right.seq)
+      }
+      continue
+    }
+    if (event.type === 'part_updated') {
+      const existing = next.parts.find((part) => part.id === event.part.id)
+      if (!existing) {
+        next = {
+          ...next,
+          parts: [...next.parts, event.part].sort((left, right) => left.seq - right.seq)
+        }
+        continue
+      }
+      // Dedupe updates already reflected in the snapshot by timestamp.
+      if (existing.updatedAt >= event.part.updatedAt) {
+        continue
+      }
+      next = {
+        ...next,
+        parts: next.parts.map((part) => (part.id === event.part.id ? event.part : part))
+      }
+      continue
+    }
+    if (event.type === 'part_delta') {
+      next = applyDelta(next, event.partId, event.delta)
+    }
+  }
+  return next
+}
+
+export const PROMPT_STARTERS = [
+  {
+    label: 'Double-jump physics',
+    prompt:
+      'Add responsive double-jump physics with coyote time and put tunable settings in a shared config module.'
+  },
+  {
+    label: 'Coin shop UI',
+    prompt:
+      'Create a clean Coin Shop ScreenGui with a speed boost upgrade and server-side purchase validation.'
+  },
+  {
+    label: 'Checkpoint save',
+    prompt:
+      'Implement an obby checkpoint system that tracks stage progress and saves player stages safely.'
+  },
+  {
+    label: 'Fix Studio errors',
+    prompt:
+      'Inspect the project scripts for runtime bugs or Luau type issues and explain any fixes before changing unrelated code.'
+  },
+  {
+    label: 'Review Luau structure',
+    prompt:
+      'Review the current Luau project layout and suggest the cleanest next gameplay module to add.'
+  },
+  {
+    label: 'Review & commit',
+    prompt:
+      'Review my current git status and diff, summarize the code and scene changes, stage the relevant files, and create a clear Conventional Commit.'
+  }
+] as const
+
+// Preserved across WorkspaceView mounts (Assets/Studio navigation) so returning
+// to Workspace restores the previously selected conversation for each project.
+const selectedSessionByProject = new Map<string, string>()
+
+export interface UseChatWorkspaceOptions {
+  activeProject: Project | null
+  agent: AgentDetection | null
+  agents: AgentDetection[]
+  activeAgentId: AgentId
+  featureAgentConfig?: FeatureAgentConfig
+  defaultModelByAgent?: Record<string, string>
+  defaultEffortByAgent?: Record<string, string>
+  mcpServers?: McpServerView[]
+  onTurnFinished?: () => void
+  onActivateChat?: () => void
+  autoStartProjectId?: string | null
+  onAutoStartConsumed?: () => void
+  initialDraftText?: string | null
+  onInitialDraftConsumed?: () => void
+}
+
+export function useChatWorkspace({
+  activeProject,
+  agent,
+  agents,
+  activeAgentId,
+  featureAgentConfig,
+  defaultModelByAgent,
+  defaultEffortByAgent,
+  mcpServers = [],
+  onTurnFinished,
+  onActivateChat,
+  autoStartProjectId,
+  onAutoStartConsumed,
+  initialDraftText,
+  onInitialDraftConsumed
+}: UseChatWorkspaceOptions) {
+  const projectId = activeProject?.id ?? ''
+  const [sessions, setSessions] = useState<ChatSessionSummary[]>([])
+  const [sessionsLoaded, setSessionsLoaded] = useState(false)
+  const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null)
+  const [detail, setDetail] = useState<ChatSessionDetail | null>(null)
+  const [detailLoading, setDetailLoading] = useState(false)
+  const [sending, setSending] = useState(false)
+  const [stopping, setStopping] = useState(false)
+  const [creating, setCreating] = useState(false)
+  const [sessionAction, setSessionAction] = useState<'close' | 'delete' | null>(null)
+  const [pendingPermissionId, setPendingPermissionId] = useState<string | null>(null)
+  const [composerError, setComposerError] = useState<string | null>(null)
+  const [changeAction, setChangeAction] = useState<string | null>(null)
+  const [changeErrors, setChangeErrors] = useState<Record<string, string>>({})
+  const [draftOverride, setDraftOverride] = useState<DraftOverride | null>(null)
+  const [restarting, setRestarting] = useState(false)
+  const [guidance, setGuidance] = useState<string | null>(null)
+  const [guidanceLoaded, setGuidanceLoaded] = useState(false)
+  const [guidanceOpen, setGuidanceOpen] = useState(false)
+  const [guidanceError, setGuidanceError] = useState<string | null>(null)
+  const [sessionFilter, setSessionFilter] = useState('')
+  const [renaming, setRenaming] = useState(false)
+  const [renameValue, setRenameValue] = useState('')
+  const [headerAction, setHeaderAction] = useState<'rename' | 'pin' | 'export' | null>(null)
+  const [sessionNotice, setSessionNotice] = useState<string | null>(null)
+  const [configBusyId, setConfigBusyId] = useState<string | null>(null)
+  const [permissionModeBusy, setPermissionModeBusy] = useState(false)
+  const [auditOpen, setAuditOpen] = useState(false)
+  const [auditLoading, setAuditLoading] = useState(false)
+  const [auditEntries, setAuditEntries] = useState<PermissionAuditEntry[]>([])
+  const [auditError, setAuditError] = useState<string | null>(null)
+  const [queuedBySession, setQueuedBySession] = useState<Record<string, string[]>>({})
+  const { confirm, dialog: confirmDialog } = useConfirmDialog()
+
+  const selectedRef = useRef<string | null>(null)
+  const projectIdRef = useRef('')
+  const detailRef = useRef<ChatSessionDetail | null>(null)
+  const detailLoadingRef = useRef(false)
+  const creatingRef = useRef(false)
+  const handleNewChatRef = useRef<() => Promise<void>>(async () => undefined)
+  const sendingRef = useRef(false)
+  const stoppingRef = useRef(false)
+  const pendingPermissionIdRef = useRef<string | null>(null)
+  const changeActionRef = useRef<string | null>(null)
+  const sessionActionRef = useRef<'close' | 'delete' | null>(null)
+  const restartingRef = useRef(false)
+  const pendingEventsRef = useRef<ChatEvent[]>([])
+  const bufferedDeltasRef = useRef<Map<string, string>>(new Map())
+  const rafRef = useRef<number | null>(null)
+  const skipNextLoadSessionIdRef = useRef<string | null>(null)
+  const draftNonceRef = useRef(0)
+  const timelineRef = useRef<HTMLDivElement>(null)
+  const stickToBottomRef = useRef(true)
+  const headerActionRef = useRef<'rename' | 'pin' | 'export' | null>(null)
+  const configBusyRef = useRef<string | null>(null)
+  const noticeTimerRef = useRef<number | null>(null)
+  const auditRequestRef = useRef(0)
+  const queuedRef = useRef<Record<string, string[]>>({})
+  const cancelRequestedRef = useRef<string | null>(null)
+  const turnStateRef = useRef<{
+    sessionId: string
+    state: ChatSessionState
+    error: string | null
+  } | null>(null)
+
+  const onTurnFinishedRef = useRef(onTurnFinished)
+  onTurnFinishedRef.current = onTurnFinished
+  const onActivateChatRef = useRef(onActivateChat)
+  onActivateChatRef.current = onActivateChat
+
+  useEffect(() => {
+    selectedRef.current = selectedSessionId
+  }, [selectedSessionId])
+
+  useEffect(() => {
+    projectIdRef.current = projectId
+  }, [projectId])
+
+  useEffect(() => {
+    detailRef.current = detail
+  }, [detail])
+
+  useEffect(() => {
+    detailLoadingRef.current = detailLoading
+  }, [detailLoading])
+
+  useEffect(() => {
+    creatingRef.current = creating
+  }, [creating])
+
+  useEffect(() => {
+    sendingRef.current = sending
+  }, [sending])
+
+  useEffect(() => {
+    stoppingRef.current = stopping
+  }, [stopping])
+
+  useEffect(() => {
+    pendingPermissionIdRef.current = pendingPermissionId
+  }, [pendingPermissionId])
+
+  useEffect(() => {
+    changeActionRef.current = changeAction
+  }, [changeAction])
+
+  useEffect(() => {
+    sessionActionRef.current = sessionAction
+  }, [sessionAction])
+
+  useEffect(() => {
+    restartingRef.current = restarting
+  }, [restarting])
+
+  useEffect(() => {
+    return () => {
+      if (noticeTimerRef.current !== null) {
+        window.clearTimeout(noticeTimerRef.current)
+        noticeTimerRef.current = null
+      }
+    }
+  }, [])
+
+  const clearBufferedDeltas = useCallback(() => {
+    if (rafRef.current !== null) {
+      cancelAnimationFrame(rafRef.current)
+      rafRef.current = null
+    }
+    bufferedDeltasRef.current = new Map()
+  }, [])
+
+  // Flush all queued streaming deltas in a single detail update.
+  const flushDeltas = useCallback(() => {
+    if (rafRef.current !== null) {
+      cancelAnimationFrame(rafRef.current)
+      rafRef.current = null
+    }
+    const deltas = bufferedDeltasRef.current
+    if (deltas.size === 0) {
+      return
+    }
+    bufferedDeltasRef.current = new Map()
+    setDetail((previous) => {
+      if (!previous) {
+        return previous
+      }
+      let next = previous
+      for (const [partId, delta] of deltas) {
+        next = applyDelta(next, partId, delta)
+      }
+      return next
+    })
+  }, [])
+
+  // Load the session list for the active project and restore the last chat.
+  useEffect(() => {
+    projectIdRef.current = projectId
+    selectedRef.current = null
+    detailRef.current = null
+    detailLoadingRef.current = false
+    pendingEventsRef.current = []
+    skipNextLoadSessionIdRef.current = null
+    if (rafRef.current !== null) {
+      cancelAnimationFrame(rafRef.current)
+      rafRef.current = null
+    }
+    bufferedDeltasRef.current = new Map()
+    pendingPermissionIdRef.current = null
+    changeActionRef.current = null
+    sessionActionRef.current = null
+    restartingRef.current = false
+    creatingRef.current = false
+    headerActionRef.current = null
+    configBusyRef.current = null
+    auditRequestRef.current += 1
+    queuedRef.current = {}
+    cancelRequestedRef.current = null
+    turnStateRef.current = null
+    if (noticeTimerRef.current !== null) {
+      window.clearTimeout(noticeTimerRef.current)
+      noticeTimerRef.current = null
+    }
+
+    setSessions([])
+    setSelectedSessionId(null)
+    setDetail(null)
+    setDetailLoading(false)
+    setComposerError(null)
+    setChangeAction(null)
+    setChangeErrors({})
+    setDraftOverride(null)
+    setPendingPermissionId(null)
+    setSessionAction(null)
+    setRestarting(false)
+    setCreating(false)
+    setSessionsLoaded(false)
+    setSessionFilter('')
+    setRenaming(false)
+    setRenameValue('')
+    setHeaderAction(null)
+    setSessionNotice(null)
+    setConfigBusyId(null)
+    setAuditOpen(false)
+    setAuditLoading(false)
+    setAuditEntries([])
+    setAuditError(null)
+    setQueuedBySession({})
+
+    if (!projectId) {
+      setSessionsLoaded(true)
+      return
+    }
+
+    let cancelled = false
+    void (async () => {
+      try {
+        const result = await window.placewright.chat.listSessions(projectId)
+        if (cancelled || projectIdRef.current !== projectId) {
+          return
+        }
+        if (result.ok) {
+          const sorted = sortSessions(result.value)
+          setSessions(sorted)
+          const saved = selectedSessionByProject.get(projectId)
+          const nextId =
+            saved && sorted.some((session) => session.id === saved)
+              ? saved
+              : (sorted[0]?.id ?? null)
+          if (nextId) {
+            selectedRef.current = nextId
+            selectedSessionByProject.set(projectId, nextId)
+            pendingEventsRef.current = []
+            detailLoadingRef.current = true
+            setDetailLoading(true)
+            setSelectedSessionId(nextId)
+          } else {
+            selectedSessionByProject.delete(projectId)
+          }
+        } else {
+          setComposerError(result.error)
+        }
+      } catch (caught) {
+        if (!cancelled && projectIdRef.current === projectId) {
+          setComposerError(errorMessage(caught))
+        }
+      } finally {
+        if (!cancelled && projectIdRef.current === projectId) {
+          setSessionsLoaded(true)
+        }
+      }
+    })()
+
+    return () => {
+      cancelled = true
+    }
+  }, [projectId])
+
+  // Load the selected session, buffering and replaying events that arrive while
+  // the snapshot request is in flight so streaming deltas are never dropped.
+  useEffect(() => {
+    const sessionId = selectedSessionId
+    clearBufferedDeltas()
+
+    if (!sessionId) {
+      detailLoadingRef.current = false
+      detailRef.current = null
+      pendingEventsRef.current = []
+      setDetail(null)
+      setDetailLoading(false)
+      return
+    }
+
+    if (skipNextLoadSessionIdRef.current === sessionId) {
+      skipNextLoadSessionIdRef.current = null
+      const current = detailRef.current
+      const buffered = pendingEventsRef.current
+      pendingEventsRef.current = []
+      if (current && current.id === sessionId) {
+        const merged =
+          buffered.length > 0 ? replayBufferedEvents(current, buffered, sessionId) : current
+        detailRef.current = merged
+        setDetail(merged)
+      }
+      detailLoadingRef.current = false
+      setDetailLoading(false)
+      return
+    }
+
+    let cancelled = false
+    detailLoadingRef.current = true
+    setDetailLoading(true)
+    setComposerError(null)
+    setChangeErrors({})
+    stickToBottomRef.current = true
+
+    void (async () => {
+      const projectIdAtStart = projectIdRef.current
+      try {
+        const result = await window.placewright.chat.getSession(sessionId)
+        if (
+          cancelled ||
+          selectedRef.current !== sessionId ||
+          projectIdRef.current !== projectIdAtStart
+        ) {
+          return
+        }
+        if (result.ok) {
+          let loaded = result.value
+          const buffered = pendingEventsRef.current
+          pendingEventsRef.current = []
+          if (buffered.length > 0) {
+            loaded = replayBufferedEvents(loaded, buffered, sessionId)
+          }
+          detailRef.current = loaded
+          setDetail(loaded)
+        } else {
+          detailRef.current = null
+          pendingEventsRef.current = []
+          setDetail(null)
+          setComposerError(result.error)
+        }
+      } catch (caught) {
+        if (
+          !cancelled &&
+          selectedRef.current === sessionId &&
+          projectIdRef.current === projectIdAtStart
+        ) {
+          setComposerError(errorMessage(caught))
+        }
+      } finally {
+        if (
+          !cancelled &&
+          selectedRef.current === sessionId &&
+          projectIdRef.current === projectIdAtStart
+        ) {
+          detailLoadingRef.current = false
+          setDetailLoading(false)
+        }
+      }
+    })()
+
+    return () => {
+      cancelled = true
+    }
+  }, [selectedSessionId, clearBufferedDeltas])
+
+  // Read project guidance (AGENTS.md) whenever the active project changes.
+  useEffect(() => {
+    setGuidance(null)
+    setGuidanceError(null)
+    setGuidanceOpen(false)
+
+    if (!projectId || !activeProject?.exists) {
+      setGuidanceLoaded(true)
+      return
+    }
+
+    setGuidanceLoaded(false)
+    let cancelled = false
+    void (async () => {
+      try {
+        const result = await window.placewright.chat.getGuidance(projectId)
+        if (cancelled || projectIdRef.current !== projectId) {
+          return
+        }
+        if (result.ok) {
+          setGuidance(result.value)
+        } else {
+          setGuidanceError(result.error)
+        }
+      } catch (caught) {
+        if (!cancelled && projectIdRef.current === projectId) {
+          setGuidanceError(errorMessage(caught))
+        }
+      } finally {
+        if (!cancelled && projectIdRef.current === projectId) {
+          setGuidanceLoaded(true)
+        }
+      }
+    })()
+
+    return () => {
+      cancelled = true
+    }
+  }, [projectId, activeProject?.exists])
+
+  useEffect(() => {
+    const unsubscribe = window.placewright.chat.onEvent((event) => {
+      if (event.type === 'session_removed') {
+        setSessions((previous) => previous.filter((session) => session.id !== event.sessionId))
+        if (queuedRef.current[event.sessionId]) {
+          const nextQueues = { ...queuedRef.current }
+          delete nextQueues[event.sessionId]
+          queuedRef.current = nextQueues
+          setQueuedBySession(nextQueues)
+        }
+        if (selectedRef.current === event.sessionId) {
+          const removedProjectId = projectIdRef.current
+          if (
+            removedProjectId &&
+            selectedSessionByProject.get(removedProjectId) === event.sessionId
+          ) {
+            selectedSessionByProject.delete(removedProjectId)
+          }
+          selectedRef.current = null
+          detailRef.current = null
+          detailLoadingRef.current = false
+          pendingEventsRef.current = []
+          clearBufferedDeltas()
+          pendingPermissionIdRef.current = null
+          changeActionRef.current = null
+          sessionActionRef.current = null
+          restartingRef.current = false
+          headerActionRef.current = null
+          configBusyRef.current = null
+          cancelRequestedRef.current = null
+          setSelectedSessionId(null)
+          setDetail(null)
+          setDetailLoading(false)
+          setDraftOverride(null)
+          setPendingPermissionId(null)
+          setChangeAction(null)
+          setSessionAction(null)
+          setRestarting(false)
+          setRenaming(false)
+          setRenameValue('')
+          setHeaderAction(null)
+          setConfigBusyId(null)
+        }
+        return
+      }
+
+      if (event.type === 'session_updated') {
+        const summary = event.session
+        if (summary.projectId !== projectIdRef.current) {
+          return
+        }
+        setSessions((previous) => upsertSession(previous, summary))
+        if (summary.state === 'ready') {
+          onTurnFinishedRef.current?.()
+        }
+        if (selectedRef.current !== summary.id) {
+          return
+        }
+        if (detailLoadingRef.current) {
+          pendingEventsRef.current.push(event)
+          return
+        }
+        flushDeltas()
+        setDetail((previous) => {
+          if (!previous || previous.id !== summary.id) {
+            return previous
+          }
+          if (previous.updatedAt > summary.updatedAt) {
+            return previous
+          }
+          return { ...previous, ...summary }
+        })
+        return
+      }
+
+      if (event.sessionId !== selectedRef.current) {
+        return
+      }
+      if (detailLoadingRef.current) {
+        pendingEventsRef.current.push(event)
+        return
+      }
+
+      if (event.type === 'part_delta') {
+        const buffered = bufferedDeltasRef.current
+        buffered.set(event.partId, (buffered.get(event.partId) ?? '') + event.delta)
+        if (rafRef.current === null) {
+          rafRef.current = requestAnimationFrame(() => {
+            rafRef.current = null
+            flushDeltas()
+          })
+        }
+        return
+      }
+
+      // Flush pending deltas before a structural/session event so ordering is exact.
+      flushDeltas()
+      setDetail((previous) =>
+        previous && previous.id === event.sessionId ? applyPartEvent(previous, event) : previous
+      )
+    })
+
+    return () => {
+      if (typeof unsubscribe === 'function') {
+        unsubscribe()
+      }
+      if (rafRef.current !== null) {
+        cancelAnimationFrame(rafRef.current)
+        rafRef.current = null
+      }
+    }
+  }, [clearBufferedDeltas, flushDeltas])
+
+  useEffect(() => {
+    const element = timelineRef.current
+    if (element && stickToBottomRef.current) {
+      element.scrollTop = element.scrollHeight
+    }
+  }, [detail?.id, detail?.parts])
+
+  const canUseProject = Boolean(activeProject?.exists)
+  const agentReady = agent?.status === 'ready'
+  const canCreateChat = canUseProject && agentReady
+
+  useEffect(() => {
+    if (
+      !autoStartProjectId ||
+      !activeProject?.exists ||
+      activeProject.id !== autoStartProjectId ||
+      !sessionsLoaded
+    ) {
+      return
+    }
+    onAutoStartConsumed?.()
+    if (sessions.length === 0 && agentReady && !creatingRef.current) {
+      void handleNewChatRef.current()
+    }
+  }, [
+    autoStartProjectId,
+    activeProject?.exists,
+    activeProject?.id,
+    sessionsLoaded,
+    sessions.length,
+    agentReady,
+    onAutoStartConsumed
+  ])
+
+  useEffect(() => {
+    if (!initialDraftText || !selectedSessionId) {
+      return
+    }
+    onActivateChatRef.current?.()
+    draftNonceRef.current += 1
+    setDraftOverride({ text: initialDraftText, nonce: draftNonceRef.current })
+    onInitialDraftConsumed?.()
+  }, [initialDraftText, selectedSessionId, onInitialDraftConsumed])
+
+  const changesLocked =
+    detail !== null &&
+    (detail.state === 'starting' || detail.state === 'running' || detail.state === 'cancelling')
+  const activeProjectLabel = useMemo(() => activeProject?.name ?? '', [activeProject?.name])
+  const newChatAgentId = featureAgentConfig?.agentId ?? activeAgentId
+  const newChatAgent =
+    agents.find((candidate) => candidate.id === newChatAgentId) ?? agent
+  const newChatModelId =
+    featureAgentConfig?.modelId ?? defaultModelByAgent?.[newChatAgentId] ?? null
+  const newChatEffort =
+    featureAgentConfig?.effort ?? defaultEffortByAgent?.[newChatAgentId] ?? null
+  const activeAgentName = newChatAgent?.name ?? agentDisplayName(newChatAgentId)
+  const newChatAgentReady = newChatAgent?.status === 'ready'
+  const sessionAgent = detail
+    ? (agents.find((candidate) => candidate.id === detail.agentId) ?? null)
+    : null
+  const sessionAgentName = detail
+    ? (sessionAgent?.name ?? agentDisplayName(detail.agentId))
+    : activeAgentName
+  const agentOptions = agents.length > 0 ? agents : agent ? [agent] : []
+  const guidanceBadge = !guidanceLoaded ? '…' : guidance ? 'AGENTS.md' : 'No AGENTS.md'
+  const robloxMcp = mcpServers.find((server) => server.id === BUILTIN_ROBLOX_MCP_ID) ?? null
+  const activeReadyMcp = mcpServers.filter(
+    (server) => server.enabled && server.status === 'ready'
+  )
+  const robloxMcpMissing = Boolean(robloxMcp && robloxMcp.status !== 'ready')
+  const mcpBadgeText = robloxMcpMissing
+    ? 'Roblox MCP missing'
+    : `${activeReadyMcp.length} active`
+  const mcpTitle = robloxMcpMissing
+    ? (robloxMcp?.statusMessage ??
+      'Roblox Studio MCP is required. Open Agent & Settings to configure it.')
+    : activeReadyMcp.length > 0
+      ? `Shared MCP servers: ${activeReadyMcp.map((server) => server.name).join(', ')}`
+      : 'No active MCP servers. Open Agent & Settings to configure MCP.'
+  const visibleSessions = useMemo(() => {
+    const query = sessionFilter.trim().toLowerCase()
+    const sorted = sortSessions(sessions)
+    if (!query) {
+      return sorted
+    }
+    return sorted.filter((session) => session.title.toLowerCase().includes(query))
+  }, [sessions, sessionFilter])
+  const usageDisplay = describeUsage(detail?.usage ?? null)
+  const activeQueue = detail ? (queuedBySession[detail.id] ?? []) : []
+
+  const handleTimelineScroll = useCallback(() => {
+    const element = timelineRef.current
+    if (!element) return
+    stickToBottomRef.current = element.scrollHeight - element.scrollTop - element.clientHeight < 96
+  }, [])
+
+  const scrollTimelineToBottom = useCallback(() => {
+    const element = timelineRef.current
+    if (element && stickToBottomRef.current) {
+      element.scrollTop = element.scrollHeight
+    }
+  }, [])
+
+  async function handleNewChat(): Promise<void> {
+    if (
+      !activeProject ||
+      !activeProject.exists ||
+      !(newChatAgentReady || agentReady) ||
+      creatingRef.current
+    ) {
+      return
+    }
+    onActivateChatRef.current?.()
+    const projectIdAtStart = projectIdRef.current
+    creatingRef.current = true
+    setCreating(true)
+    setComposerError(null)
+    try {
+      const result = await window.placewright.chat.createSession(activeProject.id, {
+        agentId: newChatAgentId,
+        modelId: newChatModelId,
+        effort: newChatEffort
+      })
+      if (projectIdRef.current !== projectIdAtStart) {
+        return
+      }
+      if (!result.ok) {
+        setComposerError(result.error)
+        return
+      }
+      const created = result.value
+      stickToBottomRef.current = true
+      setSessions((previous) => upsertSession(previous, toSummary(created)))
+      selectedRef.current = created.id
+      selectedSessionByProject.set(projectIdAtStart, created.id)
+      skipNextLoadSessionIdRef.current = created.id
+      pendingEventsRef.current = []
+      clearBufferedDeltas()
+      detailRef.current = created
+      detailLoadingRef.current = true
+      pendingPermissionIdRef.current = null
+      changeActionRef.current = null
+      restartingRef.current = false
+      setSelectedSessionId(created.id)
+      setDetail(created)
+      setDetailLoading(true)
+      setChangeErrors({})
+      setComposerError(null)
+      setDraftOverride(null)
+      setRenaming(false)
+      setRenameValue('')
+      setHeaderAction(null)
+      headerActionRef.current = null
+      cancelRequestedRef.current = null
+    } catch (caught) {
+      if (projectIdRef.current === projectIdAtStart) {
+        setComposerError(errorMessage(caught))
+      }
+    } finally {
+      if (projectIdRef.current === projectIdAtStart) {
+        creatingRef.current = false
+        setCreating(false)
+      }
+    }
+  }
+  handleNewChatRef.current = handleNewChat
+
+  const handleSelectSession = useCallback((sessionId: string) => {
+    // Always surface the Chat center tab, even when clicking the already-selected session.
+    onActivateChatRef.current?.()
+    if (sessionId === selectedRef.current) {
+      return
+    }
+    const projectIdAtStart = projectIdRef.current
+    selectedRef.current = sessionId
+    if (projectIdAtStart) {
+      selectedSessionByProject.set(projectIdAtStart, sessionId)
+    }
+    skipNextLoadSessionIdRef.current = null
+    pendingEventsRef.current = []
+    detailLoadingRef.current = true
+    if (rafRef.current !== null) {
+      cancelAnimationFrame(rafRef.current)
+      rafRef.current = null
+    }
+    bufferedDeltasRef.current = new Map()
+    detailRef.current = null
+    pendingPermissionIdRef.current = null
+    changeActionRef.current = null
+    sessionActionRef.current = null
+    restartingRef.current = false
+    headerActionRef.current = null
+    configBusyRef.current = null
+    cancelRequestedRef.current = null
+    setSelectedSessionId(sessionId)
+    setDetail(null)
+    setDetailLoading(true)
+    setComposerError(null)
+    setChangeErrors({})
+    setChangeAction(null)
+    setPendingPermissionId(null)
+    setSessionAction(null)
+    setRestarting(false)
+    setDraftOverride(null)
+    setRenaming(false)
+    setRenameValue('')
+    setHeaderAction(null)
+    setConfigBusyId(null)
+    setSessionNotice(null)
+  }, [])
+
+  const sendText = useCallback(async (text: string): Promise<boolean> => {
+    const sessionId = selectedRef.current
+    const projectIdAtStart = projectIdRef.current
+    const content = text.trim()
+    if (!sessionId || !content || sendingRef.current) {
+      return false
+    }
+    sendingRef.current = true
+    setSending(true)
+    setComposerError(null)
+    try {
+      const result = await window.placewright.chat.sendMessage(sessionId, content)
+      if (selectedRef.current !== sessionId || projectIdRef.current !== projectIdAtStart) {
+        return false
+      }
+      if (!result.ok) {
+        setComposerError(result.error)
+        return false
+      }
+      return true
+    } catch (caught) {
+      if (selectedRef.current === sessionId && projectIdRef.current === projectIdAtStart) {
+        setComposerError(errorMessage(caught))
+      }
+      return false
+    } finally {
+      sendingRef.current = false
+      setSending(false)
+    }
+  }, [])
+
+  const handleQueueMessage = useCallback((text: string): void => {
+    const sessionId = selectedRef.current
+    const content = text.trim()
+    if (!sessionId || !content) {
+      return
+    }
+    const next = [...(queuedRef.current[sessionId] ?? []), content]
+    queuedRef.current = { ...queuedRef.current, [sessionId]: next }
+    setQueuedBySession(queuedRef.current)
+  }, [])
+
+  const handleRemoveQueued = useCallback((index: number): void => {
+    const sessionId = selectedRef.current
+    if (!sessionId) {
+      return
+    }
+    const current = queuedRef.current[sessionId] ?? []
+    if (index < 0 || index >= current.length) {
+      return
+    }
+    const next = current.filter((_, itemIndex) => itemIndex !== index)
+    queuedRef.current = { ...queuedRef.current, [sessionId]: next }
+    setQueuedBySession(queuedRef.current)
+  }, [])
+
+  // Drain queued follow-ups only when a turn finishes cleanly. Cancelled or
+  // failed turns keep the queue visible so the user stays in control.
+  useEffect(() => {
+    const sessionId = detail?.id ?? null
+    const state = detail?.state ?? null
+    const previous = turnStateRef.current
+    if (sessionId && state) {
+      turnStateRef.current = { sessionId, state, error: detail?.error ?? null }
+    } else {
+      turnStateRef.current = null
+    }
+    if (!sessionId || !state) {
+      return
+    }
+    if (state === 'running' && previous?.state !== 'cancelling') {
+      cancelRequestedRef.current = null
+    }
+    if (state === 'error') {
+      cancelRequestedRef.current = null
+    }
+    if (!previous || previous.sessionId !== sessionId) {
+      return
+    }
+    const finishedTurn = previous.state === 'running' || previous.state === 'cancelling'
+    if (!finishedTurn || state !== 'ready') {
+      return
+    }
+    const cancelled = cancelRequestedRef.current === sessionId || previous.state === 'cancelling'
+    cancelRequestedRef.current = null
+    if (cancelled || Boolean(detail?.error)) {
+      return
+    }
+    const current = queuedRef.current[sessionId] ?? []
+    if (current.length === 0) {
+      return
+    }
+    const [next, ...rest] = current
+    if (!next || !next.trim()) {
+      return
+    }
+    queuedRef.current = { ...queuedRef.current, [sessionId]: rest }
+    setQueuedBySession(queuedRef.current)
+    void sendText(next).then((accepted) => {
+      if (accepted) {
+        return
+      }
+      queuedRef.current = {
+        ...queuedRef.current,
+        [sessionId]: [next, ...(queuedRef.current[sessionId] ?? [])]
+      }
+      setQueuedBySession(queuedRef.current)
+    })
+  }, [detail, sendText])
+
+  const handleCancel = useCallback(async (): Promise<void> => {
+    const current = detailRef.current
+    if (!current || stoppingRef.current) {
+      return
+    }
+    const sessionId = current.id
+    const projectIdAtStart = projectIdRef.current
+    cancelRequestedRef.current = sessionId
+    stoppingRef.current = true
+    setStopping(true)
+    setComposerError(null)
+    try {
+      const result = await window.placewright.chat.cancelTurn(sessionId)
+      if (
+        !result.ok &&
+        selectedRef.current === sessionId &&
+        projectIdRef.current === projectIdAtStart
+      ) {
+        setComposerError(result.error)
+      }
+    } catch (caught) {
+      if (selectedRef.current === sessionId && projectIdRef.current === projectIdAtStart) {
+        setComposerError(errorMessage(caught))
+      }
+    } finally {
+      stoppingRef.current = false
+      setStopping(false)
+    }
+  }, [])
+
+  const handleRespondPermission = useCallback(
+    async (permissionId: string, optionId: string | null): Promise<void> => {
+      if (pendingPermissionIdRef.current !== null) {
+        return
+      }
+      const sessionId = selectedRef.current
+      const projectIdAtStart = projectIdRef.current
+      pendingPermissionIdRef.current = permissionId
+      setPendingPermissionId(permissionId)
+      setComposerError(null)
+      try {
+        const result = await window.placewright.chat.respondPermission(permissionId, optionId)
+        if (
+          !result.ok &&
+          selectedRef.current === sessionId &&
+          projectIdRef.current === projectIdAtStart
+        ) {
+          setComposerError(result.error)
+        }
+      } catch (caught) {
+        if (selectedRef.current === sessionId && projectIdRef.current === projectIdAtStart) {
+          setComposerError(errorMessage(caught))
+        }
+      } finally {
+        if (selectedRef.current === sessionId && projectIdRef.current === projectIdAtStart) {
+          pendingPermissionIdRef.current = null
+          setPendingPermissionId(null)
+        }
+      }
+    },
+    []
+  )
+
+  const handleChangeAction = useCallback(
+    async (part: ChangesPart, action: 'accept' | 'revert', path: string | null): Promise<void> => {
+      const current = detailRef.current
+      if (!current || changeActionRef.current) {
+        return
+      }
+      const sessionId = current.id
+      const projectIdAtStart = projectIdRef.current
+      const pendingFiles = part.files.filter((file) => file.decision === 'pending')
+      const targets =
+        path === null ? pendingFiles : pendingFiles.filter((file) => file.path === path)
+      if (targets.length === 0) {
+        return
+      }
+
+      if (action === 'revert') {
+        const hasAdded = targets.some((file) => file.status === 'added')
+        const message =
+          path === null
+            ? `Revert ${targets.length} pending change${targets.length === 1 ? '' : 's'}?\n\n${
+                hasAdded ? 'New files created in this turn will be deleted. ' : ''
+              }Modified or deleted files will be restored to their state before this turn.`
+            : targets[0].status === 'added'
+              ? `Revert added file "${targets[0].path}"?\n\nThe file will be deleted from the project.`
+              : `Revert changes to "${targets[0].path}"?\n\nThe file will be restored to its state before this turn.`
+        const confirmed = await confirm({
+          title: path === null ? 'Revert pending changes?' : 'Revert file change?',
+          message,
+          confirmLabel: 'Revert',
+          cancelLabel: 'Keep changes',
+          tone: 'danger'
+        })
+        if (!confirmed) {
+          return
+        }
+        if (
+          selectedRef.current !== sessionId ||
+          projectIdRef.current !== projectIdAtStart ||
+          detailRef.current?.id !== sessionId
+        ) {
+          return
+        }
+      }
+
+      if (changeActionRef.current) {
+        return
+      }
+      const actionKey = `${part.turnId}:${action}:${path ?? '*'}`
+      changeActionRef.current = actionKey
+      setChangeAction(actionKey)
+      setChangeErrors((previous) => {
+        if (!(part.id in previous)) return previous
+        const next = { ...previous }
+        delete next[part.id]
+        return next
+      })
+
+      try {
+        const result = await window.placewright.chat.decideChanges(
+          sessionId,
+          part.turnId,
+          action,
+          path === null ? null : [path]
+        )
+        if (selectedRef.current !== sessionId || projectIdRef.current !== projectIdAtStart) {
+          return
+        }
+        if (!result.ok) {
+          setChangeErrors((previous) => ({ ...previous, [part.id]: result.error }))
+          return
+        }
+        const updated = result.value
+        setDetail((previous) =>
+          previous
+            ? {
+                ...previous,
+                parts: previous.parts.map((item) => (item.id === updated.id ? updated : item))
+              }
+            : previous
+        )
+      } catch (caught) {
+        if (selectedRef.current === sessionId && projectIdRef.current === projectIdAtStart) {
+          setChangeErrors((previous) => ({ ...previous, [part.id]: errorMessage(caught) }))
+        }
+      } finally {
+        if (changeActionRef.current === actionKey) {
+          changeActionRef.current = null
+          setChangeAction(null)
+        }
+      }
+    },
+    [confirm]
+  )
+
+  const handleRestartSession = useCallback(async (): Promise<void> => {
+    const current = detailRef.current
+    if (!current || restartingRef.current) {
+      return
+    }
+    const sessionId = current.id
+    const projectIdAtStart = projectIdRef.current
+    restartingRef.current = true
+    setRestarting(true)
+    setComposerError(null)
+    try {
+      const result = await window.placewright.chat.restartSession(sessionId)
+      if (selectedRef.current !== sessionId || projectIdRef.current !== projectIdAtStart) {
+        return
+      }
+      if (!result.ok) {
+        setComposerError(result.error)
+        return
+      }
+      const updated = result.value
+      detailRef.current = updated
+      setDetail(updated)
+      setSessions((previous) => upsertSession(previous, toSummary(updated)))
+    } catch (caught) {
+      if (selectedRef.current === sessionId && projectIdRef.current === projectIdAtStart) {
+        setComposerError(errorMessage(caught))
+      }
+    } finally {
+      if (selectedRef.current === sessionId && projectIdRef.current === projectIdAtStart) {
+        restartingRef.current = false
+        setRestarting(false)
+      }
+    }
+  }, [])
+
+  const handleCloseSession = useCallback(async (): Promise<void> => {
+    const current = detailRef.current
+    if (!current || sessionActionRef.current) {
+      return
+    }
+    const sessionId = current.id
+    const projectIdAtStart = projectIdRef.current
+    const confirmed = await confirm({
+      title: 'Close this chat?',
+      message:
+        'Close this chat?\n\nAny task in progress will be stopped. The transcript stays available in local history.',
+      confirmLabel: 'Close chat',
+      tone: 'primary'
+    })
+    if (!confirmed) {
+      return
+    }
+    if (
+      selectedRef.current !== sessionId ||
+      projectIdRef.current !== projectIdAtStart ||
+      detailRef.current?.id !== sessionId ||
+      sessionActionRef.current
+    ) {
+      return
+    }
+
+    sessionActionRef.current = 'close'
+    setSessionAction('close')
+    setComposerError(null)
+    try {
+      const result = await window.placewright.chat.closeSession(sessionId)
+      if (selectedRef.current !== sessionId || projectIdRef.current !== projectIdAtStart) {
+        return
+      }
+      if (!result.ok) {
+        setComposerError(result.error)
+      }
+    } catch (caught) {
+      if (selectedRef.current === sessionId && projectIdRef.current === projectIdAtStart) {
+        setComposerError(errorMessage(caught))
+      }
+    } finally {
+      if (sessionActionRef.current === 'close' && selectedRef.current === sessionId) {
+        sessionActionRef.current = null
+        setSessionAction(null)
+      }
+    }
+  }, [confirm])
+
+  const handleDeleteSession = useCallback(async (): Promise<void> => {
+    const current = detailRef.current
+    if (!current || sessionActionRef.current) {
+      return
+    }
+    const sessionId = current.id
+    const projectIdAtStart = projectIdRef.current
+    const confirmed = await confirm({
+      title: 'Delete this chat?',
+      message: 'Delete this chat and its local transcript?\n\nProject files are not affected.',
+      confirmLabel: 'Delete chat',
+      tone: 'danger'
+    })
+    if (!confirmed) {
+      return
+    }
+    if (
+      selectedRef.current !== sessionId ||
+      projectIdRef.current !== projectIdAtStart ||
+      detailRef.current?.id !== sessionId ||
+      sessionActionRef.current
+    ) {
+      return
+    }
+
+    sessionActionRef.current = 'delete'
+    setSessionAction('delete')
+    setComposerError(null)
+    try {
+      const result = await window.placewright.chat.deleteSession(sessionId)
+      if (selectedRef.current !== sessionId || projectIdRef.current !== projectIdAtStart) {
+        return
+      }
+      if (!result.ok) {
+        setComposerError(result.error)
+        return
+      }
+      setSessions((previous) => previous.filter((session) => session.id !== sessionId))
+      if (queuedRef.current[sessionId]) {
+        const nextQueues = { ...queuedRef.current }
+        delete nextQueues[sessionId]
+        queuedRef.current = nextQueues
+        setQueuedBySession(nextQueues)
+      }
+      if (selectedSessionByProject.get(projectIdAtStart) === sessionId) {
+        selectedSessionByProject.delete(projectIdAtStart)
+      }
+      sessionActionRef.current = null
+      setSessionAction(null)
+      selectedRef.current = null
+      detailRef.current = null
+      detailLoadingRef.current = false
+      pendingEventsRef.current = []
+      clearBufferedDeltas()
+      pendingPermissionIdRef.current = null
+      changeActionRef.current = null
+      restartingRef.current = false
+      headerActionRef.current = null
+      configBusyRef.current = null
+      cancelRequestedRef.current = null
+      setSelectedSessionId(null)
+      setDetail(null)
+      setDetailLoading(false)
+      setDraftOverride(null)
+      setPendingPermissionId(null)
+      setChangeAction(null)
+      setRestarting(false)
+      setRenaming(false)
+      setRenameValue('')
+      setHeaderAction(null)
+      setConfigBusyId(null)
+    } catch (caught) {
+      if (selectedRef.current === sessionId && projectIdRef.current === projectIdAtStart) {
+        setComposerError(errorMessage(caught))
+      }
+    } finally {
+      if (sessionActionRef.current === 'delete' && selectedRef.current === sessionId) {
+        sessionActionRef.current = null
+        setSessionAction(null)
+      }
+    }
+  }, [clearBufferedDeltas, confirm])
+
+  const handleEditMessage = useCallback((text: string) => {
+    draftNonceRef.current += 1
+    setDraftOverride({ text, nonce: draftNonceRef.current })
+  }, [])
+
+  const handleRetryMessage = useCallback(
+    (text: string) => {
+      const current = detailRef.current
+      if (!current) {
+        return
+      }
+      if (current.state !== 'ready' && current.state !== 'error') {
+        return
+      }
+      void sendText(text)
+    },
+    [sendText]
+  )
+
+  const handleDismissError = useCallback(() => setComposerError(null), [])
+
+  function showSessionNotice(message: string): void {
+    setSessionNotice(message)
+    if (noticeTimerRef.current !== null) {
+      window.clearTimeout(noticeTimerRef.current)
+    }
+    noticeTimerRef.current = window.setTimeout(() => {
+      noticeTimerRef.current = null
+      setSessionNotice(null)
+    }, 6000)
+  }
+
+  function beginHeaderAction(action: 'rename' | 'pin' | 'export'): boolean {
+    if (headerActionRef.current) {
+      return false
+    }
+    headerActionRef.current = action
+    setHeaderAction(action)
+    return true
+  }
+
+  function endHeaderAction(action: 'rename' | 'pin' | 'export'): void {
+    if (headerActionRef.current === action) {
+      headerActionRef.current = null
+      setHeaderAction(null)
+    }
+  }
+
+  async function handleConfigChange(option: ChatConfigOptionView, value: string): Promise<void> {
+    const current = detailRef.current
+    if (!current || configBusyRef.current || value === option.currentValue) {
+      return
+    }
+    const sessionId = current.id
+    const projectIdAtStart = projectIdRef.current
+    configBusyRef.current = option.id
+    setConfigBusyId(option.id)
+    setComposerError(null)
+    try {
+      const result = await window.placewright.chat.setConfigOption(sessionId, option.id, value)
+      if (selectedRef.current !== sessionId || projectIdRef.current !== projectIdAtStart) {
+        return
+      }
+      if (!result.ok) {
+        setComposerError(result.error)
+        return
+      }
+      const updated = result.value
+      detailRef.current = updated
+      setDetail(updated)
+      setSessions((previous) => upsertSession(previous, toSummary(updated)))
+    } catch (caught) {
+      if (selectedRef.current === sessionId && projectIdRef.current === projectIdAtStart) {
+        setComposerError(errorMessage(caught))
+      }
+    } finally {
+      configBusyRef.current = null
+      setConfigBusyId(null)
+    }
+  }
+
+  async function handlePermissionModeChange(mode: ChatPermissionMode): Promise<void> {
+    const current = detailRef.current
+    if (!current || permissionModeBusy || current.permissionMode === mode) {
+      return
+    }
+    const sessionId = current.id
+    const projectIdAtStart = projectIdRef.current
+    setPermissionModeBusy(true)
+    setComposerError(null)
+    try {
+      const result = await window.placewright.chat.setPermissionMode(sessionId, mode)
+      if (selectedRef.current !== sessionId || projectIdRef.current !== projectIdAtStart) {
+        return
+      }
+      if (!result.ok) {
+        setComposerError(result.error)
+        return
+      }
+      const summary = result.value
+      setSessions((previous) => upsertSession(previous, summary))
+      setDetail((previous) =>
+        previous && previous.id === summary.id ? { ...previous, ...summary } : previous
+      )
+      const label =
+        mode === 'ask'
+          ? 'Ask every time'
+          : mode === 'auto-read'
+            ? 'Auto reads'
+            : mode === 'auto-edit'
+              ? 'Auto edits'
+              : 'Allow all'
+      showSessionNotice(`Permission mode set to ${label}.`)
+    } catch (caught) {
+      if (selectedRef.current === sessionId && projectIdRef.current === projectIdAtStart) {
+        setComposerError(errorMessage(caught))
+      }
+    } finally {
+      setPermissionModeBusy(false)
+    }
+  }
+
+  function handleStartRename(): void {
+    const current = detailRef.current
+    if (!current || headerActionRef.current) {
+      return
+    }
+    setRenameValue(current.title)
+    setRenaming(true)
+  }
+
+  async function handleSubmitRename(): Promise<void> {
+    const current = detailRef.current
+    if (!current || !beginHeaderAction('rename')) {
+      return
+    }
+    const trimmed = renameValue.trim()
+    if (!trimmed || trimmed === current.title) {
+      setRenaming(false)
+      endHeaderAction('rename')
+      return
+    }
+    const sessionId = current.id
+    const projectIdAtStart = projectIdRef.current
+    setComposerError(null)
+    try {
+      const result = await window.placewright.chat.renameSession(sessionId, trimmed)
+      if (selectedRef.current !== sessionId || projectIdRef.current !== projectIdAtStart) {
+        return
+      }
+      if (!result.ok) {
+        setComposerError(result.error)
+        return
+      }
+      const summary = result.value
+      setSessions((previous) => upsertSession(previous, summary))
+      setDetail((previous) =>
+        previous && previous.id === summary.id ? { ...previous, ...summary } : previous
+      )
+      setRenaming(false)
+      showSessionNotice(`Renamed to "${summary.title}".`)
+    } catch (caught) {
+      if (selectedRef.current === sessionId && projectIdRef.current === projectIdAtStart) {
+        setComposerError(errorMessage(caught))
+      }
+    } finally {
+      endHeaderAction('rename')
+    }
+  }
+
+  async function handleTogglePin(): Promise<void> {
+    const current = detailRef.current
+    if (!current || !beginHeaderAction('pin')) {
+      return
+    }
+    const sessionId = current.id
+    const projectIdAtStart = projectIdRef.current
+    const nextPinned = !current.pinned
+    setComposerError(null)
+    try {
+      const result = await window.placewright.chat.setSessionPinned(sessionId, nextPinned)
+      if (selectedRef.current !== sessionId || projectIdRef.current !== projectIdAtStart) {
+        return
+      }
+      if (!result.ok) {
+        setComposerError(result.error)
+        return
+      }
+      const summary = result.value
+      setSessions((previous) => upsertSession(previous, summary))
+      setDetail((previous) =>
+        previous && previous.id === summary.id ? { ...previous, ...summary } : previous
+      )
+      showSessionNotice(summary.pinned ? 'Chat pinned to top.' : 'Chat unpinned.')
+    } catch (caught) {
+      if (selectedRef.current === sessionId && projectIdRef.current === projectIdAtStart) {
+        setComposerError(errorMessage(caught))
+      }
+    } finally {
+      endHeaderAction('pin')
+    }
+  }
+
+  async function handleExportSession(): Promise<void> {
+    const current = detailRef.current
+    if (!current || !beginHeaderAction('export')) {
+      return
+    }
+    const sessionId = current.id
+    const projectIdAtStart = projectIdRef.current
+    setComposerError(null)
+    try {
+      const result = await window.placewright.chat.exportSession(sessionId)
+      if (selectedRef.current !== sessionId || projectIdRef.current !== projectIdAtStart) {
+        return
+      }
+      if (!result.ok) {
+        setComposerError(result.error)
+        return
+      }
+      if (result.value.saved && result.value.path) {
+        showSessionNotice(`Exported to ${result.value.path}`)
+      } else {
+        showSessionNotice('Export cancelled.')
+      }
+    } catch (caught) {
+      if (selectedRef.current === sessionId && projectIdRef.current === projectIdAtStart) {
+        setComposerError(errorMessage(caught))
+      }
+    } finally {
+      endHeaderAction('export')
+    }
+  }
+
+  async function loadPermissionAudit(projectIdToLoad: string): Promise<void> {
+    if (!projectIdToLoad) {
+      return
+    }
+    const requestId = auditRequestRef.current + 1
+    auditRequestRef.current = requestId
+    setAuditLoading(true)
+    setAuditError(null)
+    try {
+      const result = await window.placewright.chat.listPermissionAudit(projectIdToLoad, 100)
+      if (auditRequestRef.current !== requestId || projectIdRef.current !== projectIdToLoad) {
+        return
+      }
+      if (result.ok) {
+        setAuditEntries(result.value)
+      } else {
+        setAuditError(result.error)
+      }
+    } catch (caught) {
+      if (auditRequestRef.current === requestId && projectIdRef.current === projectIdToLoad) {
+        setAuditError(errorMessage(caught))
+      }
+    } finally {
+      if (auditRequestRef.current === requestId && projectIdRef.current === projectIdToLoad) {
+        setAuditLoading(false)
+      }
+    }
+  }
+
+  function handleToggleAudit(): void {
+    if (auditOpen) {
+      setAuditOpen(false)
+      return
+    }
+    setAuditOpen(true)
+    void loadPermissionAudit(projectId)
+  }
+
+  const handleInsertPrompt = useCallback((text: string) => {
+    const sessionId = selectedRef.current
+    const existing = sessionId ? getChatDraft(sessionId) : ''
+    const trimmed = existing.trimEnd()
+    const next = trimmed.length > 0 ? `${trimmed}\n\n${text}` : text
+    draftNonceRef.current += 1
+    setDraftOverride({ text: next, nonce: draftNonceRef.current })
+  }, [])
+
+  function handleInsertGuidance(): void {
+    if (!guidance) {
+      return
+    }
+    const sessionId = selectedRef.current
+    const existing = sessionId ? getChatDraft(sessionId) : ''
+    const next = existing.trim().length > 0 ? `${guidance.trimEnd()}\n\n${existing}` : guidance
+    draftNonceRef.current += 1
+    setDraftOverride({ text: next, nonce: draftNonceRef.current })
+  }
+
+  return {
+    projectId,
+    sessions,
+    sessionsLoaded,
+    selectedSessionId,
+    detail,
+    detailLoading,
+    sending,
+    stopping,
+    creating,
+    sessionAction,
+    pendingPermissionId,
+    composerError,
+    setComposerError,
+    changeAction,
+    changeErrors,
+    draftOverride,
+    restarting,
+    guidance,
+    guidanceLoaded,
+    guidanceOpen,
+    setGuidanceOpen,
+    guidanceError,
+    sessionFilter,
+    setSessionFilter,
+    renaming,
+    setRenaming,
+    renameValue,
+    setRenameValue,
+    headerAction,
+    sessionNotice,
+    configBusyId,
+    permissionModeBusy,
+    auditOpen,
+    setAuditOpen,
+    auditLoading,
+    auditEntries,
+    auditError,
+    timelineRef,
+    stickToBottomRef,
+    headerActionRef,
+    canUseProject,
+    agentReady,
+    canCreateChat,
+    changesLocked,
+    activeProjectLabel,
+    newChatAgentId,
+    newChatAgent,
+    newChatModelId,
+    newChatEffort,
+    activeAgentName,
+    newChatAgentReady,
+    sessionAgent,
+    sessionAgentName,
+    agentOptions,
+    guidanceBadge,
+    robloxMcpMissing,
+    activeReadyMcp,
+    mcpBadgeText,
+    mcpTitle,
+    visibleSessions,
+    usageDisplay,
+    activeQueue,
+    handleTimelineScroll,
+    scrollTimelineToBottom,
+    handleNewChat,
+    handleSelectSession,
+    sendText,
+    handleQueueMessage,
+    handleRemoveQueued,
+    handleCancel,
+    handleRespondPermission,
+    handleChangeAction,
+    handleRestartSession,
+    handleCloseSession,
+    handleDeleteSession,
+    handleEditMessage,
+    handleRetryMessage,
+    handleDismissError,
+    handleConfigChange,
+    handlePermissionModeChange,
+    handleStartRename,
+    handleSubmitRename,
+    handleTogglePin,
+    handleExportSession,
+    loadPermissionAudit,
+    handleToggleAudit,
+    handleInsertPrompt,
+    handleInsertGuidance,
+    confirmDialog
+  }
+}
+
+export type ChatWorkspaceController = ReturnType<typeof useChatWorkspace>

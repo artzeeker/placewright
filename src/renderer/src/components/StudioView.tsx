@@ -7,6 +7,7 @@ import type {
   StudioScreenshotResult
 } from '@shared/contracts'
 import { Icon } from './Icon'
+import { InfoTip } from './InfoTip'
 import { StatusPill, type Tone } from './StatusPill'
 import {
   getStudioCache,
@@ -814,23 +815,9 @@ export function StudioView({ project, onGoProjects }: StudioViewProps): React.JS
     <div className="view studio-view">
       <header className="page-header code-page-header">
         <div>
-          <p className="eyebrow">Studio cockpit</p>
           <h1>Studio</h1>
-          <p className="page-subtitle">
-            Run a Rojo server for the project, connect to Roblox Studio through Studio MCP, start
-            or stop playtests, stream console output, and capture screenshots.
-          </p>
         </div>
         <div className="studio-header__actions">
-          {project ? (
-            <div className="project-context" title={project.path}>
-              <Icon name="folder" size={16} />
-              <div className="project-context__text">
-                <span>{project.name}</span>
-                <code>{project.path}</code>
-              </div>
-            </div>
-          ) : null}
           {project && project.exists ? (
             <button
               type="button"
@@ -840,7 +827,7 @@ export function StudioView({ project, onGoProjects }: StudioViewProps): React.JS
               data-testid="studio-refresh"
             >
               <Icon name="refresh" size={14} />
-              {loading ? 'Refreshing…' : 'Refresh cockpit'}
+              {loading ? 'Refreshing…' : 'Refresh'}
             </button>
           ) : null}
         </div>
@@ -952,11 +939,15 @@ export function StudioView({ project, onGoProjects }: StudioViewProps): React.JS
                     <Icon name="studio" size={20} />
                   </div>
                   <div>
-                    <h2>Studio Place &amp; Scene (Git-tracked)</h2>
-                    <p>
-                      Rojo syncs <code>src/</code> Luau code live; Roblox Studio saves your 3D
-                      scene directly to <code>place/*.rbxlx</code> in Git.
-                    </p>
+                    <h2 className="label-with-tip">
+                      Place &amp; Scene
+                      <InfoTip
+                        text="Rojo syncs src/ Luau code live; Roblox Studio saves your 3D scene directly to place/*.rbxlx tracked in Git."
+                        label="Place sync details"
+                        align="left"
+                      />
+                    </h2>
+                    <p>Git-tracked <code>place/*.rbxlx</code></p>
                   </div>
                 </div>
                 <StatusPill
@@ -1051,7 +1042,7 @@ export function StudioView({ project, onGoProjects }: StudioViewProps): React.JS
                   </div>
                   <div>
                     <h2>Rojo server</h2>
-                    <p>Sync the project into Studio through a local Rojo server</p>
+                    <p>Live Luau sync server</p>
                   </div>
                 </div>
                 {rojo ? (
@@ -1065,22 +1056,12 @@ export function StudioView({ project, onGoProjects }: StudioViewProps): React.JS
                 <>
                   <dl className="detail-grid studio-details">
                     <div>
-                      <dt>Version</dt>
-                      <dd>{rojo.version ?? '—'}</dd>
-                    </div>
-                    <div>
-                      <dt>Project file</dt>
-                      <dd>
-                        <code>{rojo.projectFile ?? '—'}</code>
-                      </dd>
-                    </div>
-                    <div>
                       <dt>Port</dt>
                       <dd>{rojo.port ?? '—'}</dd>
                     </div>
                     <div>
-                      <dt>PID</dt>
-                      <dd>{rojo.pid ?? '—'}</dd>
+                      <dt>Version</dt>
+                      <dd>{rojo.version ?? '—'}</dd>
                     </div>
                     {rojo.url ? (
                       <div className="detail-grid__wide">
@@ -1090,15 +1071,30 @@ export function StudioView({ project, onGoProjects }: StudioViewProps): React.JS
                         </dd>
                       </div>
                     ) : null}
-                    {rojo.launcher ? (
-                      <div className="detail-grid__wide">
-                        <dt>Launcher</dt>
+                  </dl>
+                  <details className="studio-tech-details">
+                    <summary>Technical details</summary>
+                    <dl className="detail-grid studio-details" style={{ marginTop: 8 }}>
+                      <div>
+                        <dt>Project file</dt>
                         <dd>
-                          <code>{rojo.launcher}</code>
+                          <code>{rojo.projectFile ?? '—'}</code>
                         </dd>
                       </div>
-                    ) : null}
-                  </dl>
+                      <div>
+                        <dt>PID</dt>
+                        <dd>{rojo.pid ?? '—'}</dd>
+                      </div>
+                      {rojo.launcher ? (
+                        <div className="detail-grid__wide">
+                          <dt>Launcher</dt>
+                          <dd>
+                            <code>{rojo.launcher}</code>
+                          </dd>
+                        </div>
+                      ) : null}
+                    </dl>
+                  </details>
 
                   {rojoForOtherProject ? (
                     <div className="notice notice--warning" role="status">
@@ -1177,7 +1173,7 @@ export function StudioView({ project, onGoProjects }: StudioViewProps): React.JS
                   </div>
                   <div>
                     <h2>Roblox Studio</h2>
-                    <p>Studio MCP connection, active instances, and playtest controls</p>
+                    <p>MCP connection &amp; playtest controls</p>
                   </div>
                 </div>
                 <StatusPill tone={studioPillTone} dot>
@@ -1228,28 +1224,6 @@ export function StudioView({ project, onGoProjects }: StudioViewProps): React.JS
                   </dd>
                 </div>
                 <div>
-                  <dt>Protocol</dt>
-                  <dd>{status.mcp.protocolVersion ?? '—'}</dd>
-                </div>
-                <div>
-                  <dt>Server</dt>
-                  <dd>
-                    {status.mcp.serverName
-                      ? `${status.mcp.serverName}${
-                          status.mcp.serverVersion ? ` ${status.mcp.serverVersion}` : ''
-                        }`
-                      : '—'}
-                  </dd>
-                </div>
-                <div>
-                  <dt>Tools</dt>
-                  <dd>
-                    {status.mcp.toolCount > 0
-                      ? `${status.mcp.toolCount} available`
-                      : '—'}
-                  </dd>
-                </div>
-                <div className="detail-grid__wide">
                   <dt>Studio process</dt>
                   <dd>
                     {status.studioProcessRunning === true
@@ -1259,19 +1233,42 @@ export function StudioView({ project, onGoProjects }: StudioViewProps): React.JS
                         : 'Unknown'}
                   </dd>
                 </div>
-                <div className="detail-grid__wide">
-                  <dt>Installation</dt>
-                  <dd>
-                    <code>{status.installation.versionDir ?? 'Not found'}</code>
-                  </dd>
-                </div>
-                <div className="detail-grid__wide">
-                  <dt>Studio MCP path</dt>
-                  <dd>
-                    <code>{status.installation.mcpExecutable ?? 'Not found'}</code>
-                  </dd>
-                </div>
               </dl>
+              <details className="studio-tech-details">
+                <summary>Technical details</summary>
+                <dl className="detail-grid studio-details" style={{ marginTop: 8 }}>
+                  <div>
+                    <dt>Protocol</dt>
+                    <dd>{status.mcp.protocolVersion ?? '—'}</dd>
+                  </div>
+                  <div>
+                    <dt>Server</dt>
+                    <dd>
+                      {status.mcp.serverName
+                        ? `${status.mcp.serverName}${
+                            status.mcp.serverVersion ? ` ${status.mcp.serverVersion}` : ''
+                          }`
+                        : '—'}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>Tools</dt>
+                    <dd>{status.mcp.toolCount > 0 ? `${status.mcp.toolCount} available` : '—'}</dd>
+                  </div>
+                  <div className="detail-grid__wide">
+                    <dt>Installation</dt>
+                    <dd>
+                      <code>{status.installation.versionDir ?? 'Not found'}</code>
+                    </dd>
+                  </div>
+                  <div className="detail-grid__wide">
+                    <dt>Studio MCP path</dt>
+                    <dd>
+                      <code>{status.installation.mcpExecutable ?? 'Not found'}</code>
+                    </dd>
+                  </div>
+                </dl>
+              </details>
 
               {activeStudio ? (
                 <div className="studio-instance" data-testid="studio-instance">
@@ -1364,7 +1361,7 @@ export function StudioView({ project, onGoProjects }: StudioViewProps): React.JS
                   </div>
                   <div>
                     <h2>Console</h2>
-                    <p>Output log streamed from the selected Studio instance</p>
+                    <p>Studio output log</p>
                   </div>
                 </div>
                 <div className="studio-card__head-actions">
@@ -1430,7 +1427,7 @@ export function StudioView({ project, onGoProjects }: StudioViewProps): React.JS
                   </div>
                   <div>
                     <h2>Screenshot</h2>
-                    <p>Capture the current Studio viewport with screen_capture</p>
+                    <p>Studio viewport capture</p>
                   </div>
                 </div>
                 <div className="studio-card__head-actions">

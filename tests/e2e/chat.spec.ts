@@ -57,7 +57,7 @@ async function launchApp(userDataDir: string): Promise<{ app: ElectronApplicatio
 }
 
 async function addProject(app: ElectronApplication, page: Page, fixture: Fixture): Promise<void> {
-  await expect(page.getByRole('heading', { name: 'Projects' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Projects', exact: true })).toBeVisible()
   await app.evaluate(
     ({ dialog }, folder) => {
       dialog.showOpenDialog = (async () => ({
@@ -68,14 +68,13 @@ async function addProject(app: ElectronApplication, page: Page, fixture: Fixture
     fixture.projectDir
   )
   await page.getByRole('button', { name: 'Add project' }).click()
-  await expect(
-    page.getByTestId('project-card').filter({ hasText: fixture.projectName })
-  ).toBeVisible()
+  await expect(page.getByTestId('workspace-view')).toBeVisible()
 }
 
 async function configureMockAgent(page: Page, fixture: Fixture): Promise<void> {
-  await page.getByRole('button', { name: 'Agent & Settings' }).click()
-  await expect(page.getByRole('heading', { name: 'Agent & Settings' })).toBeVisible()
+  await page.getByTestId('topbar-settings').click()
+  await page.getByTestId('settings-tab-agents').click()
+  await expect(page.getByRole('heading', { name: 'Settings' })).toBeVisible()
   const input = page.getByLabel('Custom launcher path (optional)')
   await input.fill(fixture.launcher)
   await page.getByRole('button', { name: 'Save' }).click()
@@ -85,8 +84,13 @@ async function configureMockAgent(page: Page, fixture: Fixture): Promise<void> {
 }
 
 async function openChatView(page: Page): Promise<void> {
-  await page.getByRole('button', { name: 'Chat', exact: true }).click()
-  await expect(page.getByRole('heading', { name: 'Chat', exact: true })).toBeVisible()
+  await page.getByTestId('tab-workspace').click()
+  await expect(page.getByTestId('workspace-view')).toBeVisible()
+}
+
+async function reopenFirstProjectFromStarter(page: Page): Promise<void> {
+  await page.getByTestId('project-card').first().getByRole('button', { name: 'Open' }).click()
+  await expect(page.getByTestId('workspace-view')).toBeVisible()
 }
 
 async function createNewChat(page: Page): Promise<void> {
@@ -120,7 +124,7 @@ test('chats with an ACP agent, approves tool permission, and persists the transc
     await configureMockAgent(page, fixture)
     await openChatView(page)
 
-    await expect(page.getByRole('heading', { name: /Start a chat in/ })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Start a chat' })).toBeVisible()
     await createNewChat(page)
 
     const textarea = page.getByLabel('Message DeepSeek Harness')
@@ -143,20 +147,21 @@ test('chats with an ACP agent, approves tool permission, and persists the transc
     ).toBeVisible()
     await expect(textarea).toBeEnabled()
     await expect(page.locator('.chat-panel__sub .pill').first()).toHaveText('Ready')
-    await expect(page.locator('.chat-session__title')).toHaveText('hello agent')
+    await expect(page.locator('.chat-session__title').first()).toContainText('hello agent')
 
-    // Leaving and re-entering Chat should resubscribe cleanly and restore the
+    // Leaving and re-entering Workspace should resubscribe cleanly and restore the
     // live session transcript from the main process.
-    await page.getByRole('button', { name: /^Projects/ }).click()
-    await expect(page.getByRole('heading', { name: 'Projects' })).toBeVisible()
-    await page.getByRole('button', { name: 'Chat', exact: true }).click()
+    await page.getByTestId('project-switcher').click()
+    await page.getByTestId('switch-to-starter').click()
+    await expect(page.getByTestId('starter-view')).toBeVisible()
+    await reopenFirstProjectFromStarter(page)
     await expect(page.getByTestId('chat-timeline').getByText('Allowed!')).toBeVisible()
 
     await app.close()
     ;({ app, page } = await launchApp(fixture.userDataDir))
-    await openChatView(page)
+    await reopenFirstProjectFromStarter(page)
 
-    await expect(page.locator('.chat-session__title')).toHaveText('hello agent')
+    await expect(page.locator('.chat-session__title').first()).toContainText('hello agent')
     const persistedTimeline = page.getByTestId('chat-timeline')
     await expect(persistedTimeline.getByText('hello agent')).toBeVisible()
     await expect(persistedTimeline.getByText('Run test command').first()).toBeVisible()
@@ -250,8 +255,9 @@ test('selects omp as the active agent, authenticates it, and uses it for new cha
     ;({ app, page } = await launchApp(fixture.userDataDir))
     await addProject(app, page, fixture)
 
-    await page.getByRole('button', { name: 'Agent & Settings' }).click()
-    await expect(page.getByRole('heading', { name: 'Agent & Settings' })).toBeVisible()
+    await page.getByTestId('topbar-settings').click()
+    await page.getByTestId('settings-tab-agents').click()
+    await expect(page.getByRole('heading', { name: 'Settings' })).toBeVisible()
     const ompChoice = page.getByTestId('agent-choice-omp')
     await expect(ompChoice).toBeVisible()
     await ompChoice.getByRole('radio').check()
@@ -288,11 +294,11 @@ test('selects omp as the active agent, authenticates it, and uses it for new cha
     await timeline.getByRole('button', { name: 'Allow once' }).click()
     await expect(timeline.getByText('Allowed!')).toBeVisible({ timeout: 20_000 })
     await expect(textarea).toBeEnabled()
-    await expect(page.locator('.agent-card__name')).toHaveText('omp')
+    await expect(page.getByRole('combobox', { name: 'Agent for new chats' })).toHaveValue('omp')
 
     await app.close()
     ;({ app, page } = await launchApp(fixture.userDataDir))
-    await openChatView(page)
+    await reopenFirstProjectFromStarter(page)
     await expect(page.getByRole('combobox', { name: 'Agent for new chats' })).toHaveValue(
       'omp'
     )
@@ -323,7 +329,7 @@ test('opens AGENTS.md in the Code view from Chat guidance', async () => {
     await expect(guidance).toContainText('Use Luau.')
     await guidance.getByRole('button', { name: 'Edit in Code', exact: true }).click()
 
-    await expect(page.getByRole('heading', { name: 'Code', exact: true })).toBeVisible()
+    await expect(page.getByTestId('workspace-view')).toBeVisible()
     await expect(page.locator('.editor-filebar')).toContainText('AGENTS.md')
     const monaco = page.locator('.monaco-editor').first()
     await expect(monaco).toBeVisible({ timeout: 15_000 })
@@ -331,18 +337,16 @@ test('opens AGENTS.md in the Code view from Chat guidance', async () => {
       timeout: 10_000
     })
 
-    // The cross-view request is one-shot and open tabs survive view switches.
+    // The cross-view request is one-shot and open tabs survive tab switches.
     const tree = page.getByLabel('Project files').getByRole('tree', { name: 'Files' })
     await tree.locator('.file-row[title="notes.luau"]').click()
     await expect(page.locator('.editor-filebar')).toContainText('notes.luau')
-    await page.getByRole('button', { name: 'Chat', exact: true }).click()
-    await expect(page.getByRole('heading', { name: 'Chat', exact: true })).toBeVisible()
-    await page.getByRole('button', { name: 'Code', exact: true }).click()
-    await expect(page.getByRole('heading', { name: 'Code', exact: true })).toBeVisible()
+    await page.getByTestId('tab-studio').click()
+    await page.getByTestId('tab-workspace').click()
     await expect(page.locator('.editor-filebar')).toContainText('notes.luau')
 
     // Requesting the same path again still opens it cleanly.
-    await page.getByRole('button', { name: 'Chat', exact: true }).click()
+    await page.getByTestId('center-tab-chat').click()
     await page.getByRole('button', { name: 'Guidance', exact: true }).click()
     const reopenedGuidance = page.getByLabel('Project guidance')
     await expect(reopenedGuidance).toContainText('Use Luau.')

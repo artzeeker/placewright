@@ -166,6 +166,9 @@ describe('SettingsService', () => {
       editorFontSize: 15,
       startupView: 'chat'
     })
+    expect(service.setAppPreferences({ startupView: 'workspace' }).startupView).toBe('workspace')
+    const reloadedStartup = new SettingsService(new SettingsRepository(database.connection))
+    expect(reloadedStartup.getSettings().startupView).toBe('workspace')
     expect(() =>
       service.setAppPreferences({ editorFontSize: 9 })
     ).toThrow(/between 11 and 20/i)

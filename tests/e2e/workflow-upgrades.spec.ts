@@ -135,15 +135,17 @@ process.exit(1)
     })
 
     // 2. Configure mock ACP agent so AI Draft / AI Commit work.
-    await page.getByRole('button', { name: 'Agent & Settings' }).click()
+    await page.getByTestId('topbar-settings').click()
+    await page.getByTestId('settings-tab-agents').click()
     await page.getByLabel('Custom launcher path (optional)').fill(agentLauncher)
     await page.getByRole('button', { name: 'Save' }).click()
     await expect(
       page.getByTestId('active-agent-details').getByText('1.2.3', { exact: true })
     ).toBeVisible({ timeout: 15_000 })
 
-    // 3. Test AI Commit in GitView.
-    await page.getByRole('button', { name: 'Git', exact: true }).click()
+    // 3. Test AI Commit in Workspace -> Git right pane.
+    await page.getByTestId('tab-workspace').click()
+    await page.getByTestId('right-tab-git').click()
     const aiCommitBtn = page.getByTestId('git-ai-commit')
     await expect(aiCommitBtn).toBeEnabled({ timeout: 15_000 })
     await aiCommitBtn.click()
@@ -156,7 +158,7 @@ process.exit(1)
     await expect(page.getByText('AI commit created')).toBeVisible({ timeout: 15_000 })
 
     // 4. Verify tracked place file card in StudioView (no syncback toggle/button).
-    await page.getByRole('button', { name: 'Studio', exact: true }).click()
+    await page.getByTestId('tab-studio').click()
     await expect(page.getByTestId('studio-scene-card')).toBeVisible({ timeout: 15_000 })
     await expect(page.getByTestId('studio-scene-card')).toContainText('Tracked in Git', {
       timeout: 15_000

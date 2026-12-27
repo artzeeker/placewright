@@ -236,6 +236,7 @@ export function isUiDensity(value: unknown): value is UiDensity {
 
 export const STARTUP_VIEWS = [
   'projects',
+  'workspace',
   'chat',
   'code',
   'assets',

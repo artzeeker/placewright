@@ -99,7 +99,7 @@ async function addProject(
   page: Page,
   fixture: Fixture
 ): Promise<void> {
-  await expect(page.getByRole('heading', { name: 'Projects' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Projects', exact: true })).toBeVisible()
   await app.evaluate(
     ({ dialog }, folder) => {
       dialog.showOpenDialog = (async () => ({
@@ -110,18 +110,19 @@ async function addProject(
     fixture.projectDir
   )
   await page.getByRole('button', { name: 'Add project' }).click()
-  await expect(
-    page.getByTestId('project-card').filter({ hasText: fixture.projectName })
-  ).toBeVisible()
+  await expect(page.getByTestId('workspace-view')).toBeVisible()
 }
 
 async function openCodeView(page: Page): Promise<void> {
-  await page.getByRole('button', { name: 'Code', exact: true }).click()
-  await expect(page.getByRole('heading', { name: 'Code', exact: true })).toBeVisible()
+  await page.getByTestId('tab-workspace').click()
+  await page.getByTestId('right-tab-explorer').click()
+  await page.getByTestId('center-tab-editor').click()
+  await expect(page.getByTestId('workspace-view')).toBeVisible()
 }
 
 async function configureMockAgent(page: Page, fixture: Fixture): Promise<void> {
-  await page.getByRole('button', { name: 'Agent & Settings' }).click()
+  await page.getByTestId('topbar-settings').click()
+  await page.getByTestId('settings-tab-agents').click()
   await page.getByLabel('Custom launcher path (optional)').fill(fixture.launcher)
   await page.getByRole('button', { name: 'Save' }).click()
   await expect(
@@ -205,19 +206,19 @@ test('explores files, edits Luau in Monaco, saves, and guards unsaved navigation
     await page.keyboard.type('-- unsaved local edit')
     await expect(page.getByText('Unsaved changes', { exact: true })).toBeVisible()
 
-    const projectsNav = page.getByRole('button', { name: 'Projects' })
-    await projectsNav.click()
+    const leaveBtn = page.getByTestId('tab-studio')
+    await leaveBtn.click()
     const guardDialog = page.getByTestId('confirm-dialog')
     await expect(guardDialog).toBeVisible()
     await expect(guardDialog).toHaveAttribute('role', 'alertdialog')
     await expect(guardDialog).toContainText('unsaved changes')
     await guardDialog.getByTestId('confirm-dialog-cancel').click()
     await expect(guardDialog).toHaveCount(0)
-    await expect(page.getByRole('heading', { name: 'Code', exact: true })).toBeVisible()
+    await expect(page.getByTestId('workspace-view')).toBeVisible()
     await expect(page.getByText('Unsaved changes', { exact: true })).toBeVisible()
 
-    await clickAndAcceptDialog(page, projectsNav, 'unsaved changes')
-    await expect(page.getByRole('heading', { name: 'Projects' })).toBeVisible()
+    await clickAndAcceptDialog(page, leaveBtn, 'unsaved changes')
+    await expect(page.getByRole('heading', { name: 'Studio', exact: true })).toBeVisible()
     expect(readFileSync(fixture.initPath, 'utf8')).toBe(savedContent)
 
     await openCodeView(page)
@@ -288,8 +289,7 @@ test('reviews agent changes side by side and accepts or reverts from the Review 
     await addProject(app, page, fixture)
     await configureMockAgent(page, fixture)
 
-    await page.getByRole('button', { name: 'Chat', exact: true }).click()
-    await expect(page.getByRole('heading', { name: 'Chat', exact: true })).toBeVisible()
+    await page.getByTestId('tab-workspace').click()
     await page.getByRole('button', { name: 'New chat' }).first().click()
     const textarea = page.getByLabel('Message DeepSeek Harness')
     await expect(textarea).toBeEnabled()
@@ -303,7 +303,7 @@ test('reviews agent changes side by side and accepts or reverts from the Review 
     })
 
     await openCodeView(page)
-    await page.getByRole('tab', { name: 'Review' }).click()
+    await page.getByTestId('center-tab-diff').click()
     const reviewPanel = page.getByTestId('review-panel')
     await expect(reviewPanel).toBeVisible()
     await expect(page.getByTestId('review-empty')).toHaveCount(0, { timeout: 15_000 })

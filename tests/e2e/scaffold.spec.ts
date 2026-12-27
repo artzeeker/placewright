@@ -151,7 +151,7 @@ test('scaffolds a Rojo project through the wizard with toolchain install, Git, a
 
   try {
     ;({ app, page } = await launchApp(fixture))
-    await expect(page.getByRole('heading', { name: 'Projects' })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Projects', exact: true })).toBeVisible()
     await page.getByRole('button', { name: 'New project' }).first().click()
 
     const dialog = page.getByRole('dialog')
@@ -255,12 +255,19 @@ test('scaffolds a Rojo project through the wizard with toolchain install, Git, a
     await dialog.getByRole('button', { name: 'Done' }).click()
     await expect(dialog).toHaveCount(0)
 
+    // Creating a project opens it immediately in Workspace.
+    await expect(page.getByTestId('workspace-view')).toBeVisible()
+    await expect(page.getByTestId('project-switcher')).toContainText(fixture.projectName)
+
+    // Return to Starter via the unobtrusive project switcher.
+    await page.getByTestId('project-switcher').click()
+    await page.getByTestId('switch-to-starter').click()
     const projectCard = page
       .getByTestId('project-card')
       .filter({ hasText: fixture.projectName })
     await expect(projectCard).toBeVisible()
-    await expect(projectCard).toContainText('Active')
-    await expect(projectCard).toContainText('Git repository')
+    await expect(projectCard).toContainText('Last opened')
+    await expect(projectCard).toContainText('Git')
 
     // Re-running the wizard against the same target must not overwrite files.
     const projectJsonBefore = readFileSync(

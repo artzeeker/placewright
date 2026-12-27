@@ -163,7 +163,7 @@ test('checks the project environment, opens the checklist, runs setup, and block
 
   try {
     ;({ app, page } = await launchApp(fixture))
-    await expect(page.getByRole('heading', { name: 'Projects' })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Projects', exact: true })).toBeVisible()
     await app.evaluate(
       ({ dialog }, folder) => {
         dialog.showOpenDialog = (async () => ({
@@ -174,9 +174,7 @@ test('checks the project environment, opens the checklist, runs setup, and block
       fixture.projectDir
     )
     await page.getByRole('button', { name: 'Add project' }).click()
-    await expect(
-      page.getByTestId('project-card').filter({ hasText: fixture.projectName })
-    ).toBeVisible()
+    await expect(page.getByTestId('workspace-view')).toBeVisible()
 
     // The top bar exposes the environment checklist once an active project exists.
     const environmentButton = page.getByTestId('topbar-environment')
@@ -206,8 +204,8 @@ test('checks the project environment, opens the checklist, runs setup, and block
     await expect(dialog).toHaveCount(0)
 
     // Code formatting is blocked in the UI because StyLua is broken.
-    await page.getByRole('button', { name: 'Code', exact: true }).click()
-    await expect(page.getByRole('heading', { name: 'Code', exact: true })).toBeVisible()
+    await page.getByTestId('tab-workspace').click()
+    await expect(page.getByTestId('workspace-view')).toBeVisible()
     const tree = page.getByRole('tree', { name: 'Files' })
     await expect(tree).toBeVisible({ timeout: 15_000 })
     await tree.locator('.file-row[title="src/init.luau"]').click()

@@ -9,6 +9,7 @@ import {
   type ScaffoldToolsSelection
 } from '@shared/contracts'
 import { Icon } from './Icon'
+import { InfoTip } from './InfoTip'
 import { StatusPill } from './StatusPill'
 
 interface ScaffoldWizardProps {
@@ -390,11 +391,8 @@ export function ScaffoldWizard({ onClose, onCreated }: ScaffoldWizardProps) {
                 />
               </div>
               <div>
-                <p className="eyebrow">Scaffold complete</p>
                 <h2 id={modalTitleId}>Project created</h2>
-                <p className="wizard__subtitle">
-                  The starter files and manifest are ready in the new project folder.
-                </p>
+                <p className="wizard__subtitle">Starter files are ready.</p>
               </div>
               <button
                 type="button"
@@ -511,11 +509,14 @@ export function ScaffoldWizard({ onClose, onCreated }: ScaffoldWizardProps) {
                 <Icon name="folderPlus" size={21} />
               </div>
               <div>
-                <p className="eyebrow">Scaffold wizard</p>
                 <h2 id={modalTitleId}>New project</h2>
-                <p className="wizard__subtitle">
-                  Create a Rojo-ready Luau project with a pinned Rokit toolchain and a
-                  versioned .rbxsetup.json manifest.
+                <p className="wizard__subtitle label-with-tip">
+                  Rojo + Luau starter with pinned Rokit tools
+                  <InfoTip
+                    text="Creates a Rojo-ready Luau project with shared, server, and client scripts, rokit.toml, Wally manifest, and .rbxsetup.json."
+                    label="Project template details"
+                    align="left"
+                  />
                 </p>
               </div>
               <button
@@ -556,11 +557,7 @@ export function ScaffoldWizard({ onClose, onCreated }: ScaffoldWizardProps) {
                     <p className="field-error" role="alert">
                       {nameError}
                     </p>
-                  ) : (
-                    <p className="field-hint">
-                      Spaces and Unicode are supported. The name becomes the new project folder.
-                    </p>
-                  )}
+                  ) : null}
                 </div>
 
                 <div className="wizard-field">
@@ -608,10 +605,7 @@ export function ScaffoldWizard({ onClose, onCreated }: ScaffoldWizardProps) {
                   </div>
                   <div className="wizard-template__body">
                     <h4>Luau + Rojo starter</h4>
-                    <p>
-                      Rojo place with shared, server, and client scripts, Wally manifest, and
-                      .rbxsetup.json. Template version 1.
-                    </p>
+                    <p>Rojo place with src/, Wally, and .rbxsetup.json.</p>
                   </div>
                   <StatusPill tone="accent">Selected</StatusPill>
                 </div>
@@ -744,10 +738,7 @@ export function ScaffoldWizard({ onClose, onCreated }: ScaffoldWizardProps) {
                     />
                     <span>
                       <strong>Initialize a local Git repository</strong>
-                      <span>
-                        Runs git init in the new project. No commit is created and no remote is
-                        added.
-                      </span>
+                      <span>Runs git init (no commit or remote added).</span>
                     </span>
                   </label>
                   <label
@@ -762,13 +753,15 @@ export function ScaffoldWizard({ onClose, onCreated }: ScaffoldWizardProps) {
                       disabled={busy || toolchainCheckboxDisabled}
                     />
                     <span>
-                      <strong>Install pinned tools with Rokit now</strong>
-                      <span>
-                        Runs rokit install in the new project, then verifies the pinned tools
-                        and starter with rojo build. Tools are downloaded into your Rokit cache;
-                        if Rokit needs first-time tool approval, you will get the exact command
-                        to run.
-                      </span>
+                      <strong className="label-with-tip">
+                        Install pinned tools with Rokit now
+                        <InfoTip
+                          text="Runs rokit install and verifies the starter with rojo build. Downloads tools into your Rokit cache."
+                          label="Rokit installation details"
+                          align="left"
+                        />
+                      </strong>
+                      <span>Runs rokit install &amp; rojo build check.</span>
                     </span>
                   </label>
                 </div>

@@ -356,7 +356,7 @@ export function ReviewPanel({
       <div className="review-panel__head">
         <div>
           <h2>Agent changes</h2>
-          <p>Review each turn side by side, then accept or revert individual files or the turn.</p>
+          <p>Accept or revert per-turn diffs.</p>
         </div>
         <button
           type="button"
@@ -399,11 +399,8 @@ export function ReviewPanel({
           <div className="chat-empty__glyph" aria-hidden="true">
             <Icon name="columns" size={26} />
           </div>
-          <h3>No agent changes to review yet</h3>
-          <p>
-            Ask an agent in Chat to edit files. Each turn&apos;s changes appear here with a
-            side-by-side before/after diff you can accept or revert.
-          </p>
+          <h3>No agent changes yet</h3>
+          <p>Edits from Chat appear here for side-by-side review.</p>
           <button type="button" className="btn btn--primary" onClick={onGoChat}>
             <Icon name="message" size={16} />
             Open Chat

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Project, StudioCockpitStatus } from '@shared/contracts'
 import { Icon, type IconName } from './Icon'
-import type { View } from './Sidebar'
+import type { AppView } from './TopTabBar'
 import {
   getStudioCache,
   patchStudioCache,
@@ -15,10 +15,11 @@ interface CommandPaletteProps {
   activeProject: Project | null
   projects: Project[]
   onClose: () => void
-  onNavigate: (view: View) => void
+  onNavigate: (view: AppView) => void
   onNewProject: () => void
   onAddProject: () => void
-  onToggleSidebar: () => void
+  onToggleChatPane: () => void
+  onToggleRightPane: () => void
   onRefreshStudio: () => void
   onSelectProject: (project: Project) => void
 }
@@ -50,7 +51,8 @@ export function CommandPalette({
   onNavigate,
   onNewProject,
   onAddProject,
-  onToggleSidebar,
+  onToggleChatPane,
+  onToggleRightPane,
   onRefreshStudio,
   onSelectProject
 }: CommandPaletteProps): React.JSX.Element {
@@ -192,69 +194,53 @@ export function CommandPalette({
   }
 
   const commands: PaletteCommand[] = [
-    {
-      id: 'nav-projects',
-      group: 'Navigate',
-      title: 'Projects',
-      keywords: 'projects home workspace open folder',
-      icon: 'folder',
-      run: () => onNavigate('projects')
-    },
-    {
-      id: 'nav-chat',
-      group: 'Navigate',
-      title: 'Chat',
-      keywords: 'chat agent conversation message',
-      icon: 'message',
-      run: () => onNavigate('chat')
-    },
-    {
-      id: 'nav-assets',
-      group: 'Navigate',
-      title: 'Assets (3D Forge)',
-      keywords: 'assets 3d model procedural generate glb roblox mesh viewport lod budget upload',
-      icon: 'cube',
-      run: () => onNavigate('assets')
-    },
-    {
-      id: 'nav-code',
-      group: 'Navigate',
-      title: 'Code',
-      keywords: 'code editor files source',
-      icon: 'code',
-      run: () => onNavigate('code')
-    },
-    {
-      id: 'nav-git',
-      group: 'Navigate',
-      title: 'Git',
-      keywords: 'git source control commits branches',
-      icon: 'git',
-      run: () => onNavigate('git')
-    },
-    {
-      id: 'nav-studio',
-      group: 'Navigate',
-      title: 'Studio',
-      keywords: 'studio roblox cockpit playtest rojo',
-      icon: 'studio',
-      run: () => onNavigate('studio')
-    },
+    ...(activeProject
+      ? [
+          {
+            id: 'nav-workspace',
+            group: 'Navigate',
+            title: 'Workspace (Chat, Code & Git)',
+            keywords: 'workspace chat code git editor diff explorer',
+            icon: 'code' as IconName,
+            hint: 'Ctrl 1',
+            run: () => onNavigate('workspace')
+          },
+          {
+            id: 'nav-assets',
+            group: 'Navigate',
+            title: 'Assets (3D Forge)',
+            keywords: 'assets 3d model procedural generate glb roblox mesh viewport lod budget upload',
+            icon: 'cube' as IconName,
+            hint: 'Ctrl 2',
+            run: () => onNavigate('assets')
+          },
+          {
+            id: 'nav-studio',
+            group: 'Navigate',
+            title: 'Studio',
+            keywords: 'studio roblox cockpit playtest rojo',
+            icon: 'studio' as IconName,
+            hint: 'Ctrl 3',
+            run: () => onNavigate('studio')
+          }
+        ]
+      : []),
     {
       id: 'nav-settings',
       group: 'Navigate',
-      title: 'Agent & Settings',
-      keywords: 'agent settings preferences configuration acp override',
-      icon: 'cpu',
+      title: 'Settings',
+      keywords: 'settings preferences agent acp mcp updates configuration',
+      icon: 'settings',
+      hint: 'Ctrl ,',
       run: () => onNavigate('settings')
     },
     {
-      id: 'nav-app-settings',
+      id: 'nav-starter',
       group: 'Navigate',
-      title: 'App Settings',
-      keywords: 'app settings preferences density font startup permission default updates',
-      icon: 'settings',
-      run: () => onNavigate('app-settings')
+      title: 'Projects (Starter)',
+      keywords: 'projects starter home switch open folder',
+      icon: 'folder',
+      run: () => onNavigate('starter')
     },
     {
       id: 'workspace-new-project',
@@ -272,15 +258,27 @@ export function CommandPalette({
       icon: 'folderPlus',
       run: onAddProject
     },
-    {
-      id: 'workspace-toggle-sidebar',
-      group: 'Workspace',
-      title: 'Toggle sidebar',
-      keywords: 'toggle sidebar collapse expand panel layout',
-      icon: 'panelLeft',
-      hint: 'Ctrl B',
-      run: onToggleSidebar
-    },
+    ...(activeProject
+      ? [
+          {
+            id: 'workspace-toggle-chat',
+            group: 'Workspace',
+            title: 'Toggle Sessions pane',
+            keywords: 'toggle chat sessions history sidebar pane left panel collapse expand',
+            icon: 'panelLeft' as IconName,
+            run: onToggleChatPane
+          },
+          {
+            id: 'workspace-toggle-right',
+            group: 'Workspace',
+            title: 'Toggle Explorer / Git pane',
+            keywords: 'toggle explorer git pane right panel collapse expand',
+            icon: 'panelRight' as IconName,
+            hint: 'Ctrl B',
+            run: onToggleRightPane
+          }
+        ]
+      : []),
     {
       id: 'workspace-refresh-studio',
       group: 'Workspace',

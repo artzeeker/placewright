@@ -93,7 +93,7 @@ async function addProject(
   page: Page,
   fixture: Fixture
 ): Promise<void> {
-  await expect(page.getByRole('heading', { name: 'Projects' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Projects', exact: true })).toBeVisible()
   await app.evaluate(
     ({ dialog }, folder) => {
       dialog.showOpenDialog = (async () => ({
@@ -104,14 +104,13 @@ async function addProject(
     fixture.projectDir
   )
   await page.getByRole('button', { name: 'Add project' }).click()
-  await expect(
-    page.getByTestId('project-card').filter({ hasText: fixture.projectName })
-  ).toBeVisible()
+  await expect(page.getByTestId('workspace-view')).toBeVisible()
 }
 
 async function openGitView(page: Page): Promise<void> {
-  await page.getByRole('button', { name: 'Git', exact: true }).click()
-  await expect(page.getByRole('heading', { name: 'Git', exact: true })).toBeVisible()
+  await page.getByTestId('tab-workspace').click()
+  await page.getByTestId('right-tab-git').click()
+  await expect(page.getByTestId('workspace-view')).toBeVisible()
 }
 
 async function clickAndAcceptDialog(
@@ -141,7 +140,7 @@ test('initializes, stages, commits, inspects history graph, and manages branches
 
     const notRepo = page.getByTestId('git-not-repo')
     await expect(notRepo).toBeVisible({ timeout: 20_000 })
-    await expect(notRepo).toContainText("isn't a Git repository yet")
+    await expect(notRepo).toContainText('Not a Git repository')
     await notRepo.getByRole('button', { name: 'Initialize repository' }).click()
     await expect(page.getByTestId('git-toolbar')).toBeVisible({ timeout: 20_000 })
     rawGit(fixture.projectDir, ['config', 'user.name', 'Test User'])
@@ -154,11 +153,17 @@ test('initializes, stages, commits, inspects history graph, and manages branches
     await expect(page.getByTestId('git-file-unstaged-README.md')).toBeVisible()
     await expect(page.getByTestId('git-file-unstaged-src/init.luau')).toBeVisible()
 
-    // Opening a changed file in Code from Git wires through the shell.
+    // Previewing a file diff opens inside the center pane.
+    await page
+      .getByTestId('git-file-unstaged-README.md')
+      .getByRole('button', { name: 'Show diff for README.md' })
+      .click()
+    await expect(page.getByTestId('git-diff-preview')).toBeVisible({ timeout: 15_000 })
+    await expect(page.getByTestId('git-diff-preview')).toContainText('README.md')
+
+    // Opening a changed file in Editor from Git switches center pane to Editor.
     await page.getByRole('button', { name: 'Open in Code: README.md' }).click()
-    await expect(page.getByRole('heading', { name: 'Code', exact: true })).toBeVisible()
     await expect(page.locator('.editor-filebar')).toContainText('README.md')
-    await openGitView(page)
     await expect(page.getByTestId('git-toolbar')).toBeVisible({ timeout: 20_000 })
 
     // Stage all and create the first commit.
@@ -166,17 +171,18 @@ test('initializes, stages, commits, inspects history graph, and manages branches
     await expect(page.getByTestId('git-file-staged-README.md')).toBeVisible({
       timeout: 15_000
     })
-    await page.getByLabel('Commit message').fill('Initial commit')
+    await page.getByLabel('Commit', { exact: true }).fill('Initial commit')
     await page.getByRole('button', { name: 'Commit staged changes' }).click()
     await expect(page.getByText('Working tree clean')).toBeVisible({ timeout: 20_000 })
     expect(rawGit(fixture.projectDir, ['log', '-1', '--format=%s']).trim()).toBe(
       'Initial commit'
     )
 
-    // History shows the commit graph and patch details.
+    // History shows the commit graph and clicking opens patch details in center pane.
     await page.getByRole('tab', { name: 'History' }).click()
     const commitRows = page.getByTestId('commit-row')
     await expect(commitRows.first()).toContainText('Initial commit', { timeout: 15_000 })
+    await commitRows.first().click()
     await expect(page.getByTestId('commit-detail')).toContainText('Initial commit')
     await expect(page.getByTestId('commit-patch')).toContainText('README.md')
     await expect(page.locator('.commit-graph').first()).toBeVisible()
@@ -191,11 +197,12 @@ test('initializes, stages, commits, inspects history graph, and manages branches
     await expect(page.getByTestId('branch-row-feature/demo')).toBeVisible()
 
     writeFileSync(path.join(fixture.projectDir, 'feature.txt'), 'feature work\n')
+    await page.getByRole('tab', { name: /Changes/ }).click()
     await page.getByRole('button', { name: 'Refresh Git' }).click()
     await expect(page.getByTestId('git-file-unstaged-feature.txt')).toBeVisible({
       timeout: 15_000
     })
-    await page.getByLabel('Commit message').fill('Feature work')
+    await page.getByLabel('Commit', { exact: true }).fill('Feature work')
     await page.getByTestId('git-file-unstaged-feature.txt').getByRole('button', {
       name: 'Stage feature.txt'
     }).click()
@@ -257,12 +264,13 @@ test('initializes, stages, commits, inspects history graph, and manages branches
     await expect(page.getByTestId('commit-detail')).toContainText('Initial commit')
     await expect(page.getByTestId('commit-patch')).toContainText('README.md')
 
-    // Initializing Git in the Git view refreshes the Projects view badge.
-    await page.getByRole('button', { name: 'Projects' }).click()
-    await expect(page.getByRole('heading', { name: 'Projects' })).toBeVisible()
+    // Initializing Git in the Git pane updates the Starter card badge.
+    await page.getByTestId('project-switcher').click()
+    await page.getByTestId('switch-to-starter').click()
+    await expect(page.getByRole('heading', { name: 'Projects', exact: true })).toBeVisible()
     const projectCard = page.getByTestId('project-card').filter({ hasText: fixture.projectName })
     await expect(projectCard).toBeVisible()
-    await expect(projectCard).toContainText('Git repository')
+    await expect(projectCard).toContainText('Git')
   } finally {
     if (app) {
       await app.close().catch(() => undefined)
@@ -306,7 +314,7 @@ test('adds a remote, pushes, fetches, pulls fast-forward, and removes a remote w
     await expect(page.getByRole('button', { name: 'Push', exact: true })).toBeEnabled({
       timeout: 25_000
     })
-    await expect(page.getByTestId('git-toolbar')).toContainText('origin/main', {
+    await expect(page.getByRole('button', { name: 'Pull', exact: true })).toBeEnabled({
       timeout: 15_000
     })
     expect(rawGit(barePath, ['rev-parse', '--verify', 'main']).trim()).toMatch(/^[0-9a-f]{40}$/)
@@ -381,15 +389,14 @@ test('surfaces merge conflicts and completes the merge after resolving and stagi
     await addProject(app, page, fixture)
     await openGitView(page)
 
-    await expect(page.getByTestId('git-operation-banner')).toContainText(
-      'Merge in progress',
-      { timeout: 20_000 }
-    )
-    await expect(page.getByTestId('git-conflict-banner')).toContainText('1 conflicted file')
+    await expect(page.getByTestId('git-operation-banner')).toContainText('Merge', {
+      timeout: 20_000
+    })
+    await expect(page.getByTestId('git-conflict-banner')).toContainText('1 conflict')
     const conflictRow = page.getByTestId('git-file-unstaged-shared.txt')
     await expect(conflictRow).toContainText('Conflicted')
     const commitButton = page.getByRole('button', { name: 'Commit staged changes' })
-    await page.getByLabel('Commit message').fill('Resolve merge conflict')
+    await page.getByLabel('Commit', { exact: true }).fill('Resolve merge conflict')
     await expect(commitButton).toBeDisabled()
 
     writeFileSync(path.join(fixture.projectDir, 'shared.txt'), 'resolved version\n')
@@ -511,7 +518,7 @@ process.exit(1)
     await clickAndAcceptDialog(
       page,
       publishForm.getByRole('button', { name: 'Publish to GitHub' }),
-      'Create private GitHub repository "demo-fake"'
+      'Create private repo "demo-fake"'
     )
     const githubRepo = page.getByTestId('github-repo')
     await expect(githubRepo).toBeVisible({ timeout: 30_000 })

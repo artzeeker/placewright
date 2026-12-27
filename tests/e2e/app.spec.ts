@@ -41,8 +41,12 @@ test('registers a project, persists it after relaunch, and exposes agent setting
   try {
     ;({ app, page } = await launchApp(userDataDir))
 
-    await expect(page.getByRole('heading', { name: 'Projects' })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Projects', exact: true })).toBeVisible()
     await expect(page.getByText('No projects yet')).toBeVisible()
+
+    // Confirm Noto Sans Thai is configured on body font stack.
+    const bodyFont = await page.evaluate(() => getComputedStyle(document.body).fontFamily)
+    expect(bodyFont.toLowerCase()).toContain('noto sans thai')
 
     await app.evaluate(
       ({ dialog }, folder) => {
@@ -56,32 +60,41 @@ test('registers a project, persists it after relaunch, and exposes agent setting
 
     await page.getByRole('button', { name: 'Add project' }).click()
 
+    // Adding a project opens it immediately in the unified 3-pane Workspace.
+    await expect(page.getByTestId('workspace-view')).toBeVisible()
+    await expect(page.getByTestId('project-switcher')).toContainText('My Game')
+    await expect(page.getByTestId('chat-sessions-pane')).toBeVisible()
+    await expect(page.getByTestId('center-tab-chat')).toBeVisible()
+    await expect(page.getByTestId('center-tab-chat')).toHaveAttribute('aria-selected', 'true')
+    await expect(page.getByTestId('center-tab-editor')).toBeVisible()
+    await expect(page.getByTestId('center-tab-diff')).toBeVisible()
+    await expect(page.getByTestId('right-tab-explorer')).toBeVisible()
+    await expect(page.getByTestId('right-tab-git')).toBeVisible()
+
+    // Return to Starter via the unobtrusive top-left project switcher.
+    await page.getByTestId('project-switcher').click()
+    await page.getByTestId('switch-to-starter').click()
+    await expect(page.getByTestId('starter-view')).toBeVisible()
+
     const card = page.getByTestId('project-card').filter({ hasText: 'My Game' })
     await expect(card).toBeVisible()
-    await expect(card.getByText('Git repository')).toBeVisible()
-    await expect(card.getByText('Active')).toBeVisible()
-    await expect(page.getByText('Active project')).toBeVisible()
-    await expect(page.getByText(canonicalProjectDir, { exact: true }).first()).toBeVisible()
+    await expect(card.getByText('Git', { exact: true })).toBeVisible()
+    await expect(card.getByText('Last opened')).toBeVisible()
+    await expect(card.getByText(canonicalProjectDir, { exact: true })).toBeVisible()
 
-    await page.getByRole('button', { name: 'Agent & Settings' }).click()
-    await expect(page.getByRole('heading', { name: 'Agent & Settings' })).toBeVisible()
+    // Re-enter the project directly by clicking Open.
+    await card.getByRole('button', { name: 'Open' }).click()
+    await expect(page.getByTestId('workspace-view')).toBeVisible()
+
+    // Unified Settings opens from the subtle gear icon with tabbed sections.
+    await page.getByTestId('topbar-settings').click()
+    await expect(page.getByRole('heading', { name: 'Settings' })).toBeVisible()
+    await expect(page.getByTestId('settings-tab-general')).toBeVisible()
+    await page.getByTestId('settings-tab-agents').click()
     await expect(page.getByRole('heading', { name: 'DeepSeek Harness' })).toBeVisible()
     await expect(page.getByLabel('Custom launcher path (optional)')).toBeVisible()
 
-    const updatesCard = page.getByTestId('updates-card')
-    await expect(updatesCard).toBeVisible()
-    await expect(updatesCard).toContainText('Unavailable')
-    await expect(updatesCard).toContainText(
-      'Automatic updates are only available in installed Placewright builds.'
-    )
-    const autoCheckToggle = page.getByLabel('Automatically check for updates')
-    await expect(autoCheckToggle).toBeChecked()
-    await autoCheckToggle.click({ force: true })
-    await expect(autoCheckToggle).not.toBeChecked()
-    await autoCheckToggle.click({ force: true })
-    await expect(autoCheckToggle).toBeChecked()
-
-    const agentCard = page.locator('.settings-card').first()
+    const agentCard = page.getByTestId('active-agent-details')
     const isReady = (await agentCard.locator('.pill--success').count()) > 0
 
     if (isReady) {
@@ -98,15 +111,28 @@ test('registers a project, persists it after relaunch, and exposes agent setting
       })
     }
 
+    await page.getByTestId('settings-tab-updates').click()
+    const updatesCard = page.getByTestId('updates-card')
+    await expect(updatesCard).toBeVisible()
+    await expect(updatesCard).toContainText('Unavailable')
+    await expect(updatesCard).toContainText(
+      'Automatic updates are only available in installed Placewright builds.'
+    )
+    const autoCheckToggle = page.getByLabel('Automatically check for updates')
+    await expect(autoCheckToggle).toBeChecked()
+    await autoCheckToggle.click({ force: true })
+    await expect(autoCheckToggle).not.toBeChecked()
+    await autoCheckToggle.click({ force: true })
+    await expect(autoCheckToggle).toBeChecked()
+
     await app.close()
     ;({ app, page } = await launchApp(userDataDir))
 
-    await expect(page.getByRole('heading', { name: 'Projects' })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Projects', exact: true })).toBeVisible()
     const persistedCard = page.getByTestId('project-card').filter({ hasText: 'My Game' })
     await expect(persistedCard).toBeVisible()
-    await expect(persistedCard.getByText('Git repository')).toBeVisible()
-    await expect(persistedCard.getByText('Active')).toBeVisible()
-    await expect(page.getByText('Active project')).toBeVisible()
+    await expect(persistedCard.getByText('Git', { exact: true })).toBeVisible()
+    await expect(persistedCard.getByText('Last opened')).toBeVisible()
   } finally {
     if (app) {
       await app.close().catch(() => undefined)
@@ -143,7 +169,7 @@ test('rejects unapproved folder registration, enforces CSP, and blocks external 
 
   try {
     ;({ app, page } = await launchApp(userDataDir))
-    await expect(page.getByRole('heading', { name: 'Projects' })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Projects', exact: true })).toBeVisible()
 
     const registration = await page.evaluate(async () => {
       const api = (

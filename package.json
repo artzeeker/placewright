@@ -1,7 +1,7 @@
 {
   "name": "placewright",
   "productName": "Placewright",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "private": true,
   "description": "AI-native desktop studio for building Roblox games with AI agents installed on your machine.",
   "author": {
@@ -49,6 +49,7 @@
   },
   "dependencies": {
     "@agentclientprotocol/sdk": "^2.16.0",
+    "@fontsource-variable/noto-sans-thai": "^6.0.0",
     "@gltf-transform/core": "^4.5.1",
     "@gltf-transform/functions": "^4.5.1",
     "diff": "^9.0.0",

@@ -92,7 +92,7 @@ async function setupApp(
   page: Page,
   fixture: Fixture
 ): Promise<void> {
-  await expect(page.getByRole('heading', { name: 'Projects' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Projects', exact: true })).toBeVisible()
   await app.evaluate(
     ({ dialog }, folder) => {
       dialog.showOpenDialog = (async () => ({
@@ -103,19 +103,18 @@ async function setupApp(
     fixture.projectDir
   )
   await page.getByRole('button', { name: 'Add project' }).click()
-  await expect(
-    page.getByTestId('project-card').filter({ hasText: fixture.projectName })
-  ).toBeVisible()
+  await expect(page.getByTestId('workspace-view')).toBeVisible()
 
-  await page.getByRole('button', { name: 'Agent & Settings' }).click()
+  await page.getByTestId('topbar-settings').click()
+  await page.getByTestId('settings-tab-agents').click()
   await page.getByLabel('Custom launcher path (optional)').fill(fixture.launcher)
   await page.getByRole('button', { name: 'Save' }).click()
   await expect(
     page.getByTestId('active-agent-details').getByText('1.2.3', { exact: true })
   ).toBeVisible({ timeout: 15_000 })
 
-  await page.getByRole('button', { name: 'Chat', exact: true }).click()
-  await expect(page.getByRole('heading', { name: 'Chat', exact: true })).toBeVisible()
+  await page.getByTestId('tab-workspace').click()
+  await expect(page.getByTestId('workspace-view')).toBeVisible()
   await page.getByRole('button', { name: 'New chat' }).first().click()
   await expect(page.getByLabel('Message DeepSeek Harness')).toBeEnabled()
 }
@@ -231,8 +230,8 @@ test('reviews per-turn changes with diffs, accept/revert actions, and persistenc
     // Relaunch: decisions and diffs are persisted in detached history.
     await app.close()
     ;({ app, page } = await launchApp(fixture.userDataDir))
-    await page.getByRole('button', { name: 'Chat', exact: true }).click()
-    await expect(page.getByRole('heading', { name: 'Chat', exact: true })).toBeVisible()
+    await page.getByTestId('project-card').first().getByRole('button', { name: 'Open' }).click()
+    await expect(page.getByTestId('workspace-view')).toBeVisible()
     await expect(page.getByTestId('chat-timeline').getByText('Files updated.')).toBeVisible()
 
     const persistedChanges = page.getByTestId('changes-part')

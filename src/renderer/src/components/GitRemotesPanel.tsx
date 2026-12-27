@@ -33,10 +33,7 @@ export function GitRemotesPanel({
       <div className="git-panel__head">
         <div>
           <h2>Remotes</h2>
-          <p>
-            Remotes connect this local repository to another location, such as GitHub. Fetch,
-            Pull, and Push use the remote selected in the toolbar.
-          </p>
+          <p>Connected Git remotes.</p>
         </div>
       </div>
 
@@ -44,11 +41,8 @@ export function GitRemotesPanel({
         {remotes.length === 0 ? (
           <div className="git-panel__empty" data-testid="remotes-empty">
             <Icon name="git" size={24} />
-            <h3>No remotes configured</h3>
-            <p>
-              Add a remote below, or publish this repository to GitHub from the GitHub tab when
-              GitHub CLI is signed in.
-            </p>
+            <h3>No remotes</h3>
+            <p>Add a remote below or publish via GitHub tab.</p>
           </div>
         ) : (
           remotes.map((remote) => (
@@ -132,10 +126,7 @@ export function GitRemotesPanel({
             Add remote
           </button>
         </div>
-        <p className="field-hint">
-          Credentials are handled by Git (Credential Manager, SSH, or GitHub CLI). Placewright
-          never stores or displays embedded secret values.
-        </p>
+        <p className="field-hint">Credentials are handled by Git / SSH / gh.</p>
       </form>
     </div>
   )
