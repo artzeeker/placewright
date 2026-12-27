@@ -71,8 +71,41 @@ jobs:
         if: steps.check.outputs.skip != 'true'
         run: npm run build
 
-      - name: Build and publish Windows release
+      - name: Build Windows release artifacts
+        if: steps.check.outputs.skip != 'true'
+        run: npx electron-builder --win --publish never
+
+      - name: Publish GitHub release assets
         if: steps.check.outputs.skip != 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: npx electron-builder --win --publish always
+        shell: pwsh
+        run: |
+          $pkg = Get-Content package.json -Raw | ConvertFrom-Json
+          $ver = $pkg.version
+          $tag = "v$ver"
+          $files = @(
+            "release/Placewright-Setup-$ver-win-x64.exe",
+            "release/Placewright-Setup-$ver-win-x64.exe.blockmap",
+            "release/Placewright-Portable-$ver-win-x64.exe",
+            "release/latest.yml"
+          )
+          foreach ($file in $files) {
+            if (-not (Test-Path -LiteralPath $file)) {
+              Write-Error "Missing expected release artifact: $file"
+              exit 1
+            }
+          }
+          $PSNativeCommandUseErrorActionPreference = $false
+          $ErrorActionPreference = 'Continue'
+          gh release view $tag 1>$null 2>$null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $tag @files --title "Placewright $tag" --generate-notes --latest
+          } else {
+            gh release upload $tag @files --clobber
+          }
+          if ($LASTEXITCODE -ne 0) {
+            Write-Error "Failed to publish release assets for $tag"
+            exit $LASTEXITCODE
+          }
+          exit 0
