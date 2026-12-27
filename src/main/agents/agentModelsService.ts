@@ -4,10 +4,13 @@ import type {
   AgentId,
   AgentModelOption,
   AgentModelsResult,
-  ChatConfigOptionView
+  ChatConfigOptionView,
+  DirectApiProviderId
 } from '@shared/contracts'
+import { AGENT_IDS } from '@shared/contracts'
 import { AcpClient } from '../acp/acpClient'
 import { pickAutoAuthenticateMethod, type AgentService } from './agentService'
+import { DIRECT_API_PROVIDER_PRESETS, discoverDirectApiModels } from './directApiModels'
 import type { Logger } from '../logging/logger'
 import type { ProcessSupervisor } from '../process/processSupervisor'
 import type { SettingsService } from '../settings/settingsService'
@@ -200,7 +203,7 @@ export function extractModelsFromSessionResponse(
 }
 
 export async function applyDesiredModelToAcpSession(
-  client: AcpClient,
+  client: Pick<AcpClient, 'setConfigOption'>,
   sessionId: string,
   configOptions: readonly (SessionConfigOption | ChatConfigOptionView)[] | null | undefined,
   desiredModelId: string | null | undefined,
@@ -238,7 +241,7 @@ export async function applyDesiredModelToAcpSession(
 }
 
 export async function applyDesiredEffortToAcpSession(
-  client: AcpClient,
+  client: Pick<AcpClient, 'setConfigOption'>,
   sessionId: string,
   configOptions: readonly (SessionConfigOption | ChatConfigOptionView)[] | null | undefined,
   desiredEffort: string | null | undefined,
@@ -290,6 +293,12 @@ export interface AgentModelsServiceOptions {
   logger: Logger
   defaultCwd: string
   appVersion?: string
+  getDirectApiAuth?: () => {
+    provider: DirectApiProviderId
+    apiKey: string
+    baseUrl: string
+    customModel: string
+  } | null
 }
 
 export class AgentModelsService {
@@ -344,6 +353,46 @@ export class AgentModelsService {
     cwd: string
   ): Promise<AgentModelsResult> {
     const checkedAt = new Date().toISOString()
+    if (agentId === AGENT_IDS.directApi) {
+      const auth = this.options.getDirectApiAuth?.()
+      if (!auth) {
+        return {
+          agentId,
+          configOptionId: null,
+          currentModelId: null,
+          models: [],
+          supported: false,
+          effortConfigOptionId: null,
+          effortOptionName: null,
+          currentEffort: null,
+          effortOptions: [],
+          effortSupported: false,
+          checkedAt,
+          error: 'Built-in API Agent is not configured yet.'
+        }
+      }
+      const preset = DIRECT_API_PROVIDER_PRESETS[auth.provider]
+      const discovered = await discoverDirectApiModels(
+        auth.provider,
+        auth.apiKey,
+        auth.baseUrl,
+        auth.customModel
+      )
+      return {
+        agentId,
+        configOptionId: 'model',
+        currentModelId: discovered.defaultModel,
+        models: discovered.models,
+        supported: discovered.models.length > 0,
+        effortConfigOptionId: 'reasoning_effort',
+        effortOptionName: 'Reasoning effort',
+        currentEffort: 'high',
+        effortOptions: preset.effortOptions,
+        effortSupported: preset.effortOptions.length > 0,
+        checkedAt,
+        error: null
+      }
+    }
     let provider
     try {
       provider = this.options.agentService.getProvider(agentId)

@@ -1,5 +1,7 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type {
+  GitHubAuthStatus,
+  GitHubDeviceFlowStart,
   GitHubPublishInput,
   GitHubPullRequestInput,
   GitHubPullRequestResult,
@@ -22,6 +24,7 @@ interface GitHubPanelProps {
   onPublish: (input: GitHubPublishInput) => Promise<boolean>
   onOpenGitHub: (url: string) => void
   onGoRemotes: () => void
+  onGitHubAuthChanged?: () => void
 }
 
 function defaultRepositoryName(projectName: string): string {
@@ -43,7 +46,8 @@ export function GitHubPanel({
   onCreatePullRequest,
   onPublish,
   onOpenGitHub,
-  onGoRemotes
+  onGoRemotes,
+  onGitHubAuthChanged
 }: GitHubPanelProps): React.JSX.Element {
   const [publishName, setPublishName] = useState(defaultRepositoryName(project.name))
   const [visibility, setVisibility] = useState<'private' | 'public'>('private')
@@ -52,6 +56,15 @@ export function GitHubPanel({
   const [prBody, setPrBody] = useState('')
   const [prBase, setPrBase] = useState('')
   const [prDraft, setPrDraft] = useState(false)
+  const [authStatus, setAuthStatus] = useState<GitHubAuthStatus | null>(null)
+  const [oauthClientId, setOauthClientId] = useState('')
+  const [deviceFlow, setDeviceFlow] = useState<GitHubDeviceFlowStart | null>(null)
+  const [deviceCodeCopied, setDeviceCodeCopied] = useState(false)
+  const [patInput, setPatInput] = useState('')
+  const [authBusy, setAuthBusy] = useState(false)
+  const [authNotice, setAuthNotice] = useState<string | null>(null)
+  const [authError, setAuthError] = useState<string | null>(null)
+  const pollTimerRef = useRef<number | null>(null)
   const gh = github?.gh ?? null
   const repo = github?.repo ?? null
   const busy = busyAction !== null
@@ -59,6 +72,131 @@ export function GitHubPanel({
   const creatingPr = busyAction === 'github-pr'
   const canPublish =
     gh?.authenticated === true && status.hasCommits && !status.detached && !!publishName.trim()
+
+  const stopPolling = useCallback((): void => {
+    if (pollTimerRef.current !== null) {
+      window.clearInterval(pollTimerRef.current)
+      pollTimerRef.current = null
+    }
+  }, [])
+
+  const loadAuthStatus = useCallback(async (refresh = false): Promise<void> => {
+    try {
+      const res = await window.placewright.github.authStatus(refresh)
+      if (res.ok) {
+        setAuthStatus(res.value)
+        setOauthClientId((prev) => prev || res.value.oauthClientId)
+      }
+    } catch {
+      // Optional built-in GitHub auth helper.
+    }
+  }, [])
+
+  useEffect(() => {
+    void loadAuthStatus(false)
+    return () => stopPolling()
+  }, [loadAuthStatus, stopPolling])
+
+  async function handleStartDeviceFlow(): Promise<void> {
+    if (authBusy) return
+    stopPolling()
+    setAuthError(null)
+    setAuthNotice(null)
+    setAuthBusy(true)
+    try {
+      const res = await window.placewright.github.startDeviceFlow(
+        oauthClientId.trim() || undefined
+      )
+      if (!res.ok) {
+        setAuthError(res.error)
+        return
+      }
+      setDeviceFlow(res.value)
+      const intervalMs = Math.max(5, res.value.interval || 5) * 1000
+      const activeDeviceCode = res.value.deviceCode
+      const activeClientId = oauthClientId.trim() || undefined
+      pollTimerRef.current = window.setInterval(() => {
+        void window.placewright.github
+          .pollDeviceFlow(activeDeviceCode, activeClientId)
+          .then((poll) => {
+            if (!poll.ok) {
+              stopPolling()
+              setDeviceFlow(null)
+              setAuthError(poll.error)
+              return
+            }
+            if (poll.value.status === 'authorized') {
+              stopPolling()
+              setDeviceFlow(null)
+              setAuthStatus(poll.value.authStatus ?? null)
+              setAuthNotice('Signed in to GitHub.')
+              onGitHubAuthChanged?.()
+            } else if (
+              poll.value.status === 'expired' ||
+              poll.value.status === 'denied' ||
+              poll.value.status === 'error'
+            ) {
+              stopPolling()
+              setDeviceFlow(null)
+              setAuthError(poll.value.error ?? 'GitHub sign-in stopped.')
+            }
+          })
+          .catch(() => undefined)
+      }, intervalMs)
+    } catch (caught) {
+      setAuthError(caught instanceof Error ? caught.message : 'Could not start GitHub sign-in.')
+    } finally {
+      setAuthBusy(false)
+    }
+  }
+
+  async function handleSavePat(): Promise<void> {
+    const trimmed = patInput.trim()
+    if (!trimmed || authBusy) return
+    stopPolling()
+    setAuthError(null)
+    setAuthNotice(null)
+    setAuthBusy(true)
+    try {
+      const res = await window.placewright.github.setToken(trimmed)
+      if (!res.ok) {
+        setAuthError(res.error)
+        return
+      }
+      setAuthStatus(res.value)
+      setPatInput('')
+      setDeviceFlow(null)
+      setAuthNotice(`Saved encrypted GitHub token${res.value.account ? ` for @${res.value.account}` : ''}.`)
+      onGitHubAuthChanged?.()
+    } catch (caught) {
+      setAuthError(caught instanceof Error ? caught.message : 'Could not save GitHub token.')
+    } finally {
+      setAuthBusy(false)
+    }
+  }
+
+  async function handleSignOut(): Promise<void> {
+    if (authBusy) return
+    stopPolling()
+    setAuthError(null)
+    setAuthNotice(null)
+    setAuthBusy(true)
+    try {
+      const res = await window.placewright.github.signOut()
+      if (!res.ok) {
+        setAuthError(res.error)
+        return
+      }
+      setAuthStatus(res.value)
+      setDeviceFlow(null)
+      setAuthNotice('Signed out from built-in GitHub account.')
+      onGitHubAuthChanged?.()
+    } catch (caught) {
+      setAuthError(caught instanceof Error ? caught.message : 'Could not sign out.')
+    } finally {
+      setAuthBusy(false)
+    }
+  }
 
   useEffect(() => {
     setPublishName(defaultRepositoryName(project.name))
@@ -109,10 +247,161 @@ export function GitHubPanel({
         <div>
           <h2>GitHub</h2>
           <p>
-            GitHub actions reuse your installed GitHub CLI session. Placewright never reads or
-            stores GitHub tokens.
+            Sign in with GitHub directly in Placewright (encrypted via OS keychain / DPAPI) or
+            fall back to your installed GitHub CLI session.
           </p>
         </div>
+      </div>
+
+      <div className="github-gh-card" data-testid="github-account-card">
+        <div className="github-gh-card__head">
+          <div className="github-gh-card__title">
+            <Icon name="globe" size={17} />
+            <div>
+              <strong>GitHub Account</strong>
+              <span>
+                {authStatus?.authenticated
+                  ? `${authStatus.source === 'oauth' ? 'OAuth Device Flow' : 'Personal Access Token'}${
+                      authStatus.maskedTokenHint ? ` · ${authStatus.maskedTokenHint}` : ''
+                    }`
+                  : 'Built-in sign-in (no gh CLI needed)'}
+              </span>
+            </div>
+          </div>
+          {authStatus?.authenticated ? (
+            <StatusPill tone="success" dot>
+              Signed in{authStatus.account ? ` as @${authStatus.account}` : ''}
+            </StatusPill>
+          ) : (
+            <StatusPill tone="neutral" dot>
+              Not signed in
+            </StatusPill>
+          )}
+        </div>
+
+        {authStatus?.authenticated ? (
+          <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
+            <button
+              type="button"
+              className="btn btn--secondary btn--small"
+              disabled={authBusy}
+              onClick={() => void handleSignOut()}
+              data-testid="github-signout-btn"
+            >
+              Sign out
+            </button>
+          </div>
+        ) : (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginTop: 8 }}>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+              <input
+                type="text"
+                value={oauthClientId}
+                onChange={(e) => setOauthClientId(e.target.value)}
+                placeholder="GitHub OAuth App Client ID (optional)"
+                aria-label="GitHub OAuth Client ID"
+                spellCheck={false}
+                autoComplete="off"
+                style={{ flex: '1 1 220px', minWidth: 180 }}
+                disabled={authBusy}
+              />
+              <button
+                type="button"
+                className="btn btn--primary btn--small"
+                disabled={authBusy}
+                onClick={() => void handleStartDeviceFlow()}
+                data-testid="github-device-flow-btn"
+              >
+                <Icon name="external" size={14} />
+                Sign in with GitHub
+              </button>
+            </div>
+
+            {deviceFlow ? (
+              <div className="notice notice--info" role="status" data-testid="github-device-code">
+                <Icon name="info" size={15} />
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  <span>
+                    Enter code <strong style={{ letterSpacing: '0.08em' }}>{deviceFlow.userCode}</strong>{' '}
+                    at GitHub to finish signing in.
+                  </span>
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      className="btn btn--secondary btn--small"
+                      onClick={() => {
+                        void navigator.clipboard
+                          ?.writeText(deviceFlow.userCode)
+                          .then(() => {
+                            setDeviceCodeCopied(true)
+                            window.setTimeout(() => setDeviceCodeCopied(false), 2000)
+                          })
+                          .catch(() => undefined)
+                      }}
+                    >
+                      <Icon name={deviceCodeCopied ? 'check' : 'file'} size={13} />
+                      {deviceCodeCopied ? 'Copied code' : 'Copy code'}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn--primary btn--small"
+                      onClick={() => onOpenGitHub(deviceFlow.verificationUri)}
+                    >
+                      <Icon name="external" size={13} />
+                      Open GitHub
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn--ghost btn--small"
+                      onClick={() => {
+                        stopPolling()
+                        setDeviceFlow(null)
+                      }}
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              </div>
+            ) : null}
+
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+              <input
+                type="password"
+                value={patInput}
+                onChange={(e) => setPatInput(e.target.value)}
+                placeholder="Or paste Personal Access Token (repo, read:user)"
+                aria-label="GitHub Personal Access Token"
+                spellCheck={false}
+                autoComplete="new-password"
+                style={{ flex: '1 1 220px', minWidth: 180 }}
+                disabled={authBusy}
+              />
+              <button
+                type="button"
+                className="btn btn--secondary btn--small"
+                disabled={authBusy || !patInput.trim()}
+                onClick={() => void handleSavePat()}
+                data-testid="github-save-token-btn"
+              >
+                Save GitHub token
+              </button>
+            </div>
+          </div>
+        )}
+
+        {authNotice ? (
+          <div className="notice notice--info" role="status" style={{ marginTop: 8 }}>
+            <Icon name="check" size={15} />
+            <span>{authNotice}</span>
+          </div>
+        ) : null}
+        {authError ? (
+          <div className="notice notice--warning" role="alert" style={{ marginTop: 8 }}>
+            <Icon name="alert" size={15} />
+            <span>{authError}</span>
+          </div>
+        ) : null}
       </div>
 
       <div className="github-gh-card" data-testid="github-gh-status">
@@ -121,7 +410,13 @@ export function GitHubPanel({
             <Icon name="terminal" size={17} />
             <div>
               <strong>GitHub CLI</strong>
-              <span>{gh?.available ? `gh ${gh.version ?? ''}` : 'gh CLI'}</span>
+              <span>
+                {gh?.authSource === 'oauth' || gh?.authSource === 'pat'
+                  ? 'Built-in GitHub account active (gh optional)'
+                  : gh?.available
+                    ? `gh ${gh.version ?? ''}`
+                    : 'gh CLI'}
+              </span>
             </div>
           </div>
           {!gh?.available ? (

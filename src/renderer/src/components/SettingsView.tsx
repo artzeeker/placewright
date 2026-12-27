@@ -2,11 +2,16 @@ import { useEffect, useRef, useState } from 'react'
 import {
   AGENT_IDS,
   AGENT_PROVIDER_INFO,
+  DIRECT_API_PROVIDERS,
   type AcpProbeResult,
   type AgentDetection,
   type AgentId,
+  type AgentInstallProgressEvent,
   type AppInfo,
   type AppUpdateStatus,
+  type DirectApiProviderId,
+  type DirectApiStatus,
+  type InstallableAgentSummary,
   type McpServerView,
   type Project,
   type RobloxCreatorType,
@@ -149,8 +154,113 @@ export function SettingsView({
   const [customArgs, setCustomArgs] = useState('acp')
   const [customBusy, setCustomBusy] = useState(false)
   const [customError, setCustomError] = useState<string | null>(null)
+  const [directApiStatus, setDirectApiStatus] = useState<DirectApiStatus | null>(null)
+  const [daProvider, setDaProvider] = useState<DirectApiProviderId>('deepseek')
+  const [daBaseUrl, setDaBaseUrl] = useState('')
+  const [daCustomModel, setDaCustomModel] = useState('')
+  const [daApiKey, setDaApiKey] = useState('')
+  const [daSaving, setDaSaving] = useState(false)
+  const [daNotice, setDaNotice] = useState<string | null>(null)
+  const [daError, setDaError] = useState<string | null>(null)
+  const [installableAgents, setInstallableAgents] = useState<InstallableAgentSummary[]>([])
+  const [installingAgentId, setInstallingAgentId] = useState<AgentId | null>(null)
+  const [installProgress, setInstallProgress] = useState<AgentInstallProgressEvent | null>(null)
+  const [installNotice, setInstallNotice] = useState<string | null>(null)
+  const [installError, setInstallError] = useState<string | null>(null)
   const activeAgentIdRef = useRef(activeAgentId)
   activeAgentIdRef.current = activeAgentId
+
+  useEffect(() => {
+    let cancelled = false
+    void window.placewright.settings
+      .getDirectApi()
+      .then((res) => {
+        if (!cancelled && res.ok) {
+          setDirectApiStatus(res.value)
+          setDaProvider(res.value.provider)
+          setDaBaseUrl(res.value.baseUrl)
+          setDaCustomModel(res.value.customModel)
+        }
+      })
+      .catch(() => undefined)
+    void window.placewright.agent
+      .listInstallable()
+      .then((res) => {
+        if (!cancelled && res.ok) {
+          setInstallableAgents(res.value)
+        }
+      })
+      .catch(() => undefined)
+    const unsubscribe = window.placewright.agent.onInstallProgress((event) => {
+      if (!cancelled) {
+        setInstallProgress(event)
+      }
+    })
+    return () => {
+      cancelled = true
+      unsubscribe()
+    }
+  }, [])
+
+  async function refreshInstallableAgents(): Promise<void> {
+    const res = await window.placewright.agent.listInstallable()
+    if (res.ok) {
+      setInstallableAgents(res.value)
+    }
+  }
+
+  async function handleSaveDirectApi(clearKey = false): Promise<void> {
+    if (daSaving) return
+    setDaSaving(true)
+    setDaNotice(null)
+    setDaError(null)
+    try {
+      const res = await window.placewright.settings.setDirectApi({
+        provider: daProvider,
+        baseUrl: daBaseUrl,
+        customModel: daCustomModel,
+        ...(clearKey ? { clearApiKey: true } : daApiKey.trim() ? { apiKey: daApiKey.trim() } : {})
+      })
+      if (!res.ok) {
+        setDaError(res.error)
+        return
+      }
+      setDirectApiStatus(res.value)
+      setDaApiKey('')
+      setDaNotice(clearKey ? 'Cleared stored API key.' : 'Saved Built-in API Agent settings securely.')
+      await onAgentsChanged?.()
+    } catch (caught) {
+      setDaError(caught instanceof Error ? caught.message : 'Could not save API settings.')
+    } finally {
+      setDaSaving(false)
+    }
+  }
+
+  async function handleInstallAgent(agentId: AgentId): Promise<void> {
+    if (installingAgentId) return
+    setInstallingAgentId(agentId)
+    setInstallNotice(null)
+    setInstallError(null)
+    setInstallProgress(null)
+    try {
+      const res = await window.placewright.agent.install(agentId)
+      if (!res.ok) {
+        setInstallError(res.error)
+        return
+      }
+      if (res.value.ok) {
+        setInstallNotice(res.value.message)
+      } else {
+        setInstallError(res.value.message)
+      }
+      await refreshInstallableAgents()
+      await onAgentsChanged?.()
+    } catch (caught) {
+      setInstallError(caught instanceof Error ? caught.message : 'Agent install failed.')
+    } finally {
+      setInstallingAgentId(null)
+    }
+  }
 
   useEffect(() => {
     let cancelled = false
@@ -776,6 +886,266 @@ export function SettingsView({
             session creation. Model credentials are owned by the agent and are checked when a
             prompt is sent.
           </p>
+        </section>
+
+        <section
+          className="card settings-card settings-card--wide"
+          data-testid="direct-api-card"
+        >
+          <div className="settings-card__head">
+            <div className="settings-card__icon" aria-hidden="true">
+              <Icon name="sparkles" size={20} />
+            </div>
+            <div className="settings-card__titles">
+              <h2>Built-in API Key Agent (No CLI Required)</h2>
+              <p>
+                Run Chat, 3D Asset generation, and AI commit drafts directly inside Placewright
+                with your own API key — encrypted via OS keychain / Windows DPAPI.
+              </p>
+            </div>
+            <StatusPill
+              tone={
+                directApiStatus?.configured
+                  ? 'success'
+                  : directApiStatus?.encryptionAvailable === false
+                    ? 'danger'
+                    : 'warning'
+              }
+              dot
+            >
+              {directApiStatus?.configured
+                ? 'Configured'
+                : directApiStatus?.encryptionAvailable === false
+                  ? 'Unavailable'
+                  : 'Not configured'}
+            </StatusPill>
+          </div>
+
+          <div className="override-form" style={{ marginTop: 4 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: '190px 1fr', gap: 10 }}>
+              <div>
+                <label htmlFor="da-provider">Provider</label>
+                <select
+                  id="da-provider"
+                  className="assets-select"
+                  style={{ width: '100%', height: 34 }}
+                  value={daProvider}
+                  onChange={(e) => {
+                    const next = e.target.value as DirectApiProviderId
+                    setDaProvider(next)
+                    void window.placewright.settings
+                      .setDirectApi({ provider: next })
+                      .then((res) => {
+                        if (res.ok) setDirectApiStatus(res.value)
+                      })
+                      .catch(() => undefined)
+                  }}
+                  disabled={daSaving}
+                >
+                  {DIRECT_API_PROVIDERS.map((p) => (
+                    <option key={p} value={p}>
+                      {p === 'deepseek'
+                        ? 'DeepSeek'
+                        : p === 'gemini'
+                          ? 'Google Gemini'
+                          : p === 'openai'
+                            ? 'OpenAI'
+                            : p === 'anthropic'
+                              ? 'Anthropic Claude'
+                              : p === 'openrouter'
+                                ? 'OpenRouter'
+                                : 'Custom (OpenAI-compat)'}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label htmlFor="da-model">Default Model Override (optional)</label>
+                <input
+                  id="da-model"
+                  type="text"
+                  value={daCustomModel}
+                  onChange={(e) => setDaCustomModel(e.target.value)}
+                  placeholder="Leave blank for provider default"
+                  disabled={daSaving}
+                  spellCheck={false}
+                />
+              </div>
+            </div>
+
+            {daProvider === 'custom' || daBaseUrl ? (
+              <div style={{ marginTop: 10 }}>
+                <label htmlFor="da-base-url">
+                  Base URL {daProvider === 'custom' ? '(required)' : '(optional override)'}
+                </label>
+                <input
+                  id="da-base-url"
+                  type="url"
+                  value={daBaseUrl}
+                  onChange={(e) => setDaBaseUrl(e.target.value)}
+                  placeholder="https://api.example.com/v1"
+                  disabled={daSaving}
+                  spellCheck={false}
+                />
+              </div>
+            ) : null}
+
+            <div style={{ marginTop: 10 }}>
+              <label htmlFor="da-api-key">
+                API Key{' '}
+                <span>
+                  {directApiStatus?.hasApiKey
+                    ? `(stored ${directApiStatus.maskedKeyHint ?? 'encrypted'})`
+                    : '(required to enable)'}
+                </span>
+              </label>
+              <div className="input-group">
+                <input
+                  id="da-api-key"
+                  type="password"
+                  value={daApiKey}
+                  onChange={(e) => setDaApiKey(e.target.value)}
+                  placeholder={
+                    directApiStatus?.hasApiKey
+                      ? 'Leave blank to keep stored key, or paste a new key'
+                      : 'Paste provider API key'
+                  }
+                  disabled={daSaving}
+                  spellCheck={false}
+                  autoComplete="new-password"
+                />
+                <button
+                  type="button"
+                  className="btn btn--primary"
+                  disabled={daSaving}
+                  onClick={() => void handleSaveDirectApi(false)}
+                  data-testid="direct-api-save-btn"
+                >
+                  {daSaving ? 'Storing…' : 'Store API key'}
+                </button>
+                {directApiStatus?.hasApiKey ? (
+                  <button
+                    type="button"
+                    className="btn btn--ghost"
+                    disabled={daSaving}
+                    onClick={() => void handleSaveDirectApi(true)}
+                  >
+                    Clear key
+                  </button>
+                ) : null}
+              </div>
+            </div>
+
+            {daNotice ? (
+              <div className="notice notice--info" role="status" style={{ marginTop: 8 }}>
+                <Icon name="check" size={16} />
+                <span>{daNotice}</span>
+              </div>
+            ) : null}
+            {daError ? (
+              <div className="notice notice--warning" role="alert" style={{ marginTop: 8 }}>
+                <Icon name="alert" size={16} />
+                <span>{daError}</span>
+              </div>
+            ) : null}
+          </div>
+        </section>
+
+        <section
+          className="card settings-card settings-card--wide"
+          data-testid="agent-installer-card"
+        >
+          <div className="settings-card__head">
+            <div className="settings-card__icon" aria-hidden="true">
+              <Icon name="arrowDown" size={20} />
+            </div>
+            <div className="settings-card__titles">
+              <h2>Install Popular AI Agents (1-Click)</h2>
+              <p>
+                Install CLI coding agents via npm (auto-installs Node.js LTS via winget if missing)
+                or winget directly inside Placewright.
+              </p>
+            </div>
+            <button
+              type="button"
+              className="btn btn--secondary btn--sm"
+              onClick={() => void refreshInstallableAgents()}
+              disabled={installingAgentId !== null}
+            >
+              <Icon name="refresh" size={14} />
+              Refresh
+            </button>
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))', gap: 10 }}>
+            {installableAgents.map((item) => {
+              const isInstalling = installingAgentId === item.id
+              return (
+                <div
+                  key={item.id}
+                  style={{
+                    border: '1px solid var(--border-subtle)',
+                    borderRadius: 10,
+                    padding: 12,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 6
+                  }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                    <strong>{item.name}</strong>
+                    <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                      <span className="chip">{item.method}</span>
+                      {item.ready ? <StatusPill tone="success" dot>Ready</StatusPill> : null}
+                    </div>
+                  </div>
+                  <p className="field-hint" style={{ margin: 0 }}>{item.description}</p>
+                  <div style={{ display: 'flex', gap: 8, marginTop: 4 }}>
+                    <button
+                      type="button"
+                      className={`btn ${item.ready ? 'btn--secondary' : 'btn--primary'} btn--sm`}
+                      disabled={installingAgentId !== null}
+                      onClick={() => void handleInstallAgent(item.id)}
+                      data-testid={`agent-install-${item.id}`}
+                    >
+                      {isInstalling ? 'Installing…' : item.ready ? 'Reinstall' : 'Install'}
+                    </button>
+                    {isInstalling ? (
+                      <button
+                        type="button"
+                        className="btn btn--ghost btn--sm"
+                        onClick={() => void window.placewright.agent.cancelInstall()}
+                      >
+                        Cancel
+                      </button>
+                    ) : null}
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+
+          {installProgress ? (
+            <div className="notice notice--info" role="status" style={{ marginTop: 10 }}>
+              <Icon name="terminal" size={15} />
+              <span>
+                {installProgress.message}
+                {installProgress.logLine ? ` — ${installProgress.logLine}` : ''}
+              </span>
+            </div>
+          ) : null}
+          {installNotice ? (
+            <div className="notice notice--info" role="status" style={{ marginTop: 8 }}>
+              <Icon name="check" size={16} />
+              <span>{installNotice}</span>
+            </div>
+          ) : null}
+          {installError ? (
+            <div className="notice notice--warning" role="alert" style={{ marginTop: 8 }}>
+              <Icon name="alert" size={16} />
+              <span>{installError}</span>
+            </div>
+          ) : null}
         </section>
 
         <McpServersSection

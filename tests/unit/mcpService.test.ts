@@ -10,9 +10,13 @@ import {
 } from '@shared/contracts'
 import { AppDatabase } from '../../src/main/database/database'
 import { McpRepository } from '../../src/main/database/mcpRepository'
+import { SettingsRepository } from '../../src/main/database/settingsRepository'
+import { GitHubAuthService } from '../../src/main/git/githubAuthService'
 import { Logger } from '../../src/main/logging/logger'
 import { McpService } from '../../src/main/mcp/mcpService'
 import { ProcessSupervisor } from '../../src/main/process/processSupervisor'
+import { SecretVault } from '../../src/main/security/secretVault'
+import { SettingsService } from '../../src/main/settings/settingsService'
 
 const fakeStudioMcpScript = fileURLToPath(
   new URL('../fixtures/fake-studio-mcp.mjs', import.meta.url)
@@ -467,5 +471,77 @@ describe('McpService', () => {
     expect(failedProbe.ok).toBe(false)
     expect(failedProbe.error).toContain('[redacted]')
     expect(failedProbe.error).not.toContain('supersecret123')
+  })
+
+  it('supports zero-install remote presets and injects GitHub Bearer token only at runtime', async () => {
+    const settingsService = new SettingsService(new SettingsRepository(database.connection))
+    const vault = new SecretVault(path.join(tempRoot, 'vault.json'), {
+      encryptionProvider: null,
+      allowTestFallback: true
+    })
+    const githubAuth = new GitHubAuthService({
+      vault,
+      settingsService,
+      logger: new Logger(),
+      fetchFn: async () =>
+        new Response(JSON.stringify({ login: 'mcpuser', name: 'MCP User', email: null }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' }
+        })
+    })
+    let seenAuthHeader: string | null = null
+    const service = new McpService({
+      repository,
+      getStudioSnapshot: async () => studioSnapshot,
+      githubAuth,
+      supervisor,
+      logger: new Logger(),
+      fetchImpl: async (_url, init) => {
+        const headers = new Headers(init?.headers)
+        seenAuthHeader = headers.get('Authorization')
+        const body = JSON.parse(String(init?.body ?? '{}')) as { id?: number; method?: string }
+        if (body.method === 'initialize') {
+          return new Response(
+            JSON.stringify({
+              jsonrpc: '2.0',
+              id: body.id,
+              result: { protocolVersion: '2025-06-18', serverInfo: { name: 'gh-mcp' } }
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          )
+        }
+        return new Response(
+          JSON.stringify({ jsonrpc: '2.0', id: body.id, result: { tools: [] } }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )
+      }
+    })
+
+    const initialPresets = service.listPresets()
+    expect(initialPresets.map((p) => p.id)).toContain('github-remote')
+    expect(initialPresets.map((p) => p.id)).toContain('context7')
+    expect(() => service.enablePreset('github-remote')).toThrow(/Sign in to GitHub/i)
+
+    const context7 = service.enablePreset('context7')
+    expect(context7.transport).toBe('http')
+
+    await githubAuth.setPersonalAccessToken('ghp_runtime_only_9876')
+    const ghPreset = service.enablePreset('github-remote')
+    // Placeholder stored in DB — raw token MUST NEVER be persisted in SQLite.
+    const stored = repository.findById(ghPreset.id)
+    expect(JSON.stringify(stored)).toContain('{{GITHUB_TOKEN}}')
+    expect(JSON.stringify(stored)).not.toContain('ghp_runtime_only_9876')
+
+    const bundle = await service.resolveForAgent({ mcpCapabilities: { http: true } })
+    const ghEntry = bundle.servers.find((s) => s.name === 'github') as {
+      headers?: Array<{ name: string; value: string }>
+    }
+    expect(ghEntry?.headers).toEqual([
+      { name: 'Authorization', value: 'Bearer ghp_runtime_only_9876' }
+    ])
+
+    const probe = await service.probeServer(ghPreset.id)
+    expect(probe.ok).toBe(true)
+    expect(seenAuthHeader).toBe('Bearer ghp_runtime_only_9876')
   })
 })

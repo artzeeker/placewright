@@ -7,6 +7,7 @@ import { Readable } from 'node:stream'
 import type { ReadableStream as WebReadableStream } from 'node:stream/web'
 import type {
   MachineEnvironmentStatus,
+  NodeRuntimeStatus,
   SetupInstallResult,
   SetupInstallRokitToolsRequest,
   SetupInstallToolRequest,
@@ -25,7 +26,8 @@ import {
   stripAnsi,
   type ToolchainService
 } from '../scaffold/toolchainService'
-import { getManagedToolsDir } from './managedPaths'
+import type { SettingsService } from '../settings/settingsService'
+import { detectRojoPlugin, getManagedToolsDir } from './managedPaths'
 import type { MachineEnvironmentService } from './machineEnvironmentService'
 import {
   ALLOWED_DOWNLOAD_HOSTS,
@@ -50,6 +52,7 @@ export interface ToolInstallerServiceOptions {
   machineService: MachineEnvironmentService
   toolchainService: ToolchainService
   projectEnvironmentService?: ProjectEnvironmentService
+  settingsService?: SettingsService
   supervisor: ProcessSupervisor
   logger: Logger
   env?: NodeJS.ProcessEnv
@@ -206,6 +209,7 @@ export class ToolInstallerService {
   private readonly machineService: MachineEnvironmentService
   private readonly toolchainService: ToolchainService
   private readonly projectEnvironmentService?: ProjectEnvironmentService
+  private readonly settingsService?: SettingsService
   private readonly supervisor: ProcessSupervisor
   private readonly logger: Logger
   private readonly env: NodeJS.ProcessEnv
@@ -228,6 +232,7 @@ export class ToolInstallerService {
     this.machineService = options.machineService
     this.toolchainService = options.toolchainService
     this.projectEnvironmentService = options.projectEnvironmentService
+    this.settingsService = options.settingsService
     this.supervisor = options.supervisor
     this.logger = options.logger
     this.env = options.env ?? process.env
@@ -386,6 +391,12 @@ export class ToolInstallerService {
             bytesTotal: null,
             logLine: outcome.plugin.path ? `Installed at ${outcome.plugin.path}` : null
           })
+          const rojoVersion = (await this.machineService.scan(true)).tools.find(
+            (t) => t.id === 'rojo'
+          )?.version
+          if (rojoVersion) {
+            this.settingsService?.setRojoPluginSyncedVersion(rojoVersion)
+          }
           return this.finalizeResult(toolId, true, 'Rojo Studio plugin installed.')
         }
 
@@ -673,6 +684,13 @@ export class ToolInstallerService {
           bytesTotal: null,
           logLine: `Ready: ${result.installed.join(', ')}`
         })
+        if (result.installed.includes('rojo')) {
+          await this.syncRojoPluginIfNeeded().catch((syncErr: unknown) => {
+            this.logger.warn('Auto-sync Rojo plugin failed after Rokit install', {
+              error: errorMessage(syncErr)
+            })
+          })
+        }
         return this.finalizeResult(
           'rokit-tools',
           true,
@@ -696,6 +714,141 @@ export class ToolInstallerService {
 
   async installRojoPlugin(projectDir?: string): Promise<SetupInstallResult> {
     return this.installTool({ toolId: 'rojo-plugin', projectDir })
+  }
+
+  async syncRojoPluginIfNeeded(projectDir?: string): Promise<{
+    synced: boolean
+    version: string | null
+    message: string
+  }> {
+    const machine = await this.machineService.scan(false)
+    const studioReady = machine.studio.installed
+    const rojoTool = machine.tools.find((t) => t.id === 'rojo')
+    if (!studioReady || rojoTool?.status !== 'ready') {
+      return {
+        synced: false,
+        version: rojoTool?.version ?? null,
+        message: 'Studio or Rojo CLI is not ready yet; skipped plugin sync.'
+      }
+    }
+    const pluginStatus = detectRojoPlugin(this.env, this.platform)
+    const currentRojoVersion = rojoTool.version ?? ''
+    const lastSyncedVersion = this.settingsService?.getRojoPluginSyncedVersion() ?? ''
+    const needsSync =
+      !pluginStatus.installed ||
+      (Boolean(currentRojoVersion) && currentRojoVersion !== lastSyncedVersion)
+    if (!needsSync) {
+      return {
+        synced: false,
+        version: currentRojoVersion || null,
+        message: `Rojo Studio plugin is already synced (v${currentRojoVersion || 'installed'}).`
+      }
+    }
+    const outcome = await this.toolchainService.installRojoPlugin(projectDir)
+    if (!outcome.ok) {
+      return {
+        synced: false,
+        version: currentRojoVersion || null,
+        message: outcome.error ?? 'Could not auto-sync Rojo Studio plugin.'
+      }
+    }
+    if (currentRojoVersion) {
+      this.settingsService?.setRojoPluginSyncedVersion(currentRojoVersion)
+    }
+    return {
+      synced: true,
+      version: currentRojoVersion || null,
+      message: `Synced Rojo Studio plugin cleanly for Rojo v${currentRojoVersion || 'latest'}.`
+    }
+  }
+
+  async getNodeRuntimeStatus(): Promise<NodeRuntimeStatus> {
+    const wingetAvailable = Boolean(findOnPath(this.env, 'winget', this.platform))
+    const fallbackDirs =
+      this.platform === 'win32'
+        ? [
+            path.join(
+              getEnv(this.env, 'ProgramFiles') ?? 'C:\\Program Files',
+              'nodejs'
+            )
+          ]
+        : ['/usr/local/bin', '/opt/homebrew/bin']
+    let nodePath = findOnPath(this.env, 'node', this.platform)
+    if (!nodePath) {
+      for (const dir of fallbackDirs) {
+        const candidate = path.join(dir, this.platform === 'win32' ? 'node.exe' : 'node')
+        if (isFile(candidate)) {
+          nodePath = candidate
+          break
+        }
+      }
+    }
+    let npmPath = findOnPath(this.env, 'npm', this.platform)
+    if (!npmPath && nodePath) {
+      const sibling = path.join(
+        path.dirname(nodePath),
+        this.platform === 'win32' ? 'npm.cmd' : 'npm'
+      )
+      if (isFile(sibling)) {
+        npmPath = sibling
+      }
+    }
+    if (!nodePath) {
+      return {
+        installed: false,
+        nodePath: null,
+        npmPath: null,
+        version: null,
+        wingetAvailable
+      }
+    }
+    const ver = await captureCommand(nodePath, ['--version'], {
+      timeoutMs: 8000
+    }).catch(() => null)
+    const raw = ver ? stripAnsi(`${ver.stdout}\n${ver.stderr}`).trim() : ''
+    const match = /v?(\d+\.\d+\.\d+)/.exec(raw)
+    return {
+      installed: Boolean(nodePath && npmPath),
+      nodePath,
+      npmPath,
+      version: match?.[1] ?? (raw || null),
+      wingetAvailable
+    }
+  }
+
+  async installNodeJs(): Promise<SetupInstallResult> {
+    return this.runExclusive('node', async (op) => {
+      try {
+        const result = await this.installWithWinget('OpenJS.NodeJS.LTS', op)
+        if (!result.ok) {
+          return this.finalizeResult(
+            'node',
+            false,
+            result.error,
+            ['Install Node.js LTS from https://nodejs.org/ or run "winget install --id OpenJS.NodeJS.LTS".'],
+            result.cancelled
+          )
+        }
+        op.progress({
+          phase: 'completed',
+          message: 'Node.js LTS installed via winget.',
+          percent: 100,
+          bytesDownloaded: null,
+          bytesTotal: null,
+          logLine: 'Node.js LTS installation completed.'
+        })
+        return this.finalizeResult('node', true, 'Node.js LTS installed via winget.')
+      } catch (error) {
+        const cancelled = isAbortError(error, op.signal)
+        return this.finalizeResult(
+          'node',
+          false,
+          cancelled ? 'Installation cancelled.' : errorMessage(error),
+          [],
+          cancelled
+        )
+      }
+    })
   }
 
   async launchStudioInstaller(

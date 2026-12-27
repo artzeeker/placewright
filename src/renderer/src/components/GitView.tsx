@@ -2249,6 +2249,7 @@ export function GitView({
                         onPublish={handlePublish}
                         onOpenGitHub={(url) => void handleOpenGitHub(url)}
                         onGoRemotes={() => selectTab('remotes')}
+                        onGitHubAuthChanged={() => triggerRefresh()}
                       />
                     )}
                   </div>

@@ -6,6 +6,7 @@ import {
   BUILTIN_ROBLOX_MCP_ID,
   isMcpTransport,
   type McpKeyValue,
+  type McpPresetSummary,
   type McpProbeResult,
   type McpProbeToolSummary,
   type McpServerInput,
@@ -14,6 +15,7 @@ import {
   type McpTransport,
   type StudioInstallationInfo
 } from '@shared/contracts'
+import type { GitHubAuthService } from '../git/githubAuthService'
 import type {
   McpRepository,
   StoredMcpServer
@@ -53,11 +55,45 @@ export interface ResolvedMcpBundle {
   skipped: SkippedMcpServer[]
 }
 
+export const GITHUB_REMOTE_MCP_URL = 'https://api.githubcopilot.com/mcp/'
+
+interface McpPresetDef {
+  id: string
+  name: string
+  displayName: string
+  description: string
+  transport: 'http' | 'sse'
+  url: string
+  requiresGitHubAuth: boolean
+}
+
+const REMOTE_MCP_PRESETS: McpPresetDef[] = [
+  {
+    id: 'github-remote',
+    name: 'github',
+    displayName: 'GitHub Remote MCP',
+    description: 'Issues, PRs, repos, and GitHub Actions directly in AI Chat using your in-app GitHub sign-in.',
+    transport: 'http',
+    url: GITHUB_REMOTE_MCP_URL,
+    requiresGitHubAuth: true
+  },
+  {
+    id: 'context7',
+    name: 'context7',
+    displayName: 'Context7 Docs MCP',
+    description: 'Live up-to-date documentation search over remote HTTP (no local installation required).',
+    transport: 'http',
+    url: 'https://mcp.context7.com/mcp',
+    requiresGitHubAuth: false
+  }
+]
+
 export interface McpServiceOptions {
   repository: McpRepository
   getStudioSnapshot: (
     refresh?: boolean
   ) => Promise<{ info: StudioInstallationInfo; error: string | null }>
+  githubAuth?: GitHubAuthService
   supervisor: ProcessSupervisor
   logger: Logger
   appVersion?: string
@@ -433,6 +469,76 @@ export class McpService {
     return [builtIn, ...custom]
   }
 
+  listPresets(): McpPresetSummary[] {
+    const existing = new Set(
+      this.options.repository.list().map((row) => row.name.toLowerCase())
+    )
+    return REMOTE_MCP_PRESETS.map((preset) => ({
+      id: preset.id,
+      name: preset.name,
+      displayName: preset.displayName,
+      description: preset.description,
+      transport: preset.transport,
+      url: preset.url,
+      requiresGitHubAuth: preset.requiresGitHubAuth,
+      installed: existing.has(preset.name.toLowerCase())
+    }))
+  }
+
+  enablePreset(presetId: string): McpServerView {
+    const preset = REMOTE_MCP_PRESETS.find((entry) => entry.id === presetId)
+    if (!preset) {
+      throw new Error(`Unknown MCP preset: ${presetId}`)
+    }
+    const existing = this.options.repository.findByName(preset.name)
+    if (existing) {
+      const updatedAt = this.now().toISOString()
+      this.options.repository.setEnabled(existing.id, true, updatedAt)
+      this.probeCache.delete(existing.id)
+      return this.buildCustomServerView({ ...existing, enabled: true, updatedAt })
+    }
+    if (preset.requiresGitHubAuth && !this.options.githubAuth?.getToken()) {
+      throw new Error('Sign in to GitHub in the Git tab first to enable GitHub Remote MCP.')
+    }
+    return this.create({
+      name: preset.name,
+      transport: preset.transport,
+      enabled: true,
+      url: preset.url,
+      headers: preset.requiresGitHubAuth
+        ? [{ name: 'Authorization', value: '{{GITHUB_TOKEN}}' }]
+        : []
+    })
+  }
+
+  private resolveRuntimeHeaders(server: McpServerView): McpKeyValue[] {
+    const token = this.options.githubAuth?.getToken() ?? null
+    const isGitHubRemote =
+      server.url?.toLowerCase().replace(/\/+$/, '') ===
+      GITHUB_REMOTE_MCP_URL.toLowerCase().replace(/\/+$/, '')
+    const resolved: McpKeyValue[] = []
+    let hasAuthHeader = false
+    for (const entry of server.headers) {
+      if (entry.name.toLowerCase() === 'authorization') {
+        hasAuthHeader = true
+        if (entry.value.includes('{{GITHUB_TOKEN}}')) {
+          if (token) {
+            resolved.push({
+              name: entry.name,
+              value: `Bearer ${token}`
+            })
+          }
+          continue
+        }
+      }
+      resolved.push({ name: entry.name, value: entry.value })
+    }
+    if (isGitHubRemote && !hasAuthHeader && token) {
+      resolved.push({ name: 'Authorization', value: `Bearer ${token}` })
+    }
+    return resolved
+  }
+
   create(input: McpServerInput): McpServerView {
     const normalized = normalizeServerInput(input)
     if (this.options.repository.findByName(normalized.name)) {
@@ -579,14 +685,22 @@ export class McpService {
           })
           continue
         }
+        const headers = this.resolveRuntimeHeaders(server)
+        const needsGitHub = server.headers.some((h) => h.value.includes('{{GITHUB_TOKEN}}'))
+        if (needsGitHub && !headers.some((h) => h.name.toLowerCase() === 'authorization')) {
+          skipped.push({
+            id: server.id,
+            name: server.name,
+            required: server.required,
+            reason: 'Sign in to GitHub first to authorize GitHub Remote MCP.'
+          })
+          continue
+        }
         servers.push({
           type: 'http',
           name: server.name,
           url: server.url!,
-          headers: server.headers.map((entry) => ({
-            name: entry.name,
-            value: entry.value
-          }))
+          headers
         })
         activeNames.push(server.name)
         continue
@@ -605,10 +719,7 @@ export class McpService {
         type: 'sse',
         name: server.name,
         url: server.url!,
-        headers: server.headers.map((entry) => ({
-          name: entry.name,
-          value: entry.value
-        }))
+        headers: this.resolveRuntimeHeaders(server)
       })
       activeNames.push(server.name)
     }
@@ -831,7 +942,7 @@ export class McpService {
     const abort = createAbortSignal(PROBE_TIMEOUT_MS)
     try {
       const baseHeaders: Record<string, string> = {
-        ...buildHeaderMap(server.headers),
+        ...buildHeaderMap(this.resolveRuntimeHeaders(server)),
         'Content-Type': 'application/json',
         Accept: 'application/json, text/event-stream'
       }
@@ -1002,7 +1113,9 @@ export class McpService {
       { once: true }
     )
 
-    const baseHeaders: Record<string, string> = buildHeaderMap(server.headers)
+    const baseHeaders: Record<string, string> = buildHeaderMap(
+      this.resolveRuntimeHeaders(server)
+    )
     let reader: ReadableStreamDefaultReader<Uint8Array> | null = null
 
     try {

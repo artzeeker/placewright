@@ -1,11 +1,6 @@
-import {
-  lstat,
-  open,
-  readdir,
-  realpath,
-  stat,
-  unlink
-} from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
+import { chmod, lstat, open, readdir, realpath, stat, unlink, writeFile } from 'node:fs/promises'
+import os from 'node:os'
 import path from 'node:path'
 import {
   type GitBranchInfo,
@@ -42,6 +37,7 @@ import {
   type ExecOptions,
   type ExecResult
 } from './gitRunner'
+import type { GitHubAuthService } from './githubAuthService'
 import {
   normalizeProjectPathForComparison,
   parseCommitLog,
@@ -56,6 +52,7 @@ import {
 
 export interface GitServiceOptions {
   projectService: ProjectService
+  githubAuth?: GitHubAuthService
   env?: NodeJS.ProcessEnv
   platform?: NodeJS.Platform
   gitPath?: string | null
@@ -969,7 +966,7 @@ export class GitService {
     return this.withProjectMutationLock(project.path, async () => {
       await this.requireRepo(projectId)
       const remote = await this.validateExistingRemote(project.path, rawRemote)
-      const result = await this.runGit(project.path, ['fetch', '--', remote], {
+      const result = await this.runGitWithAuth(project.path, ['fetch', '--', remote], {
         timeoutMs: 120_000,
         maxOutputChars: 200_000
       })
@@ -1001,7 +998,7 @@ export class GitService {
           'The current branch has no upstream. Push the branch first to set an upstream, then pull.'
         )
       }
-      const result = await this.runGit(project.path, ['pull', '--ff-only'], {
+      const result = await this.runGitWithAuth(project.path, ['pull', '--ff-only'], {
         timeoutMs: 120_000,
         maxOutputChars: 200_000
       })
@@ -1031,7 +1028,7 @@ export class GitService {
       if (exists.code !== 0) {
         throw new Error(`Local branch not found: ${branch}`)
       }
-      const result = await this.runGit(
+      const result = await this.runGitWithAuth(
         project.path,
         ['push', '--set-upstream', '--', remote, `refs/heads/${branch}`],
         { timeoutMs: 120_000, maxOutputChars: 200_000 }
@@ -1161,6 +1158,90 @@ export class GitService {
         throw new Error('Switch to a local feature branch before creating a pull request.')
       }
       const branch = await this.validateBranchName(project.path, status.branch)
+
+      const builtInToken = this.options.githubAuth?.getToken() ?? null
+      if (builtInToken && this.options.githubAuth) {
+        const api = this.options.githubAuth.apiClient
+        const repoData = await api.getRepository(builtInToken, repo.owner, repo.name)
+        const defaultBranch = await this.validateBranchName(
+          project.path,
+          repoData.defaultBranch
+        )
+        let base = defaultBranch
+        if (rawInput.base !== undefined && rawInput.base !== null) {
+          if (typeof rawInput.base !== 'string') {
+            throw new Error('Branch name must be a string.')
+          }
+          if (rawInput.base.trim()) {
+            base = await this.validateBranchName(project.path, rawInput.base)
+          }
+        }
+        if (branch === base) {
+          throw new Error(
+            `You are on the base branch "${branch}". Create and switch to a feature branch before creating a pull request.`
+          )
+        }
+        const title = this.validatePullRequestTitle(rawInput.title)
+        const body = this.validatePullRequestBody(rawInput.body)
+        if (rawInput.draft !== undefined && typeof rawInput.draft !== 'boolean') {
+          throw new Error('Draft must be a boolean.')
+        }
+        const draft = rawInput.draft === true
+
+        const existing = await api.listOpenPullRequests(
+          builtInToken,
+          repo.owner,
+          repo.name,
+          branch
+        )
+        if (existing.length > 0) {
+          const first = existing[0]
+          const verifiedUrl = await this.resolveGitHubOpenUrl(projectId, first.htmlUrl)
+          return {
+            created: false,
+            url: verifiedUrl,
+            number: first.number || null,
+            title: first.title || null,
+            branch,
+            base: first.baseRef || base,
+            status: await this.statusResult(project)
+          }
+        }
+
+        const pushResult = await this.runGitWithAuth(
+          project.path,
+          ['push', '--set-upstream', '--', remoteName, `refs/heads/${branch}`],
+          { timeoutMs: 120_000, maxOutputChars: 200_000 }
+        )
+        if (pushResult.timedOut || pushResult.code !== 0) {
+          throw new Error(formatGitFailure('push branch before creating pull request', pushResult))
+        }
+
+        const lastCommit = await this.runGit(project.path, ['log', '-1', '--pretty=%s'])
+        const resolvedTitle = title || lastCommit.stdout.trim() || branch
+        const created = await api.createPullRequest(
+          builtInToken,
+          repo.owner,
+          repo.name,
+          {
+            title: resolvedTitle,
+            body: body ?? '',
+            head: branch,
+            base,
+            draft
+          }
+        )
+        const url = await this.resolveGitHubOpenUrl(projectId, created.htmlUrl)
+        return {
+          created: true,
+          url,
+          number: created.number || null,
+          title: created.title || resolvedTitle,
+          branch,
+          base: created.baseRef || base,
+          status: await this.statusResult(project)
+        }
+      }
 
       const repoView = await this.runGh(
         project.path,
@@ -1387,6 +1468,43 @@ export class GitService {
       }
       if (status.detached || !status.branch) {
         throw new Error('Switch to a local branch before publishing to GitHub.')
+      }
+
+      const builtInToken = this.options.githubAuth?.getToken() ?? null
+      if (builtInToken && this.options.githubAuth) {
+        const created = await this.options.githubAuth.apiClient.createRepository(
+          builtInToken,
+          {
+            name,
+            private: rawInput.visibility !== 'public',
+            description: description || undefined
+          }
+        )
+        await this.autoConfigureIdentityFromGitHub(project.path).catch(() => undefined)
+        const addRemoteRes = await this.runGit(project.path, [
+          'remote',
+          'add',
+          'origin',
+          created.cloneUrl
+        ])
+        if (addRemoteRes.code !== 0) {
+          throw new Error(formatGitFailure('add origin remote', addRemoteRes))
+        }
+        const branch = await this.validateBranchName(project.path, status.branch)
+        const pushRes = await this.runGitWithAuth(
+          project.path,
+          ['push', '--set-upstream', 'origin', `refs/heads/${branch}`],
+          { timeoutMs: 120_000, maxOutputChars: 200_000 }
+        )
+        if (pushRes.timedOut || pushRes.code !== 0) {
+          throw new Error(formatGitFailure('push to newly created repository', pushRes))
+        }
+        this.invalidateGhStatusCache()
+        return {
+          url: created.htmlUrl,
+          repository: created.fullName,
+          status: await this.statusResult(project)
+        }
       }
 
       const args = [
@@ -1790,7 +1908,7 @@ export class GitService {
       throw new Error(`Target folder already exists: ${targetPath}`)
     }
 
-    const result = await this.runGit(
+    const result = await this.runGitWithAuth(
       resolvedParent,
       ['clone', '--', url, targetPath],
       { timeoutMs: 120_000, maxOutputChars: 200_000 }
@@ -2205,7 +2323,90 @@ export class GitService {
     return version
   }
 
+  async autoConfigureIdentityFromGitHub(projectPath: string): Promise<boolean> {
+    if (!this.options.githubAuth) return false
+    const existingName = await this.runGit(projectPath, ['config', 'user.name']).catch(() => null)
+    const existingEmail = await this.runGit(projectPath, ['config', 'user.email']).catch(() => null)
+    if (existingName?.stdout.trim() && existingEmail?.stdout.trim()) {
+      return false
+    }
+    const status = await this.options.githubAuth.getStatus(false)
+    if (!status.authenticated || !status.account) {
+      return false
+    }
+    const desiredName = status.name?.trim() || status.account
+    const desiredEmail =
+      status.email?.trim() || `${status.account}@users.noreply.github.com`
+    if (!existingName?.stdout.trim()) {
+      await this.runGit(projectPath, ['config', '--local', 'user.name', desiredName])
+    }
+    if (!existingEmail?.stdout.trim()) {
+      await this.runGit(projectPath, ['config', '--local', 'user.email', desiredEmail])
+    }
+    return true
+  }
+
+  private async runGitWithAuth(
+    cwd: string,
+    args: string[],
+    options: {
+      timeoutMs?: number
+      input?: string
+      envExtra?: NodeJS.ProcessEnv
+      maxOutputChars?: number
+    } = {}
+  ): Promise<ExecResult> {
+    const token = this.options.githubAuth?.getToken() ?? null
+    if (!token) {
+      return this.runGit(cwd, args, options)
+    }
+    const scriptExt = this.platform === 'win32' ? 'cmd' : 'sh'
+    const scriptPath = path.join(
+      os.tmpdir(),
+      `pw-askpass-${process.pid}-${randomUUID().slice(0, 8)}.${scriptExt}`
+    )
+    const scriptBody =
+      this.platform === 'win32'
+        ? '@echo off\r\necho %~1 | findstr /I "username" >nul\r\nif %ERRORLEVEL%==0 (\r\n  echo x-access-token\r\n) else (\r\n  echo %PLACEWRIGHT_GIT_ASKPASS_TOKEN%\r\n)\r\n'
+        : '#!/bin/sh\ncase "$1" in\n  *Username*|*username*) echo "x-access-token" ;;\n  *) printf "%s\\n" "$PLACEWRIGHT_GIT_ASKPASS_TOKEN" ;;\nesac\n'
+    await writeFile(scriptPath, scriptBody, { encoding: 'utf8' })
+    if (this.platform !== 'win32') {
+      await chmod(scriptPath, 0o700).catch(() => undefined)
+    }
+    try {
+      return await this.runGit(cwd, args, {
+        ...options,
+        envExtra: {
+          ...options.envExtra,
+          GIT_ASKPASS: scriptPath,
+          GIT_TERMINAL_PROMPT: '0',
+          GCM_INTERACTIVE: 'never',
+          PLACEWRIGHT_GIT_ASKPASS_TOKEN: token
+        }
+      })
+    } finally {
+      await unlink(scriptPath).catch(() => undefined)
+    }
+  }
+
   private async getGhStatus(): Promise<GitHubCliStatus> {
+    if (this.options.githubAuth) {
+      const token = this.options.githubAuth.getToken()
+      if (token) {
+        const authStatus = await this.options.githubAuth.getStatus(false)
+        if (authStatus.authenticated) {
+          return {
+            available: true,
+            version: 'Built-in GitHub API',
+            authenticated: true,
+            account: authStatus.account,
+            host: 'github.com',
+            authSource: authStatus.source,
+            message: null
+          }
+        }
+      }
+    }
     const ghPath = this.resolveGhPath()
     if (!ghPath) {
       return {
@@ -2214,6 +2415,7 @@ export class GitService {
         authenticated: false,
         account: null,
         host: null,
+        authSource: 'none',
         message: GH_NOT_FOUND_MESSAGE
       }
     }
@@ -2285,6 +2487,7 @@ export class GitService {
         authenticated: true,
         account: parsed?.account ?? null,
         host: parsed?.host ?? 'github.com',
+        authSource: 'gh-cli',
         message: null
       }
     }

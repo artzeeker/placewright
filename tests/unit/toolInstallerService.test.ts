@@ -16,6 +16,7 @@ import {
 } from '../../src/main/setup/toolInstallerService'
 import type { MachineEnvironmentService } from '../../src/main/setup/machineEnvironmentService'
 import type { ToolCatalog } from '../../src/main/setup/toolCatalog'
+import type { SettingsService } from '../../src/main/settings/settingsService'
 
 async function createZipFromDir(sourceDir: string, zipPath: string): Promise<string> {
   const tarExe = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe')
@@ -430,6 +431,130 @@ describe('ToolInstallerService', () => {
     if (process.platform === 'win32') {
       const invoked = readFileSync(logFile, 'utf8')
       expect(invoked).toContain('Roblox.RobloxStudio')
+    }
+  })
+
+  it('auto-syncs Rojo Studio plugin when missing or Rojo version changes, and skips when unchanged', async () => {
+    const robloxDir = path.join(tempRoot, 'roblox')
+    const pluginsDir = path.join(robloxDir, 'Plugins')
+    mkdirSync(pluginsDir, { recursive: true })
+    const env: NodeJS.ProcessEnv = {
+      PLACEWRIGHT_ROBLOX_DIR: robloxDir,
+      SystemRoot: process.env.SystemRoot ?? 'C:\\Windows'
+    }
+    let syncedVersion = ''
+    const settingsService = {
+      getRojoPluginSyncedVersion: () => syncedVersion,
+      setRojoPluginSyncedVersion: (v: string) => {
+        syncedVersion = v
+      }
+    } as unknown as SettingsService
+
+    let rojoVersion = '7.5.1'
+    const machineService = {
+      scan: vi.fn(async () => ({
+        ...makeMachine([
+          {
+            id: 'rojo',
+            name: 'Rojo',
+            category: 'toolchain',
+            required: true,
+            installableInApp: false,
+            status: 'ready',
+            source: 'rokit',
+            version: rojoVersion,
+            path: 'C:\\bin\\rojo.exe',
+            pinned: null,
+            message: null,
+            guidance: [],
+            installUrl: null
+          }
+        ]),
+        studio: {
+          installed: true,
+          versionDir: robloxDir,
+          studioExecutable: null,
+          mcpExecutable: null,
+          batchPath: null,
+          override: false
+        }
+      }))
+    } as unknown as MachineEnvironmentService
+
+    const installRojoPluginMock = vi.fn(async () => {
+      writeFileSync(path.join(pluginsDir, 'RojoManagedPlugin.rbxm'), 'plugin-bytes')
+      return { ok: true, code: 0, stdout: 'installed', stderr: '', error: null }
+    })
+    const toolchainService = {
+      installRojoPlugin: installRojoPluginMock
+    } as unknown as ToolchainService
+
+    const installer = new ToolInstallerService({
+      machineService,
+      toolchainService,
+      settingsService,
+      supervisor,
+      logger,
+      env,
+      platform: 'win32',
+      catalog: buildCatalog()
+    })
+
+    // 1. Missing plugin -> installs and records version 7.5.1.
+    const first = await installer.syncRojoPluginIfNeeded()
+    expect(first.synced).toBe(true)
+    expect(syncedVersion).toBe('7.5.1')
+    expect(installRojoPluginMock).toHaveBeenCalledTimes(1)
+
+    // 2. Same version and plugin present -> skips.
+    const second = await installer.syncRojoPluginIfNeeded()
+    expect(second.synced).toBe(false)
+    expect(installRojoPluginMock).toHaveBeenCalledTimes(1)
+
+    // 3. Rojo upgraded to 7.6.0 -> re-syncs cleanly.
+    rojoVersion = '7.6.0'
+    const third = await installer.syncRojoPluginIfNeeded()
+    expect(third.synced).toBe(true)
+    expect(syncedVersion).toBe('7.6.0')
+    expect(installRojoPluginMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('reports Node.js runtime status and installs Node.js LTS via winget', async () => {
+    const fakeBin = path.join(tempRoot, 'fake-node-bin')
+    mkdirSync(fakeBin, { recursive: true })
+    const logFile = path.join(tempRoot, 'node-winget.txt')
+    if (process.platform === 'win32') {
+      writeFileSync(
+        path.join(fakeBin, 'winget.cmd'),
+        `@echo off\r\necho %*>"${logFile}"\r\nexit /b 0\r\n`
+      )
+    }
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      PATH: fakeBin,
+      ProgramFiles: path.join(tempRoot, 'no-pf')
+    }
+    const machineService = {
+      scan: vi.fn(async () => makeMachine([]))
+    } as unknown as MachineEnvironmentService
+    const installer = new ToolInstallerService({
+      machineService,
+      toolchainService: new ToolchainService({ env, platform: 'win32' }),
+      supervisor,
+      logger,
+      env,
+      platform: 'win32',
+      catalog: buildCatalog()
+    })
+
+    const nodeStatus = await installer.getNodeRuntimeStatus()
+    expect(nodeStatus.installed).toBe(false)
+    expect(nodeStatus.wingetAvailable).toBe(process.platform === 'win32')
+
+    const installRes = await installer.installNodeJs()
+    expect(installRes.ok).toBe(true)
+    if (process.platform === 'win32') {
+      expect(readFileSync(logFile, 'utf8')).toContain('OpenJS.NodeJS.LTS')
     }
   })
 })

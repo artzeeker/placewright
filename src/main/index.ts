@@ -11,11 +11,13 @@ import {
 } from 'electron'
 import {
   IPC_CHANNELS,
+  type AgentInstallProgressEvent,
   type AppInfo,
   type AppUpdateStatus,
   type AssetGenerationEvent,
   type AssetUploadEvent,
   type ChatEvent,
+  type DirectApiProviderId,
   type FileChangedEvent
 } from '@shared/contracts'
 import { AppDatabase } from './database/database'
@@ -31,6 +33,9 @@ import { ProjectService } from './projects/projectService'
 import { SettingsService } from './settings/settingsService'
 import { AgentService } from './agents/agentService'
 import { AgentModelsService } from './agents/agentModelsService'
+import { AgentInstallerService } from './agents/agentInstallerService'
+import { DIRECT_API_PROVIDER_PRESETS } from './agents/directApiModels'
+import { GitHubAuthService } from './git/githubAuthService'
 import { ProcessSupervisor } from './process/processSupervisor'
 import { Logger } from './logging/logger'
 import { registerIpcHandlers } from './ipc/registerIpc'
@@ -162,17 +167,82 @@ function initializeRuntime(): Runtime {
   const assetRepository = new AssetRepository(database.connection)
   const projectService = new ProjectService(projectRepository)
   const settingsService = new SettingsService(settingsRepository)
+  const secretVault = new SecretVault(path.join(userDataPath, 'secrets.vault.json'))
+  const githubAuthService = new GitHubAuthService({
+    vault: secretVault,
+    settingsService,
+    logger
+  })
+  const getDirectApiAuth = (): {
+    provider: DirectApiProviderId
+    apiKey: string
+    baseUrl: string
+    customModel: string
+  } | null => {
+    const cfg = settingsService.getDirectApiConfig()
+    if (!secretVault.isAvailable()) return null
+    let apiKey: string | null = null
+    try {
+      apiKey = secretVault.get(`directApi.key.${cfg.provider}`)
+    } catch {
+      return null
+    }
+    if (!apiKey?.trim()) return null
+    if (cfg.provider === 'custom' && !cfg.baseUrl.trim()) return null
+    return {
+      provider: cfg.provider,
+      apiKey: apiKey.trim(),
+      baseUrl: cfg.baseUrl,
+      customModel: cfg.customModel
+    }
+  }
+  const getDirectApiStatus = (): {
+    ready: boolean
+    providerName: string
+    model: string | null
+    message: string | null
+  } => {
+    const cfg = settingsService.getDirectApiConfig()
+    const preset = DIRECT_API_PROVIDER_PRESETS[cfg.provider]
+    const auth = getDirectApiAuth()
+    const ready = Boolean(auth?.apiKey)
+    return {
+      ready,
+      providerName: preset?.name ?? cfg.provider,
+      model: cfg.customModel || preset?.defaultModel || null,
+      message: ready
+        ? null
+        : cfg.provider === 'custom' && secretVault.has(`directApi.key.${cfg.provider}`) && !cfg.baseUrl
+          ? 'Enter a Base URL for your custom OpenAI-compatible provider.'
+          : 'Add an API key in Agent & Settings to use Placewright without installing a CLI agent.'
+    }
+  }
   const agentService = new AgentService({
-    getCustomAgents: () => settingsService.getCustomAgents()
+    getCustomAgents: () => settingsService.getCustomAgents(),
+    getDirectApiStatus
   })
   const supervisor = new ProcessSupervisor()
+  const agentInstallerService = new AgentInstallerService({
+    agentService,
+    settingsService,
+    supervisor,
+    logger,
+    emitProgress: (event: AgentInstallProgressEvent) => {
+      for (const window of BrowserWindow.getAllWindows()) {
+        if (!window.isDestroyed()) {
+          window.webContents.send(IPC_CHANNELS.agentInstallProgress, event)
+        }
+      }
+    }
+  })
   const agentModelsService = new AgentModelsService({
     agentService,
     settingsService,
     supervisor,
     logger,
     defaultCwd: userDataPath,
-    appVersion: app.getVersion()
+    appVersion: app.getVersion(),
+    getDirectApiAuth
   })
   const studioService = new StudioService({
     projectService,
@@ -184,6 +254,7 @@ function initializeRuntime(): Runtime {
     repository: mcpRepository,
     getStudioSnapshot: (refresh) =>
       studioService.getInstallationSnapshot(refresh),
+    githubAuth: githubAuthService,
     supervisor,
     logger,
     appVersion: app.getVersion()
@@ -193,6 +264,7 @@ function initializeRuntime(): Runtime {
     projectService,
     settingsService,
     agents: agentService,
+    getDirectApiAuth,
     mcpService,
     supervisor,
     logger,
@@ -240,7 +312,10 @@ function initializeRuntime(): Runtime {
     }
   })
   const filesService = new FilesService(projectService)
-  const gitService = new GitService({ projectService })
+  const gitService = new GitService({
+    projectService,
+    githubAuth: githubAuthService
+  })
   const fileWatcher = new ProjectFileWatcher({
     logger,
     onChange: (event: FileChangedEvent) => {
@@ -274,6 +349,7 @@ function initializeRuntime(): Runtime {
     machineService: machineEnvironmentService,
     toolchainService,
     projectEnvironmentService,
+    settingsService,
     supervisor,
     logger,
     openExternal: (url) => shell.openExternal(url),
@@ -307,7 +383,8 @@ function initializeRuntime(): Runtime {
     settingsService,
     supervisor,
     logger,
-    appVersion: app.getVersion()
+    appVersion: app.getVersion(),
+    getDirectApiAuth
   })
   const sceneSyncService = new SceneSyncService({
     projectService,
@@ -323,7 +400,6 @@ function initializeRuntime(): Runtime {
       }
     }
   })
-  const secretVault = new SecretVault(path.join(userDataPath, 'secrets.vault.json'))
   const emitUploadEvent = (event: AssetUploadEvent): void => {
     for (const window of BrowserWindow.getAllWindows()) {
       if (!window.isDestroyed()) {
@@ -345,6 +421,7 @@ function initializeRuntime(): Runtime {
     supervisor,
     logger,
     appVersion: app.getVersion(),
+    getDirectApiAuth,
     robloxUploadService,
     studioService,
     emitUploadEvent,
@@ -394,6 +471,9 @@ function initializeRuntime(): Runtime {
     settingsService,
     agentService,
     agentModelsService,
+    agentInstallerService,
+    githubAuthService,
+    secretVault,
     mcpService,
     supervisor,
     logger,

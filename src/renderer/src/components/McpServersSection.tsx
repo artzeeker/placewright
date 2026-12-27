@@ -1,11 +1,13 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import {
   MCP_TRANSPORTS,
   type McpKeyValue,
+  type McpPresetSummary,
   type McpProbeResult,
   type McpServerInput,
   type McpServerView,
-  type McpTransport
+  type McpTransport,
+  type NodeRuntimeStatus
 } from '@shared/contracts'
 import { useConfirmDialog } from './ConfirmDialog'
 import { Icon } from './Icon'
@@ -110,7 +112,70 @@ export function McpServersSection({
   const [browsing, setBrowsing] = useState(false)
   const [probeResults, setProbeResults] = useState<Record<string, McpProbeResult>>({})
   const [expandedTools, setExpandedTools] = useState<Record<string, boolean>>({})
+  const [presets, setPresets] = useState<McpPresetSummary[]>([])
+  const [enablingPresetId, setEnablingPresetId] = useState<string | null>(null)
+  const [nodeStatus, setNodeStatus] = useState<NodeRuntimeStatus | null>(null)
+  const [installingNode, setInstallingNode] = useState(false)
   const { confirm, dialog } = useConfirmDialog()
+
+  async function loadExtras(): Promise<void> {
+    try {
+      const [presetsRes, nodeRes] = await Promise.all([
+        window.placewright.mcp.listPresets(),
+        window.placewright.setup.nodeStatus()
+      ])
+      if (presetsRes.ok) setPresets(presetsRes.value)
+      if (nodeRes.ok) setNodeStatus(nodeRes.value)
+    } catch {
+      // Optional helpers.
+    }
+  }
+
+  useEffect(() => {
+    void loadExtras()
+  }, [servers.length])
+
+  async function handleEnablePreset(presetId: string): Promise<void> {
+    if (globalBusy || enablingPresetId) return
+    setActionError(null)
+    setEnablingPresetId(presetId)
+    try {
+      const res = await window.placewright.mcp.enablePreset(presetId)
+      if (!res.ok) {
+        setActionError(res.error)
+        return
+      }
+      await onServersChanged()
+      await loadExtras()
+    } catch (caught) {
+      setActionError(
+        caught instanceof Error ? caught.message : 'Could not enable MCP preset.'
+      )
+    } finally {
+      setEnablingPresetId(null)
+    }
+  }
+
+  async function handleInstallNode(): Promise<void> {
+    if (installingNode) return
+    setFormError(null)
+    setInstallingNode(true)
+    try {
+      const res = await window.placewright.setup.installNode()
+      if (!res.ok) {
+        setFormError(res.error)
+        return
+      }
+      if (!res.value.ok) {
+        setFormError(res.value.message ?? 'Node.js LTS installation failed.')
+      }
+      await loadExtras()
+    } catch (caught) {
+      setFormError(caught instanceof Error ? caught.message : 'Node.js install failed.')
+    } finally {
+      setInstallingNode(false)
+    }
+  }
 
   const globalBusy =
     busyAction !== null ||
@@ -373,6 +438,50 @@ export function McpServersSection({
         <div className="notice notice--danger mcp-section-notice" role="alert">
           <Icon name="alert" size={16} />
           <span>{actionError}</span>
+        </div>
+      ) : null}
+
+      {presets.length > 0 ? (
+        <div
+          data-testid="mcp-presets-strip"
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))',
+            gap: 8,
+            marginBottom: 12
+          }}
+        >
+          {presets.map((preset) => (
+            <div
+              key={preset.id}
+              style={{
+                border: '1px solid var(--border-subtle)',
+                borderRadius: 10,
+                padding: '10px 12px',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 4
+              }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                <strong>{preset.displayName}</strong>
+                {preset.installed ? (
+                  <StatusPill tone="success" dot>Installed</StatusPill>
+                ) : (
+                  <button
+                    type="button"
+                    className="btn btn--secondary btn--sm"
+                    disabled={globalBusy || enablingPresetId !== null}
+                    onClick={() => void handleEnablePreset(preset.id)}
+                    data-testid={`mcp-preset-${preset.id}`}
+                  >
+                    {enablingPresetId === preset.id ? 'Enabling…' : 'Enable'}
+                  </button>
+                )}
+              </div>
+              <span className="field-hint" style={{ margin: 0 }}>{preset.description}</span>
+            </div>
+          ))}
         </div>
       ) : null}
 
@@ -665,6 +774,25 @@ export function McpServersSection({
                     {browsing ? 'Browsing…' : 'Browse…'}
                   </button>
                 </div>
+                {/^(?:npx|node)(?:\.exe|\.cmd)?$/i.test(editor.command.trim()) &&
+                nodeStatus &&
+                !nodeStatus.installed ? (
+                  <div className="notice notice--warning" role="status" style={{ marginTop: 8 }}>
+                    <Icon name="alert" size={15} />
+                    <span style={{ flex: 1 }}>
+                      Node.js (npm/npx) was not found on this PC.
+                    </span>
+                    <button
+                      type="button"
+                      className="btn btn--secondary btn--sm"
+                      disabled={installingNode || !nodeStatus.wingetAvailable}
+                      onClick={() => void handleInstallNode()}
+                      data-testid="mcp-install-node-btn"
+                    >
+                      {installingNode ? 'Installing…' : 'Install Node.js LTS via winget'}
+                    </button>
+                  </div>
+                ) : null}
               </div>
 
               <div className="mcp-field">

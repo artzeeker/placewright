@@ -213,6 +213,7 @@ export function AssetsView({
   // Phase A4: MCP-First Upload, Live Insert, Auto-LOD, Budget
   const [uploadRoute, setUploadRoute] = useState<AssetUploadRouteStatus | null>(null)
   const [uploadEvent, setUploadEvent] = useState<AssetUploadEvent | null>(null)
+  const [copiedFolderPath, setCopiedFolderPath] = useState(false)
   const [studioCaps, setStudioCaps] = useState<StudioAssetInsertCapabilities | null>(null)
   const [selectedStudioId, setSelectedStudioId] = useState('')
   const [insertParentPath, setInsertParentPath] = useState('game.Workspace')
@@ -2290,6 +2291,25 @@ export function AssetsView({
                   </div>
                 ) : (
                   <div className="assets-btn-row">
+                    {uploadRoute?.mcp.studioId && !uploadRoute.mcp.pathApproved && project?.path ? (
+                      <button
+                        type="button"
+                        className="btn btn--secondary btn--sm"
+                        data-testid="assets-copy-folder-btn"
+                        onClick={() => {
+                          void navigator.clipboard
+                            ?.writeText(project.path)
+                            .then(() => {
+                              setCopiedFolderPath(true)
+                              window.setTimeout(() => setCopiedFolderPath(false), 2000)
+                            })
+                            .catch(() => undefined)
+                        }}
+                      >
+                        <Icon name={copiedFolderPath ? 'check' : 'file'} size={12} />
+                        {copiedFolderPath ? 'Copied Path' : 'Copy Folder Path'}
+                      </button>
+                    ) : null}
                     {uploadRoute?.mcp.studioId &&
                     (!uploadRoute.mcp.hasAssetRead || !uploadRoute.mcp.hasAssetWrite) &&
                     uploadRoute.mcp.requestsEnabled ? (

@@ -4,7 +4,18 @@ import {
   type AddCustomAgentInput,
   type AgentFeature,
   type AgentId,
+  type AgentInstallProgressEvent,
+  type AgentInstallResult,
   type AgentModelsResult,
+  type DirectApiStatus,
+  type DirectApiUpdateInput,
+  type GitHubAuthStatus,
+  type GitHubDeviceFlowPollResult,
+  type GitHubDeviceFlowStart,
+  type InstallableAgentSummary,
+  type McpPresetSummary,
+  type NodeRuntimeStatus,
+  type StudioVfsGrantsStatus,
   type AppPreferencesUpdate,
   type AppUpdateStatus,
   type ChatPermissionMode,
@@ -155,7 +166,28 @@ const api: PlacewrightApi = {
     getRobloxOpenCloud: () =>
       invoke<RobloxOpenCloudStatus>(IPC_CHANNELS.settingsGetRobloxOpenCloud),
     setRobloxOpenCloud: (input: RobloxOpenCloudUpdateInput) =>
-      invoke<RobloxOpenCloudStatus>(IPC_CHANNELS.settingsSetRobloxOpenCloud, input)
+      invoke<RobloxOpenCloudStatus>(IPC_CHANNELS.settingsSetRobloxOpenCloud, input),
+    getDirectApi: () =>
+      invoke<DirectApiStatus>(IPC_CHANNELS.settingsGetDirectApi),
+    setDirectApi: (input: DirectApiUpdateInput) =>
+      invoke<DirectApiStatus>(IPC_CHANNELS.settingsSetDirectApi, input)
+  },
+  github: {
+    authStatus: (refresh) =>
+      invoke<GitHubAuthStatus>(IPC_CHANNELS.githubAuthStatus, refresh),
+    startDeviceFlow: (clientId) =>
+      invoke<GitHubDeviceFlowStart>(IPC_CHANNELS.githubAuthStartDeviceFlow, clientId),
+    pollDeviceFlow: (deviceCode, clientId) =>
+      invoke<GitHubDeviceFlowPollResult>(
+        IPC_CHANNELS.githubAuthPollDeviceFlow,
+        deviceCode,
+        clientId
+      ),
+    setToken: (token) =>
+      invoke<GitHubAuthStatus>(IPC_CHANNELS.githubAuthSetToken, token),
+    setOAuthClientId: (clientId) =>
+      invoke<GitHubAuthStatus>(IPC_CHANNELS.githubAuthSetOAuthClientId, clientId),
+    signOut: () => invoke<GitHubAuthStatus>(IPC_CHANNELS.githubAuthSignOut)
   },
   updater: {
     getStatus: () => invoke<AppUpdateStatus>(IPC_CHANNELS.updaterGetStatus),
@@ -186,7 +218,24 @@ const api: PlacewrightApi = {
     addCustom: (input: AddCustomAgentInput) =>
       invoke<CustomAgentConfig>(IPC_CHANNELS.agentAddCustom, input),
     removeCustom: (agentId) =>
-      invoke<void>(IPC_CHANNELS.agentRemoveCustom, agentId)
+      invoke<void>(IPC_CHANNELS.agentRemoveCustom, agentId),
+    listInstallable: () =>
+      invoke<InstallableAgentSummary[]>(IPC_CHANNELS.agentListInstallable),
+    install: (agentId) =>
+      invoke<AgentInstallResult>(IPC_CHANNELS.agentInstall, agentId),
+    cancelInstall: () => invoke<void>(IPC_CHANNELS.agentCancelInstall),
+    onInstallProgress: (listener) => {
+      const wrapped = (
+        _event: IpcRendererEvent,
+        payload: AgentInstallProgressEvent
+      ): void => {
+        listener(payload)
+      }
+      ipcRenderer.on(IPC_CHANNELS.agentInstallProgress, wrapped)
+      return () => {
+        ipcRenderer.removeListener(IPC_CHANNELS.agentInstallProgress, wrapped)
+      }
+    }
   },
   mcp: {
     list: (refresh) => invoke<McpServerView[]>(IPC_CHANNELS.mcpList, refresh),
@@ -198,7 +247,10 @@ const api: PlacewrightApi = {
       invoke<McpServerView>(IPC_CHANNELS.mcpSetEnabled, id, enabled),
     delete: (id) => invoke<void>(IPC_CHANNELS.mcpDelete, id),
     probe: (id) => invoke<McpProbeResult>(IPC_CHANNELS.mcpProbe, id),
-    pickCommand: () => invoke<string | null>(IPC_CHANNELS.mcpPickCommand)
+    pickCommand: () => invoke<string | null>(IPC_CHANNELS.mcpPickCommand),
+    listPresets: () => invoke<McpPresetSummary[]>(IPC_CHANNELS.mcpListPresets),
+    enablePreset: (presetId) =>
+      invoke<McpServerView>(IPC_CHANNELS.mcpEnablePreset, presetId)
   },
   files: {
     list: (projectId) => invoke<ProjectFileTree>(IPC_CHANNELS.filesList, projectId),
@@ -412,7 +464,9 @@ const api: PlacewrightApi = {
       invoke<StudioCockpitStatus>(
         IPC_CHANNELS.studioRojoStop,
         projectId
-      )
+      ),
+    vfsGrants: () =>
+      invoke<StudioVfsGrantsStatus>(IPC_CHANNELS.studioVfsGrants)
   },
   chat: {
     listSessions: (projectId) =>
@@ -554,6 +608,10 @@ const api: PlacewrightApi = {
       invoke<OnboardingState>(IPC_CHANNELS.setupCompleteOnboarding),
     resetOnboarding: () =>
       invoke<OnboardingState>(IPC_CHANNELS.setupResetOnboarding),
+    nodeStatus: () =>
+      invoke<NodeRuntimeStatus>(IPC_CHANNELS.setupNodeStatus),
+    installNode: () =>
+      invoke<SetupInstallResult>(IPC_CHANNELS.setupInstallNode),
     onProgress: (listener) => {
       const wrapped = (_event: IpcRendererEvent, payload: SetupProgressEvent): void => {
         listener(payload)

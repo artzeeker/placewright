@@ -9,14 +9,15 @@ export const AGENT_IDS = {
   kiro: 'kiro',
   copilot: 'copilot',
   qwen: 'qwen',
-  auggie: 'auggie'
+  auggie: 'auggie',
+  directApi: 'builtin:direct-api'
 } as const
 
 export type BuiltInAgentId = (typeof AGENT_IDS)[keyof typeof AGENT_IDS]
 export type AgentId = string
 
 const BUILT_IN_AGENT_ID_SET: ReadonlySet<string> = new Set(Object.values(AGENT_IDS))
-const DYNAMIC_AGENT_ID_PATTERN = /^(?:custom|discovered):[a-z0-9][a-z0-9._-]{0,62}$/
+const DYNAMIC_AGENT_ID_PATTERN = /^(?:custom|discovered|builtin):[a-z0-9][a-z0-9._-]{0,62}$/
 
 export const AGENT_PROVIDER_INFO: Record<
   string,
@@ -65,7 +66,91 @@ export const AGENT_PROVIDER_INFO: Record<
   [AGENT_IDS.auggie]: {
     name: 'Augment (Auggie)',
     description: 'Augment Auggie CLI · native ACP mode (--acp)'
+  },
+  [AGENT_IDS.directApi]: {
+    name: 'Built-in API Agent',
+    description: 'In-process agent using your API key (no CLI installation required)'
   }
+}
+
+export const DIRECT_API_PROVIDERS = [
+  'deepseek',
+  'gemini',
+  'openai',
+  'anthropic',
+  'openrouter',
+  'custom'
+] as const
+export type DirectApiProviderId = (typeof DIRECT_API_PROVIDERS)[number]
+
+export interface DirectApiStatus {
+  provider: DirectApiProviderId
+  baseUrl: string
+  customModel: string
+  configured: boolean
+  encryptionAvailable: boolean
+  hasApiKey: boolean
+  maskedKeyHint: string | null
+  configuredProviders: DirectApiProviderId[]
+}
+
+export interface DirectApiUpdateInput {
+  provider?: DirectApiProviderId
+  baseUrl?: string
+  customModel?: string
+  apiKey?: string
+  clearApiKey?: boolean
+}
+
+export interface InstallableAgentSummary {
+  id: AgentId
+  name: string
+  description: string
+  method: 'npm' | 'winget'
+  packageName: string
+  installed: boolean
+  ready: boolean
+  requiresNode: boolean
+}
+
+export interface AgentInstallProgressEvent {
+  agentId: AgentId
+  phase: 'checking' | 'installing-node' | 'installing' | 'scanning' | 'completed' | 'failed' | 'cancelled'
+  message: string
+  logLine: string | null
+}
+
+export interface AgentInstallResult {
+  ok: boolean
+  agentId: AgentId
+  message: string
+  agents: AgentDetection[]
+  cancelled?: boolean
+}
+
+export interface McpPresetSummary {
+  id: string
+  name: string
+  displayName: string
+  description: string
+  transport: 'http' | 'sse'
+  url: string
+  requiresGitHubAuth: boolean
+  installed: boolean
+}
+
+export interface NodeRuntimeStatus {
+  installed: boolean
+  nodePath: string | null
+  npmPath: string | null
+  version: string | null
+  wingetAvailable: boolean
+}
+
+export interface StudioVfsGrantsStatus {
+  defaultProjectsDir: string
+  grantedDirs: string[]
+  defaultDirApproved: boolean
 }
 
 export interface CustomAgentConfig {
@@ -472,13 +557,43 @@ export interface GitWorkingTreeDiff {
   binary: boolean
 }
 
+export type GitHubAuthSource = 'oauth' | 'pat' | 'gh-cli' | 'none'
+
 export interface GitHubCliStatus {
   available: boolean
   version: string | null
   authenticated: boolean
   account: string | null
   host: string | null
+  authSource?: GitHubAuthSource
   message: string | null
+}
+
+export interface GitHubAuthStatus {
+  authenticated: boolean
+  account: string | null
+  name: string | null
+  email: string | null
+  source: GitHubAuthSource
+  maskedTokenHint: string | null
+  encryptionAvailable: boolean
+  oauthClientIdConfigured: boolean
+  oauthClientId: string
+  message: string | null
+}
+
+export interface GitHubDeviceFlowStart {
+  deviceCode: string
+  userCode: string
+  verificationUri: string
+  expiresIn: number
+  interval: number
+}
+
+export interface GitHubDeviceFlowPollResult {
+  status: 'pending' | 'slow_down' | 'authorized' | 'expired' | 'denied' | 'error'
+  authStatus?: GitHubAuthStatus
+  error?: string
 }
 
 export interface GitHubRepoInfo {
@@ -1905,6 +2020,21 @@ export interface PlacewrightApi {
     setRobloxOpenCloud: (
       input: RobloxOpenCloudUpdateInput
     ) => Promise<IpcResult<RobloxOpenCloudStatus>>
+    getDirectApi: () => Promise<IpcResult<DirectApiStatus>>
+    setDirectApi: (
+      input: DirectApiUpdateInput
+    ) => Promise<IpcResult<DirectApiStatus>>
+  }
+  github: {
+    authStatus: (refresh?: boolean) => Promise<IpcResult<GitHubAuthStatus>>
+    startDeviceFlow: (clientId?: string) => Promise<IpcResult<GitHubDeviceFlowStart>>
+    pollDeviceFlow: (
+      deviceCode: string,
+      clientId?: string
+    ) => Promise<IpcResult<GitHubDeviceFlowPollResult>>
+    setToken: (token: string) => Promise<IpcResult<GitHubAuthStatus>>
+    setOAuthClientId: (clientId: string) => Promise<IpcResult<GitHubAuthStatus>>
+    signOut: () => Promise<IpcResult<GitHubAuthStatus>>
   }
   updater: {
     getStatus: () => Promise<IpcResult<AppUpdateStatus>>
@@ -1923,6 +2053,12 @@ export interface PlacewrightApi {
     ) => Promise<IpcResult<AgentModelsResult>>
     addCustom: (input: AddCustomAgentInput) => Promise<IpcResult<CustomAgentConfig>>
     removeCustom: (agentId: AgentId) => Promise<IpcResult<void>>
+    listInstallable: () => Promise<IpcResult<InstallableAgentSummary[]>>
+    install: (agentId: AgentId) => Promise<IpcResult<AgentInstallResult>>
+    cancelInstall: () => Promise<IpcResult<void>>
+    onInstallProgress: (
+      listener: (event: AgentInstallProgressEvent) => void
+    ) => () => void
   }
   mcp: {
     list: (refresh?: boolean) => Promise<IpcResult<McpServerView[]>>
@@ -1932,6 +2068,8 @@ export interface PlacewrightApi {
     delete: (id: string) => Promise<IpcResult<void>>
     probe: (id: string) => Promise<IpcResult<McpProbeResult>>
     pickCommand: () => Promise<IpcResult<string | null>>
+    listPresets: () => Promise<IpcResult<McpPresetSummary[]>>
+    enablePreset: (presetId: string) => Promise<IpcResult<McpServerView>>
   }
   files: {
     list: (projectId: string) => Promise<IpcResult<ProjectFileTree>>
@@ -2080,6 +2218,7 @@ export interface PlacewrightApi {
     ) => Promise<IpcResult<StudioSaveScreenshotResult>>
     rojoStart: (projectId: string) => Promise<IpcResult<StudioCockpitStatus>>
     rojoStop: (projectId: string) => Promise<IpcResult<StudioCockpitStatus>>
+    vfsGrants: () => Promise<IpcResult<StudioVfsGrantsStatus>>
   }
   chat: {
     listSessions: (projectId?: string) => Promise<IpcResult<ChatSessionSummary[]>>
@@ -2177,6 +2316,8 @@ export interface PlacewrightApi {
     ) => Promise<IpcResult<ProjectInitResult>>
     completeOnboarding: () => Promise<IpcResult<OnboardingState>>
     resetOnboarding: () => Promise<IpcResult<OnboardingState>>
+    nodeStatus: () => Promise<IpcResult<NodeRuntimeStatus>>
+    installNode: () => Promise<IpcResult<SetupInstallResult>>
     onProgress: (listener: (event: SetupProgressEvent) => void) => () => void
   }
   scene: {
@@ -2337,6 +2478,14 @@ export const IPC_CHANNELS = {
   settingsSetFeatureAgent: 'settings:set-feature-agent',
   settingsGetRobloxOpenCloud: 'settings:get-roblox-open-cloud',
   settingsSetRobloxOpenCloud: 'settings:set-roblox-open-cloud',
+  settingsGetDirectApi: 'settings:get-direct-api',
+  settingsSetDirectApi: 'settings:set-direct-api',
+  githubAuthStatus: 'github:auth-status',
+  githubAuthStartDeviceFlow: 'github:auth-start-device-flow',
+  githubAuthPollDeviceFlow: 'github:auth-poll-device-flow',
+  githubAuthSetToken: 'github:auth-set-token',
+  githubAuthSetOAuthClientId: 'github:auth-set-oauth-client-id',
+  githubAuthSignOut: 'github:auth-sign-out',
   updaterGetStatus: 'updater:get-status',
   updaterCheck: 'updater:check',
   updaterDownload: 'updater:download',
@@ -2347,6 +2496,10 @@ export const IPC_CHANNELS = {
   agentListModels: 'agent:list-models',
   agentAddCustom: 'agent:add-custom',
   agentRemoveCustom: 'agent:remove-custom',
+  agentListInstallable: 'agent:list-installable',
+  agentInstall: 'agent:install',
+  agentCancelInstall: 'agent:cancel-install',
+  agentInstallProgress: 'agent:install-progress',
   mcpList: 'mcp:list',
   mcpCreate: 'mcp:create',
   mcpUpdate: 'mcp:update',
@@ -2354,6 +2507,8 @@ export const IPC_CHANNELS = {
   mcpDelete: 'mcp:delete',
   mcpProbe: 'mcp:probe',
   mcpPickCommand: 'mcp:pick-command',
+  mcpListPresets: 'mcp:list-presets',
+  mcpEnablePreset: 'mcp:enable-preset',
   filesList: 'files:list',
   filesRead: 'files:read',
   filesWrite: 'files:write',
@@ -2407,6 +2562,7 @@ export const IPC_CHANNELS = {
   studioSaveScreenshot: 'studio:save-screenshot',
   studioRojoStart: 'studio:rojo-start',
   studioRojoStop: 'studio:rojo-stop',
+  studioVfsGrants: 'studio:vfs-grants',
   chatListSessions: 'chat:list-sessions',
   chatCreateSession: 'chat:create-session',
   chatGetSession: 'chat:get-session',
@@ -2444,6 +2600,8 @@ export const IPC_CHANNELS = {
   setupInitializeProject: 'setup:initialize-project',
   setupCompleteOnboarding: 'setup:complete-onboarding',
   setupResetOnboarding: 'setup:reset-onboarding',
+  setupNodeStatus: 'setup:node-status',
+  setupInstallNode: 'setup:install-node',
   setupProgress: 'setup:progress',
   setupPickDefaultProjectsDir: 'setup:pick-default-projects-dir',
   setupSuggestProjectName: 'setup:suggest-project-name',

@@ -16,6 +16,7 @@ import {
   isAgentId,
   isChatPermissionMode,
   type AgentId,
+  type DirectApiProviderId,
   type AgentMessagePart,
   type ChangeFileEntry,
   type ChatEvent,
@@ -56,6 +57,7 @@ import type { ProcessSupervisor } from '../process/processSupervisor'
 import type { Logger } from '../logging/logger'
 import { redactText } from '../logging/logger'
 import { AcpClient } from '../acp/acpClient'
+import { DirectApiClient } from '../agents/directApiClient'
 import type { ResolvedMcpBundle } from '../mcp/mcpService'
 import {
   ChangeTracker,
@@ -68,6 +70,12 @@ export interface ChatServiceDeps {
   projectService: ProjectService
   settingsService: SettingsService
   agents: AgentService
+  getDirectApiAuth?: () => {
+    provider: DirectApiProviderId
+    apiKey: string
+    baseUrl: string
+    customModel: string
+  } | null
   mcpService?: {
     resolveForAgent(
       capabilities?: AgentCapabilities | null
@@ -105,7 +113,7 @@ interface RuntimeSession {
   parts: TimelinePart[]
   nextSeq: number
   state: ChatSessionState
-  client: AcpClient | null
+  client: AcpClient | DirectApiClient | null
   acpSessionId: string | null
   pendingPermissions: Set<string>
   running: boolean
@@ -1505,21 +1513,47 @@ export class ChatService {
     runtime.error = null
     this.emitSession(runtime)
 
-    const client = new AcpClient({
-      processId: `chat-${runtime.record.id}`,
-      commandPath: detection.commandPath,
-      args: provider.args,
-      cwd: projectPath,
-      supervisor: this.deps.supervisor,
-      logger: this.deps.logger,
-      appVersion: this.deps.appVersion,
-      onPermissionRequest: (request, signal) => this.handlePermissionRequest(runtime, request, signal),
-      onSessionUpdate: (notification) => this.handleSessionUpdate(runtime, notification),
-      onStderr: (line) => {
-        this.deps.logger.debug('Agent stderr', { sessionId: runtime.record.id, line })
-      },
-      onClosed: (reason) => this.handleAgentClosed(runtime, reason)
-    })
+    let client: AcpClient | DirectApiClient
+    if (agentId === AGENT_IDS.directApi) {
+      const auth = this.deps.getDirectApiAuth?.()
+      if (!auth?.apiKey) {
+        throw new Error(
+          'Built-in API Agent is not configured. Add an API key in Agent & Settings.'
+        )
+      }
+      client = new DirectApiClient({
+        processId: `chat-${runtime.record.id}`,
+        provider: auth.provider,
+        apiKey: auth.apiKey,
+        baseUrl: auth.baseUrl || undefined,
+        defaultModel: runtime.record.modelId || auth.customModel || undefined,
+        cwd: projectPath,
+        supervisor: this.deps.supervisor,
+        logger: this.deps.logger,
+        allowTools: true,
+        onPermissionRequest: (request, signal) =>
+          this.handlePermissionRequest(runtime, request, signal),
+        onSessionUpdate: (notification) =>
+          this.handleSessionUpdate(runtime, notification),
+        onClosed: (reason) => this.handleAgentClosed(runtime, reason)
+      })
+    } else {
+      client = new AcpClient({
+        processId: `chat-${runtime.record.id}`,
+        commandPath: detection.commandPath,
+        args: provider.args,
+        cwd: projectPath,
+        supervisor: this.deps.supervisor,
+        logger: this.deps.logger,
+        appVersion: this.deps.appVersion,
+        onPermissionRequest: (request, signal) => this.handlePermissionRequest(runtime, request, signal),
+        onSessionUpdate: (notification) => this.handleSessionUpdate(runtime, notification),
+        onStderr: (line) => {
+          this.deps.logger.debug('Agent stderr', { sessionId: runtime.record.id, line })
+        },
+        onClosed: (reason) => this.handleAgentClosed(runtime, reason)
+      })
+    }
     runtime.client = client
 
     const assertStillActive = (): void => {

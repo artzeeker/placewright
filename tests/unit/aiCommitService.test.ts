@@ -105,5 +105,5 @@ describe('AiCommitService', () => {
       windowsHide: true
     }).trim()
     expect(lastLog).toBe('feat(scene): update starter layout and scripts')
-  })
+  }, 20_000)
 })

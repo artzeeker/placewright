@@ -16,7 +16,8 @@ import {
   type SetupProgressEvent,
   type SetupRokitInstallMethod,
   type SetupRokitToolId,
-  type SetupToolCheck
+  type SetupToolCheck,
+  type StudioVfsGrantsStatus
 } from '@shared/contracts'
 import { Icon } from './Icon'
 import { StatusPill, type Tone } from './StatusPill'
@@ -106,6 +107,8 @@ export function SetupPipeline({
   const [rokitTrustApproved, setRokitTrustApproved] = useState(false)
   const [studioPolling, setStudioPolling] = useState(false)
   const [studioMessage, setStudioMessage] = useState<string | null>(null)
+  const [vfsGrants, setVfsGrants] = useState<StudioVfsGrantsStatus | null>(null)
+  const [vfsCopied, setVfsCopied] = useState(false)
 
   const [overridePath, setOverridePath] = useState('')
   const [probeResult, setProbeResult] = useState<AcpProbeResult | null>(null)
@@ -160,8 +163,20 @@ export function SetupPipeline({
     }
   }, [])
 
+  const loadVfsGrants = useCallback(async (): Promise<void> => {
+    try {
+      const res = await window.placewright.studio.vfsGrants()
+      if (mountedRef.current && res.ok) {
+        setVfsGrants(res.value)
+      }
+    } catch {
+      // Optional helper; ignore if unavailable.
+    }
+  }, [])
+
   useEffect(() => {
     void runScan(false)
+    void loadVfsGrants()
     void window.placewright.setup
       .getDefaultProjectsDir()
       .then(async (res) => {
@@ -174,7 +189,13 @@ export function SetupPipeline({
         }
       })
       .catch(() => undefined)
-  }, [runScan])
+  }, [runScan, loadVfsGrants])
+
+  useEffect(() => {
+    if (step === 'studio') {
+      void loadVfsGrants()
+    }
+  }, [step, loadVfsGrants])
 
   useEffect(() => {
     const unsubscribe = window.placewright.setup.onProgress((event) => {
@@ -1115,7 +1136,11 @@ export function SetupPipeline({
                   <div className="setup-card__head">
                     <div>
                       <h3>GitHub CLI (Optional)</h3>
-                      <p>{ghTool?.message ?? 'GitHub CLI is installed.'}</p>
+                      <p>
+                        {ghTool?.message ?? 'GitHub CLI is installed.'}{' '}
+                        Built-in GitHub sign-in works in the Git tab without installing{' '}
+                        <code>gh</code>.
+                      </p>
                     </div>
                     <StatusPill tone={toolTone(ghTool)} dot>
                       {toolStatusLabel(ghTool)}
@@ -1494,6 +1519,57 @@ export function SetupPipeline({
                     </div>
                   ) : null}
                 </section>
+
+                <section className="setup-card" data-testid="studio-vfs-helper-card">
+                  <div className="setup-card__head">
+                    <div>
+                      <h3>Local File Access Helper</h3>
+                      <p>
+                        In Roblox Studio → Assistant Settings → MCP Permissions → Local file
+                        access, add your parent projects folder once so all child projects are
+                        automatically covered for keyless uploads.
+                      </p>
+                    </div>
+                    <StatusPill
+                      tone={vfsGrants?.defaultDirApproved ? 'success' : 'warning'}
+                      dot
+                    >
+                      {vfsGrants?.defaultDirApproved ? 'Approved' : 'Action needed'}
+                    </StatusPill>
+                  </div>
+                  <div className="setup-card__meta">
+                    <code>{vfsGrants?.defaultProjectsDir ?? (defaultProjectsDir || '—')}</code>
+                  </div>
+                  <div className="setup-card__actions">
+                    <button
+                      type="button"
+                      className="btn btn--secondary btn--small"
+                      disabled={!vfsGrants?.defaultProjectsDir && !defaultProjectsDir}
+                      onClick={() => {
+                        const target = vfsGrants?.defaultProjectsDir || defaultProjectsDir
+                        if (!target) return
+                        void navigator.clipboard
+                          ?.writeText(target)
+                          .then(() => {
+                            setVfsCopied(true)
+                            window.setTimeout(() => setVfsCopied(false), 2000)
+                          })
+                          .catch(() => undefined)
+                      }}
+                    >
+                      <Icon name={vfsCopied ? 'check' : 'file'} size={14} />
+                      {vfsCopied ? 'Copied path' : 'Copy Projects Folder Path'}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn--ghost btn--small"
+                      onClick={() => void loadVfsGrants()}
+                    >
+                      <Icon name="refresh" size={14} />
+                      Refresh
+                    </button>
+                  </div>
+                </section>
               </>
             ) : step === 'agent' ? (
               <>
@@ -1580,6 +1656,16 @@ export function SetupPipeline({
                         Save
                       </button>
                     </div>
+                  </div>
+
+                  <div className="notice notice--info" role="status">
+                    <Icon name="sparkles" size={16} />
+                    <span>
+                      No CLI agent installed yet? Open <strong>Agent &amp; Settings</strong> after
+                      setup to use the <strong>Built-in API Agent</strong> (just paste an API key)
+                      or install popular agents (omp, OpenCode, Gemini CLI, Claude ACP, Codex ACP,
+                      Goose) in 1 click.
+                    </span>
                   </div>
 
                   <div className="setup-card__actions">

@@ -3,6 +3,8 @@ import { writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { BrowserWindow, dialog, ipcMain, shell } from 'electron'
 import {
+  AGENT_IDS,
+  DIRECT_API_PROVIDERS,
   IPC_CHANNELS,
   isAgentFeature,
   isAgentId,
@@ -16,8 +18,19 @@ import {
   type AddCustomAgentInput,
   type AgentFeature,
   type AgentId,
+  type AgentInstallResult,
   type AgentDetection,
   type AgentModelsResult,
+  type DirectApiProviderId,
+  type DirectApiStatus,
+  type DirectApiUpdateInput,
+  type GitHubAuthStatus,
+  type GitHubDeviceFlowPollResult,
+  type GitHubDeviceFlowStart,
+  type InstallableAgentSummary,
+  type McpPresetSummary,
+  type NodeRuntimeStatus,
+  type StudioVfsGrantsStatus,
   type AppInfo,
   type AppPreferencesUpdate,
   type AppUpdateStatus,
@@ -119,6 +132,9 @@ import type { ProjectService } from '../projects/projectService'
 import type { SettingsService } from '../settings/settingsService'
 import type { AgentService } from '../agents/agentService'
 import type { AgentModelsService } from '../agents/agentModelsService'
+import type { AgentInstallerService } from '../agents/agentInstallerService'
+import type { GitHubAuthService } from '../git/githubAuthService'
+import type { SecretVault } from '../security/secretVault'
 import type { ProcessSupervisor } from '../process/processSupervisor'
 import { redactText, type Logger } from '../logging/logger'
 import { probeAcpConnection } from '../acp/probeAcp'
@@ -142,6 +158,10 @@ import type { McpService } from '../mcp/mcpService'
 import type { AssetsService } from '../assets/assetsService'
 import type { RobloxUploadService } from '../assets/robloxUploadService'
 import {
+  isPathWithinApprovedDirectories,
+  readRobloxVfsGrantDirectories
+} from '../studio/studioService'
+import {
   detectRojoPlugin,
   getDefaultProjectsDir,
   getManagedToolsDir
@@ -159,6 +179,9 @@ export interface IpcServices {
   settingsService: SettingsService
   agentService: AgentService
   agentModelsService?: AgentModelsService
+  agentInstallerService?: AgentInstallerService
+  githubAuthService?: GitHubAuthService
+  secretVault?: SecretVault
   supervisor: ProcessSupervisor
   logger: Logger
   defaultProbeCwd: string
@@ -923,6 +946,222 @@ export function registerIpcHandlers(services: IpcServices): void {
     { mutating: true }
   )
 
+  handle<InstallableAgentSummary[]>(
+    services,
+    IPC_CHANNELS.agentListInstallable,
+    () => {
+      if (!services.agentInstallerService) {
+        return []
+      }
+      return services.agentInstallerService.listInstallable()
+    }
+  )
+
+  handle<AgentInstallResult>(
+    services,
+    IPC_CHANNELS.agentInstall,
+    (rawAgentId) => {
+      if (!services.agentInstallerService) {
+        throw new Error('Agent installer service is not available.')
+      }
+      const id = requireAgentId(rawAgentId)
+      return services.agentInstallerService.installAgent(id)
+    },
+    { mutating: true }
+  )
+
+  handle<void>(
+    services,
+    IPC_CHANNELS.agentCancelInstall,
+    async () => {
+      await services.agentInstallerService?.cancelInstall()
+    },
+    { mutating: true }
+  )
+
+  const buildDirectApiStatus = (): DirectApiStatus => {
+    const cfg = services.settingsService.getDirectApiConfig()
+    const vault = services.secretVault
+    const encryptionAvailable = Boolean(vault?.isAvailable())
+    const keyName = `directApi.key.${cfg.provider}`
+    const hasApiKey = Boolean(vault?.has(keyName))
+    const maskedKeyHint = vault?.getMaskedHint(keyName) ?? null
+    const configuredProviders = vault
+      ? DIRECT_API_PROVIDERS.filter((provider) =>
+          vault.has(`directApi.key.${provider}`)
+        )
+      : []
+    const configured =
+      cfg.provider === 'custom'
+        ? hasApiKey && Boolean(cfg.baseUrl.trim())
+        : hasApiKey
+    return {
+      provider: cfg.provider,
+      baseUrl: cfg.baseUrl,
+      customModel: cfg.customModel,
+      configured,
+      encryptionAvailable,
+      hasApiKey,
+      maskedKeyHint,
+      configuredProviders
+    }
+  }
+
+  handle<DirectApiStatus>(
+    services,
+    IPC_CHANNELS.settingsGetDirectApi,
+    () => buildDirectApiStatus()
+  )
+
+  handle<DirectApiStatus>(
+    services,
+    IPC_CHANNELS.settingsSetDirectApi,
+    (rawInput) => {
+      if (!rawInput || typeof rawInput !== 'object' || Array.isArray(rawInput)) {
+        throw new Error('Direct API settings must be an object.')
+      }
+      const record = rawInput as Record<string, unknown>
+      const input: DirectApiUpdateInput = {
+        ...(typeof record.provider === 'string' &&
+        (DIRECT_API_PROVIDERS as readonly string[]).includes(record.provider)
+          ? { provider: record.provider as DirectApiProviderId }
+          : {}),
+        ...(typeof record.baseUrl === 'string' ? { baseUrl: record.baseUrl } : {}),
+        ...(typeof record.customModel === 'string'
+          ? { customModel: record.customModel }
+          : {}),
+        ...(typeof record.apiKey === 'string' ? { apiKey: record.apiKey } : {}),
+        ...(typeof record.clearApiKey === 'boolean'
+          ? { clearApiKey: record.clearApiKey }
+          : {})
+      }
+      const patch: {
+        provider?: DirectApiProviderId
+        baseUrl?: string
+        customModel?: string
+      } = {}
+      if (input.provider !== undefined) patch.provider = input.provider
+      if (input.baseUrl !== undefined) patch.baseUrl = input.baseUrl
+      if (input.customModel !== undefined) patch.customModel = input.customModel
+      services.settingsService.setDirectApiConfig(patch)
+
+      const activeProvider = services.settingsService.getDirectApiConfig().provider
+      if (input.clearApiKey) {
+        services.secretVault?.delete(`directApi.key.${activeProvider}`)
+      } else if (typeof input.apiKey === 'string' && input.apiKey.trim()) {
+        if (!services.secretVault) {
+          throw new Error('Credential vault is not available.')
+        }
+        services.secretVault.set(`directApi.key.${activeProvider}`, input.apiKey.trim())
+      }
+      services.agentModelsService?.invalidate(AGENT_IDS.directApi)
+      services.environmentService?.invalidate()
+      return buildDirectApiStatus()
+    },
+    { mutating: true }
+  )
+
+  handle<GitHubAuthStatus>(
+    services,
+    IPC_CHANNELS.githubAuthStatus,
+    (refresh) => {
+      if (!services.githubAuthService) {
+        return {
+          authenticated: false,
+          account: null,
+          name: null,
+          email: null,
+          source: 'none',
+          maskedTokenHint: null,
+          encryptionAvailable: false,
+          oauthClientIdConfigured: false,
+          oauthClientId: '',
+          message: 'Built-in GitHub authentication is unavailable.'
+        }
+      }
+      return services.githubAuthService.getStatus(refresh === true)
+    }
+  )
+
+  handle<GitHubDeviceFlowStart>(
+    services,
+    IPC_CHANNELS.githubAuthStartDeviceFlow,
+    (clientId) => {
+      if (!services.githubAuthService) {
+        throw new Error('Built-in GitHub authentication is unavailable.')
+      }
+      return services.githubAuthService.startDeviceFlow(
+        typeof clientId === 'string' ? clientId : undefined
+      )
+    },
+    { mutating: true }
+  )
+
+  handle<GitHubDeviceFlowPollResult>(
+    services,
+    IPC_CHANNELS.githubAuthPollDeviceFlow,
+    async (deviceCode, clientId) => {
+      if (!services.githubAuthService) {
+        throw new Error('Built-in GitHub authentication is unavailable.')
+      }
+      const res = await services.githubAuthService.pollDeviceFlow(
+        requireString(deviceCode, 'Device code'),
+        typeof clientId === 'string' ? clientId : undefined
+      )
+      if (res.status === 'authorized') {
+        services.gitService.invalidateGhStatusCache()
+      }
+      return res
+    },
+    { mutating: true }
+  )
+
+  handle<GitHubAuthStatus>(
+    services,
+    IPC_CHANNELS.githubAuthSetToken,
+    async (token) => {
+      if (!services.githubAuthService) {
+        throw new Error('Built-in GitHub authentication is unavailable.')
+      }
+      const status = await services.githubAuthService.setPersonalAccessToken(
+        requireString(token, 'GitHub token')
+      )
+      services.gitService.invalidateGhStatusCache()
+      return status
+    },
+    { mutating: true }
+  )
+
+  handle<GitHubAuthStatus>(
+    services,
+    IPC_CHANNELS.githubAuthSetOAuthClientId,
+    (clientId) => {
+      if (!services.githubAuthService) {
+        throw new Error('Built-in GitHub authentication is unavailable.')
+      }
+      if (typeof clientId !== 'string') {
+        throw new Error('OAuth Client ID must be a string.')
+      }
+      services.githubAuthService.setOAuthClientId(clientId)
+      return services.githubAuthService.getStatus(false)
+    },
+    { mutating: true }
+  )
+
+  handle<GitHubAuthStatus>(
+    services,
+    IPC_CHANNELS.githubAuthSignOut,
+    async () => {
+      if (!services.githubAuthService) {
+        throw new Error('Built-in GitHub authentication is unavailable.')
+      }
+      const status = await services.githubAuthService.signOut()
+      services.gitService.invalidateGhStatusCache()
+      return status
+    },
+    { mutating: true }
+  )
+
   handle<AcpProbeResult>(
     services,
     IPC_CHANNELS.agentProbe,
@@ -950,6 +1189,42 @@ export function registerIpcHandlers(services: IpcServices): void {
       const provider = services.agentService.getProvider(agentId)
       if (detection.status !== 'ready' || !detection.commandPath) {
         throw new Error(detection.message ?? `${provider.name} is not available.`)
+      }
+
+      if (agentId === AGENT_IDS.directApi) {
+        const started = Date.now()
+        const models = services.agentModelsService
+          ? await services.agentModelsService.listModels(AGENT_IDS.directApi, cwd, true)
+          : null
+        const durationMs = Math.max(0, Date.now() - started)
+        if (models?.error) {
+          return {
+            ok: false,
+            protocolVersion: 1,
+            agentName: detection.name,
+            agentVersion: detection.version,
+            capabilities: ['mcp.http'],
+            authMethodCount: 0,
+            sessionCreated: false,
+            sessionId: null,
+            configOptionNames: [],
+            error: models.error,
+            durationMs
+          }
+        }
+        return {
+          ok: true,
+          protocolVersion: 1,
+          agentName: detection.name,
+          agentVersion: detection.version,
+          capabilities: ['mcp.http'],
+          authMethodCount: 0,
+          sessionCreated: true,
+          sessionId: 'direct-api-ready',
+          configOptionNames: ['model', 'reasoning_effort'],
+          error: null,
+          durationMs
+        }
       }
 
       return probeAcpConnection({
@@ -1034,6 +1309,25 @@ export function registerIpcHandlers(services: IpcServices): void {
     }
     return services.mcpService.probeServer(requireString(id, 'MCP server id'))
   })
+
+  handle<McpPresetSummary[]>(services, IPC_CHANNELS.mcpListPresets, () => {
+    if (!services.mcpService) {
+      return []
+    }
+    return services.mcpService.listPresets()
+  })
+
+  handle<McpServerView>(
+    services,
+    IPC_CHANNELS.mcpEnablePreset,
+    (presetId) => {
+      if (!services.mcpService) {
+        throw new Error('MCP service is not available.')
+      }
+      return services.mcpService.enablePreset(requireString(presetId, 'Preset id'))
+    },
+    { mutating: true }
+  )
 
   handle<string | null>(services, IPC_CHANNELS.mcpPickCommand, async () => {
     const options: Electron.OpenDialogOptions = {
@@ -1782,6 +2076,29 @@ export function registerIpcHandlers(services: IpcServices): void {
     { mutating: true }
   )
 
+  handle<StudioVfsGrantsStatus>(
+    services,
+    IPC_CHANNELS.studioVfsGrants,
+    () => {
+      const saved =
+        typeof services.settingsService.getDefaultProjectsDir === 'function'
+          ? services.settingsService.getDefaultProjectsDir()
+          : ''
+      const defaultProjectsDir = path.resolve(saved || getDefaultProjectsDir(process.env))
+      const grantedDirs = readRobloxVfsGrantDirectories(process.env, process.platform)
+      const defaultDirApproved = isPathWithinApprovedDirectories(
+        defaultProjectsDir,
+        grantedDirs,
+        process.platform
+      )
+      return {
+        defaultProjectsDir,
+        grantedDirs,
+        defaultDirApproved
+      }
+    }
+  )
+
   handle<ChatSessionSummary[]>(
     services,
     IPC_CHANNELS.chatListSessions,
@@ -2439,6 +2756,29 @@ export function registerIpcHandlers(services: IpcServices): void {
     { mutating: true }
   )
 
+  handle<NodeRuntimeStatus>(
+    services,
+    IPC_CHANNELS.setupNodeStatus,
+    () => {
+      if (!services.setupServices?.toolInstallerService) {
+        throw new Error('Tool installer service is not available.')
+      }
+      return services.setupServices.toolInstallerService.getNodeRuntimeStatus()
+    }
+  )
+
+  handle<SetupInstallResult>(
+    services,
+    IPC_CHANNELS.setupInstallNode,
+    () => {
+      if (!services.setupServices?.toolInstallerService) {
+        throw new Error('Tool installer service is not available.')
+      }
+      return services.setupServices.toolInstallerService.installNodeJs()
+    },
+    { mutating: true }
+  )
+
   handle<string | null>(
     services,
     IPC_CHANNELS.setupPickDefaultProjectsDir,
@@ -2516,7 +2856,7 @@ export function registerIpcHandlers(services: IpcServices): void {
   handle<ToolchainUpdateResult>(
     services,
     IPC_CHANNELS.setupUpdateProjectTools,
-    (projectId, tools) => {
+    async (projectId, tools) => {
       const id = requireString(projectId, 'Project id')
       if (!services.toolchainUpdateService) {
         throw new Error('Toolchain update service is not available.')
@@ -2528,7 +2868,25 @@ export function registerIpcHandlers(services: IpcServices): void {
         }
         normalized = tools
       }
-      return services.toolchainUpdateService.updateProjectTools(id, normalized)
+      const result = await services.toolchainUpdateService.updateProjectTools(id, normalized)
+      if (
+        result.updatedTools.includes('rojo') &&
+        !result.rojoPluginUpdated &&
+        services.setupServices?.toolInstallerService
+      ) {
+        const project = services.projectService.findById(id)
+        const sync = await services.setupServices.toolInstallerService
+          .syncRojoPluginIfNeeded(project?.path)
+          .catch(() => null)
+        if (sync?.synced) {
+          return {
+            ...result,
+            rojoPluginUpdated: true,
+            rojoPluginError: null
+          }
+        }
+      }
+      return result
     },
     { mutating: true }
   )
