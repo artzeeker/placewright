@@ -2,7 +2,7 @@
 
 **English** · [ไทย](./DESIGN-SYSTEM.th.md)
 
-Related: [AGENTS](./AGENTS.md) · [Plan](./PLAN.md)
+Related: [README](../README.md)
 
 Roblue uses a **calm, flat, monochrome-first neutral charcoal** studio aesthetic anchored by **Roblue Blue (`#3661FF` brand / `#3b63f6` primary CTA)** from `build/icon.svg`. Pure black/white glare, rainbow status badges, and card-inside-card nesting are avoided so the interface stays comfortable for long sessions.
 

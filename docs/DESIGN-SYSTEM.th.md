@@ -2,7 +2,7 @@
 
 [English](./DESIGN-SYSTEM.md) · **ไทย**
 
-ที่เกี่ยวข้อง: [AGENTS](./AGENTS.th.md) · [Plan](./PLAN.th.md)
+ที่เกี่ยวข้อง: [README](../README.th.md)
 
 Roblue ใช้สไตล์ **Neutral Charcoal ที่นุ่มสบายตา เรียบแบน และคุมโทน Monochrome-First** โดยใช้ **สีน้ำเงิน Roblue (`#3661FF` brand / `#3b63f6` primary CTA)** จาก `build/icon.svg` เป็นสีนำเพียงสีเดียว ลดความจ้าของสีดำ/ขาวตัดจัด, ลดสีรุ้งจาก status badges และตัดรูปแบบ card ซ้อน card ออกเพื่อให้ใช้งานได้นานโดยไม่ล้าสายตา
 
