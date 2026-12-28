@@ -13,6 +13,7 @@ import 'monaco-editor/languages/definitions/html/register'
 import 'monaco-editor/languages/features/json/register'
 import EditorWorker from 'monaco-editor/editor/editor.worker?worker'
 import JsonWorker from 'monaco-editor/languages/features/json/json.worker?worker'
+import { ROBLUE_THEME_TOKENS } from '@shared/themeTokens'
 import {
   editorLanguageForPath,
   languageForPath,
@@ -240,46 +241,14 @@ monaco.languages.register({
 monaco.languages.setLanguageConfiguration('luau', luauLanguageConfiguration)
 monaco.languages.setMonarchTokensProvider('luau', luauMonarchLanguage)
 
-monaco.editor.defineTheme('roblue-dark', {
-  base: 'vs-dark',
-  inherit: true,
-  rules: [
-    { token: 'comment', foreground: '626976', fontStyle: 'italic' },
-    { token: 'keyword', foreground: 'e2aa68' },
-    { token: 'string', foreground: '82cca2' },
-    { token: 'number', foreground: 'd6b66f' },
-    { token: 'type', foreground: '7eb6e6' },
-    { token: 'delimiter', foreground: '9aa2b0' },
-    { token: 'annotation', foreground: 'e49b76' },
-    { token: 'operator', foreground: '9aa2b0' }
-  ],
-  colors: {
-    'editor.background': '#0c0d10',
-    'editor.foreground': '#e2e5ec',
-    'editorLineNumber.foreground': '#4b515d',
-    'editorLineNumber.activeForeground': '#d89b52',
-    'editorCursor.foreground': '#d89b52',
-    'editor.selectionBackground': '#252b36',
-    'editor.inactiveSelectionBackground': '#1a1e26',
-    'editor.lineHighlightBackground': '#121418',
-    'editor.lineHighlightBorder': '#00000000',
-    'editorIndentGuide.background1': '#1c2028',
-    'editorIndentGuide.activeBackground1': '#343b48',
-    'editorGutter.background': '#0c0d10',
-    'editorWidget.background': '#121418',
-    'editorWidget.border': '#262b35',
-    'editorSuggestWidget.background': '#121418',
-    'editorSuggestWidget.border': '#262b35',
-    'editorSuggestWidget.selectedBackground': '#20242c',
-    'editorHoverWidget.background': '#121418',
-    'editorHoverWidget.border': '#262b35',
-    'input.background': '#090a0d',
-    'dropdown.background': '#121418',
-    'scrollbarSlider.background': '#ffffff1e',
-    'scrollbarSlider.hoverBackground': '#ffffff33',
-    'scrollbarSlider.activeBackground': '#d89b5266',
-    'minimap.background': '#0c0d10'
-  }
-})
+for (const mode of ['dark', 'light'] as const) {
+  const theme = ROBLUE_THEME_TOKENS[mode].monaco
+  monaco.editor.defineTheme(theme.id, {
+    base: theme.base,
+    inherit: true,
+    rules: theme.rules,
+    colors: theme.colors
+  })
+}
 
 export { monaco }

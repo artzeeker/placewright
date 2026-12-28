@@ -89,7 +89,7 @@ export function ChatView({
             ariaLabel="Model for new chats"
             testId="chat-new-model-select"
             placeholder="Default model"
-            className="chat-config__select"
+            className="chat-config__select chat-agent-select--agent"
             onChange={(nextModel) => {
               onSetFeatureAgent?.({
                 agentId: featureAgentConfig?.agentId ?? chat.newChatAgentId,
@@ -97,7 +97,6 @@ export function ChatView({
                 effort: featureAgentConfig?.effort ?? null
               })
             }}
-            style={{ maxWidth: 165 }}
           />
           <EffortSelect
             agentId={chat.newChatAgentId}
@@ -108,7 +107,7 @@ export function ChatView({
             ariaLabel="Effort for new chats"
             testId="chat-new-effort-select"
             placeholder="Effort"
-            className="chat-config__select"
+            className="chat-config__select chat-agent-select--effort"
             onChange={(nextEffort) => {
               onSetFeatureAgent?.({
                 agentId: featureAgentConfig?.agentId ?? chat.newChatAgentId,
@@ -116,7 +115,6 @@ export function ChatView({
                 effort: nextEffort
               })
             }}
-            style={{ maxWidth: 115 }}
           />
         </div>
 
@@ -124,7 +122,7 @@ export function ChatView({
           {activeProject && activeProject.exists ? (
             <button
               type="button"
-              className={`btn btn--secondary btn--small chat-guidance-toggle ${
+              className={`btn btn--ghost btn--small chat-guidance-toggle chat-quiet-chip ${
                 chat.guidance ? 'has-guidance' : ''
               }`}
               aria-label="Guidance"
@@ -143,7 +141,7 @@ export function ChatView({
           ) : null}
           <button
             type="button"
-            className={`btn btn--secondary btn--small chat-guidance-toggle ${
+            className={`btn btn--ghost btn--small chat-guidance-toggle chat-quiet-chip ${
               !chat.robloxMcpMissing && chat.activeReadyMcp.length > 0 ? 'has-guidance' : ''
             }`}
             data-testid="chat-mcp-indicator"
@@ -168,7 +166,7 @@ export function ChatView({
           {activeProject && activeProject.exists ? (
             <button
               type="button"
-              className={`btn btn--secondary btn--small chat-audit-toggle ${
+              className={`btn btn--ghost btn--small chat-audit-toggle chat-quiet-chip ${
                 chat.auditOpen ? 'is-active' : ''
               }`}
               aria-label="Audit"
@@ -423,7 +421,7 @@ export function ChatView({
           ) : chat.detail ? (
             <>
               <div className="chat-panel__head">
-                <div className="chat-panel__titles">
+                <div className="chat-panel__titles" title={activeProject.path}>
                   {chat.renaming ? (
                     <div className="chat-rename">
                       <input
@@ -457,13 +455,17 @@ export function ChatView({
                     <h2>{chat.detail.title}</h2>
                   )}
                   <div className="chat-panel__sub">
-                    <StatusPill tone={chatStateTone(chat.detail.state)} dot>
+                    <StatusPill
+                      className="chat-panel__state-pill"
+                      tone={chatStateTone(chat.detail.state)}
+                      dot
+                    >
                       {chatStateLabel(chat.detail.state)}
                     </StatusPill>
-                    <StatusPill tone="neutral">{chat.sessionAgentName}</StatusPill>
-                    <span className="chat-panel__path" title={activeProject.path}>
-                      {activeProject.name} · {activeProject.path}
+                    <span className="chat-panel__sep" aria-hidden="true">
+                      ·
                     </span>
+                    <span>{chat.sessionAgentName}</span>
                   </div>
                   {chat.detail.configOptions.length > 0 || chat.usageDisplay ? (
                     <div className="chat-panel__controls" data-testid="chat-controls">
@@ -542,7 +544,7 @@ export function ChatView({
                   </button>
                   <button
                     type="button"
-                    className="btn btn--secondary btn--small"
+                    className="btn btn--ghost btn--small"
                     onClick={() => void chat.handleCloseSession()}
                     disabled={chat.detail.state === 'detached' || chat.sessionAction !== null}
                     title="Stop the agent process; the transcript stays in local history"

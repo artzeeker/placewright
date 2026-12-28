@@ -364,20 +364,20 @@ export function ProjectsView({
           ) : null}
           <button
             type="button"
-            className="btn btn--secondary"
+            className="btn btn--ghost"
             onClick={() => onAdd()}
             disabled={adding || busyAction !== null}
           >
-            <Icon name={adding ? 'refresh' : 'folder'} size={16} />
+            <Icon name={adding ? 'refresh' : 'folder'} size={15} />
             {adding ? 'Opening…' : 'Add project'}
           </button>
           <button
             type="button"
-            className="btn btn--secondary"
+            className="btn btn--ghost"
             onClick={() => setCloneOpen(true)}
             disabled={busyAction !== null}
           >
-            <Icon name="git" size={15} />
+            <Icon name="git" size={14} />
             Clone repo
           </button>
           <button
@@ -386,7 +386,7 @@ export function ProjectsView({
             onClick={() => onNewProject()}
             disabled={busyAction !== null}
           >
-            <Icon name="folderPlus" size={16} />
+            <Icon name="folderPlus" size={15} />
             New project
           </button>
         </div>
@@ -506,12 +506,13 @@ export function ProjectsView({
                 <div className="project-card__actions">
                   <button
                     type="button"
-                    className="btn btn--small btn--primary project-card__open"
+                    className="btn btn--small project-card__open"
                     onClick={() => onOpen(project)}
                     disabled={!project.exists || busyAction !== null}
                   >
                     {opening ? 'Opening…' : 'Open'}
                   </button>
+                  <div className="project-card__secondary-actions">
                   <button
                     type="button"
                     className="icon-btn project-card__relocate-icon"
@@ -556,6 +557,7 @@ export function ProjectsView({
                     <Icon name={removing ? 'refresh' : 'trash'} size={14} />
                     {removing ? 'Removing…' : 'Remove'}
                   </button>
+                  </div>
                 </div>
               </article>
             )

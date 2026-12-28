@@ -20,6 +20,7 @@ import {
   type DirectApiProviderId,
   type FileChangedEvent
 } from '@shared/contracts'
+import { DEFAULT_THEME_MODE, ROBLUE_THEME_TOKENS } from '@shared/themeTokens'
 import { AppDatabase } from './database/database'
 import { ProjectRepository } from './database/projectRepository'
 import { SettingsRepository } from './database/settingsRepository'
@@ -532,21 +533,22 @@ function initializeRuntime(): Runtime {
 
 function createWindow(): void {
   const iconPath = resolveAppIconPath()
+  const windowTheme = ROBLUE_THEME_TOKENS[DEFAULT_THEME_MODE].window
   const window = new BrowserWindow({
     width: 1240,
     height: 820,
     minWidth: 1000,
     minHeight: 680,
     show: false,
-    backgroundColor: '#07080a',
+    backgroundColor: windowTheme.background,
     title: 'Roblue',
     ...(process.platform === 'win32'
       ? {
           titleBarStyle: 'hidden' as const,
           titleBarOverlay: {
-            color: '#07080a',
-            symbolColor: '#a4aab6',
-            height: 44
+            color: windowTheme.titleBarOverlayColor,
+            symbolColor: windowTheme.titleBarSymbolColor,
+            height: windowTheme.titleBarHeight
           }
         }
       : {}),
@@ -589,6 +591,7 @@ function createWindow(): void {
   })
 
   window.once('ready-to-show', () => {
+    window.maximize()
     window.show()
   })
 

@@ -42,11 +42,7 @@ export function useAgentModels(
       }
       setLoading(true)
       try {
-        const res = await window.roblue.agent.listModels(
-          agentId,
-          projectId ?? undefined,
-          force
-        )
+        const res = await window.roblue.agent.listModels(agentId, projectId ?? undefined, force)
         if (res.ok) {
           if (!res.value.error) {
             modelsCache.set(agentId, res.value)
@@ -124,33 +120,21 @@ export function ModelSelect({
     return { groups: [...groups.entries()], flat }
   }, [result])
 
-  const hasCurrent =
-    !modelId || (result?.models ?? []).some((m) => m.value === modelId)
+  const hasCurrent = !modelId || (result?.models ?? []).some((m) => m.value === modelId)
 
   return (
-    <span
-      style={{
-        display: 'inline-flex',
-        alignItems: 'center',
-        gap: 4,
-        minWidth: 0,
-        ...style
-      }}
-    >
+    <span className="agent-picker-inline" style={style}>
       <select
-        className={className}
+        className={`${className} agent-picker-model--grow`}
         aria-label={ariaLabel}
         data-testid={testId}
         value={modelId ?? ''}
         disabled={disabled || !agentId}
         onChange={(e) => onChange(e.target.value || null)}
         title={result?.error ?? (loading ? 'Loading models…' : undefined)}
-        style={{ minWidth: 110, maxWidth: '100%', flex: 1 }}
       >
         <option value="">{loading ? 'Loading models…' : placeholder}</option>
-        {!hasCurrent && modelId ? (
-          <option value={modelId}>{modelId}</option>
-        ) : null}
+        {!hasCurrent && modelId ? <option value={modelId}>{modelId}</option> : null}
         {grouped.flat.map((m) => (
           <option key={m.value} value={m.value} title={m.description ?? undefined}>
             {m.name}
@@ -168,12 +152,11 @@ export function ModelSelect({
       </select>
       <button
         type="button"
-        className="btn btn--ghost btn--sm"
+        className="btn btn--ghost btn--sm agent-picker-refresh"
         aria-label="Refresh models"
         title="Refresh available models from agent"
         disabled={disabled || !agentId || loading}
         onClick={refresh}
-        style={{ padding: '0 4px', minWidth: 22, height: 24 }}
       >
         <Icon name="refresh" size={11} />
       </button>
@@ -225,7 +208,7 @@ export function EffortSelect({
 
   return (
     <select
-      className={className}
+      className={`${className} agent-picker-model`}
       aria-label={ariaLabel}
       data-testid={testId}
       value={effort ?? ''}
@@ -236,7 +219,7 @@ export function EffortSelect({
           ? `${result.effortOptionName}${result.currentEffort ? ` (agent default: ${result.currentEffort})` : ''}`
           : (result?.error ?? undefined)
       }
-      style={{ minWidth: 100, maxWidth: '100%', ...style }}
+      style={style}
     >
       <option value="">{emptyLabel}</option>
       {!hasCurrent && effort ? <option value={effort}>{effort}</option> : null}
@@ -267,11 +250,7 @@ interface AgentModelPickerProps {
   agentTestId?: string
   modelTestId?: string
   effortTestId?: string
-  onChange: (
-    agentId: AgentId | null,
-    modelId: string | null,
-    effort?: string | null
-  ) => void
+  onChange: (agentId: AgentId | null, modelId: string | null, effort?: string | null) => void
 }
 
 export function AgentModelPicker({
@@ -295,22 +274,16 @@ export function AgentModelPicker({
   onChange
 }: AgentModelPickerProps): React.JSX.Element {
   const effectiveAgentId =
-    allowInherit && inheritedAgentId === null ? agentId : inheritedAgentId ?? agentId
+    allowInherit && inheritedAgentId === null ? agentId : (inheritedAgentId ?? agentId)
   const selectedValue = allowInherit ? (inheritedAgentId ?? '') : agentId
   const agentReady = agents.some((a) => a.id === effectiveAgentId && a.status === 'ready')
 
   return (
     <div
-      style={{
-        display: 'flex',
-        flexDirection: compact ? 'row' : 'column',
-        alignItems: compact ? 'center' : 'stretch',
-        gap: 6,
-        minWidth: 0
-      }}
+      className={compact ? 'agent-picker-group agent-picker-group--compact' : 'agent-picker-group'}
     >
       <select
-        className="assets-select"
+        className={`assets-select ${compact ? 'agent-picker-select--compact' : 'agent-picker-select'}`}
         aria-label={agentAriaLabel}
         data-testid={agentTestId}
         value={selectedValue}
@@ -323,7 +296,6 @@ export function AgentModelPicker({
             onChange(next as AgentId, null, null)
           }
         }}
-        style={{ height: compact ? 26 : 32, minWidth: compact ? 112 : 0 }}
       >
         {allowInherit ? <option value="">{inheritLabel}</option> : null}
         {agents.map((candidate) => (
@@ -341,14 +313,10 @@ export function AgentModelPicker({
         ariaLabel={modelAriaLabel}
         testId={modelTestId}
         placeholder="Default model"
+        className="assets-select u-flex-1"
         onChange={(nextModel) =>
-          onChange(
-            allowInherit ? (inheritedAgentId ?? null) : agentId,
-            nextModel,
-            effort
-          )
+          onChange(allowInherit ? (inheritedAgentId ?? null) : agentId, nextModel, effort)
         }
-        style={{ flex: 1 }}
       />
       {showEffort ? (
         <EffortSelect
@@ -360,14 +328,10 @@ export function AgentModelPicker({
           ariaLabel={effortAriaLabel}
           testId={effortTestId}
           placeholder="Default effort"
+          className={`assets-select ${compact ? 'agent-picker-effort--compact' : 'agent-picker-effort'}`}
           onChange={(nextEffort) =>
-            onChange(
-              allowInherit ? (inheritedAgentId ?? null) : agentId,
-              modelId,
-              nextEffort
-            )
+            onChange(allowInherit ? (inheritedAgentId ?? null) : agentId, modelId, nextEffort)
           }
-          style={{ height: compact ? 26 : 30 }}
         />
       ) : null}
     </div>

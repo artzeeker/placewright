@@ -1,4 +1,5 @@
 import type { StudioCockpitStatus, StudioScreenshotResult } from '@shared/contracts'
+import { DEFAULT_THEME_MODE, ROBLUE_THEME_TOKENS } from '@shared/themeTokens'
 
 export interface StudioProjectCache {
   status: StudioCockpitStatus | null
@@ -106,7 +107,7 @@ export function saveProjectThumbnailFromScreenshot(projectId: string, dataUrl: s
         if (!context) {
           return
         }
-        context.fillStyle = '#11141a'
+        context.fillStyle = ROBLUE_THEME_TOKENS[DEFAULT_THEME_MODE].viewport.thumbnailBg
         context.fillRect(0, 0, width, height)
         context.drawImage(image, 0, 0, width, height)
         const thumbnail = canvas.toDataURL('image/jpeg', THUMBNAIL_QUALITY)

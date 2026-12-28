@@ -2,7 +2,7 @@
 
 **English** · [ไทย](./AGENTS.th.md)
 
-Related: [README](../README.md) · [Plan](./PLAN.md) · [P1 chat core](./P1-CHAT.md)
+Related: [README](../README.md) · [Design System](./DESIGN-SYSTEM.md) · [Plan](./PLAN.md) · [P1 chat core](./P1-CHAT.md)
 
 ## Summary
 

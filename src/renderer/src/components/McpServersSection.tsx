@@ -149,9 +149,7 @@ export function McpServersSection({
       await onServersChanged()
       await loadExtras()
     } catch (caught) {
-      setActionError(
-        caught instanceof Error ? caught.message : 'Could not enable MCP preset.'
-      )
+      setActionError(caught instanceof Error ? caught.message : 'Could not enable MCP preset.')
     } finally {
       setEnablingPresetId(null)
     }
@@ -194,9 +192,7 @@ export function McpServersSection({
     try {
       await onRefresh(true)
     } catch (caught) {
-      setActionError(
-        caught instanceof Error ? caught.message : 'Could not refresh MCP servers.'
-      )
+      setActionError(caught instanceof Error ? caught.message : 'Could not refresh MCP servers.')
     } finally {
       setRefreshing(false)
     }
@@ -217,9 +213,7 @@ export function McpServersSection({
         setExpandedTools((current) => ({ ...current, [server.id]: true }))
       }
     } catch (caught) {
-      setActionError(
-        caught instanceof Error ? caught.message : 'Could not test MCP server.'
-      )
+      setActionError(caught instanceof Error ? caught.message : 'Could not test MCP server.')
     } finally {
       setProbingId(null)
     }
@@ -237,9 +231,7 @@ export function McpServersSection({
       }
       await onServersChanged()
     } catch (caught) {
-      setActionError(
-        caught instanceof Error ? caught.message : 'Could not update MCP server.'
-      )
+      setActionError(caught instanceof Error ? caught.message : 'Could not update MCP server.')
     } finally {
       setTogglingId(null)
     }
@@ -274,9 +266,7 @@ export function McpServersSection({
       }
       await onServersChanged()
     } catch (caught) {
-      setActionError(
-        caught instanceof Error ? caught.message : 'Could not remove MCP server.'
-      )
+      setActionError(caught instanceof Error ? caught.message : 'Could not remove MCP server.')
     } finally {
       setDeletingId(null)
     }
@@ -293,14 +283,10 @@ export function McpServersSection({
         return
       }
       if (result.value) {
-        setEditor((current) =>
-          current ? { ...current, command: result.value ?? '' } : current
-        )
+        setEditor((current) => (current ? { ...current, command: result.value ?? '' } : current))
       }
     } catch (caught) {
-      setFormError(
-        caught instanceof Error ? caught.message : 'Could not open file picker.'
-      )
+      setFormError(caught instanceof Error ? caught.message : 'Could not open file picker.')
     } finally {
       setBrowsing(false)
     }
@@ -351,19 +337,13 @@ export function McpServersSection({
       setFormError(null)
       await onServersChanged()
     } catch (caught) {
-      setFormError(
-        caught instanceof Error ? caught.message : 'Could not save MCP server.'
-      )
+      setFormError(caught instanceof Error ? caught.message : 'Could not save MCP server.')
     } finally {
       setSaving(false)
     }
   }
 
-  function updateKv(
-    kind: 'env' | 'headers',
-    index: number,
-    patch: Partial<McpKeyValue>
-  ): void {
+  function updateKv(kind: 'env' | 'headers', index: number, patch: Partial<McpKeyValue>): void {
     setEditor((current) => {
       if (!current) return current
       const next = current[kind].map((entry, idx) =>
@@ -394,10 +374,7 @@ export function McpServersSection({
   }
 
   return (
-    <section
-      className="card settings-card settings-card--wide"
-      data-testid="mcp-servers-card"
-    >
+    <section className="card settings-card settings-card--wide" data-testid="mcp-servers-card">
       <div className="settings-card__head">
         <div className="settings-card__icon" aria-hidden="true">
           <Icon name="plug" size={20} />
@@ -447,31 +424,15 @@ export function McpServersSection({
       ) : null}
 
       {presets.length > 0 ? (
-        <div
-          data-testid="mcp-presets-strip"
-          style={{
-            display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))',
-            gap: 8,
-            marginBottom: 12
-          }}
-        >
+        <div data-testid="mcp-presets-strip" className="mcp-preset-grid">
           {presets.map((preset) => (
-            <div
-              key={preset.id}
-              style={{
-                border: '1px solid var(--border-subtle)',
-                borderRadius: 10,
-                padding: '10px 12px',
-                display: 'flex',
-                flexDirection: 'column',
-                gap: 4
-              }}
-            >
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+            <div key={preset.id} className="mcp-preset-card">
+              <div className="u-row-between">
                 <strong>{preset.displayName}</strong>
                 {preset.installed ? (
-                  <StatusPill tone="success" dot>Installed</StatusPill>
+                  <StatusPill tone="success" dot>
+                    Installed
+                  </StatusPill>
                 ) : (
                   <button
                     type="button"
@@ -484,7 +445,7 @@ export function McpServersSection({
                   </button>
                 )}
               </div>
-              <span className="field-hint" style={{ margin: 0 }}>{preset.description}</span>
+              <span className="field-hint u-m-0">{preset.description}</span>
             </div>
           ))}
         </div>
@@ -587,18 +548,13 @@ export function McpServersSection({
                   type="button"
                   className="btn btn--secondary btn--sm"
                   data-testid={`mcp-test-${server.id}`}
-                  disabled={
-                    globalBusy ||
-                    (server.transport === 'stdio' && !server.resolvedCommand)
-                  }
+                  disabled={globalBusy || (server.transport === 'stdio' && !server.resolvedCommand)}
                   onClick={() => void handleProbe(server)}
                 >
                   <Icon name="refresh" size={13} />
                   {isProbing ? 'Testing…' : 'Test'}
                 </button>
-                {server.builtIn &&
-                server.status !== 'ready' &&
-                onOpenSetupWizard ? (
+                {server.builtIn && server.status !== 'ready' && onOpenSetupWizard ? (
                   <button
                     type="button"
                     className="btn btn--secondary btn--sm"
@@ -782,11 +738,9 @@ export function McpServersSection({
                 {/^(?:npx|node)(?:\.exe|\.cmd)?$/i.test(editor.command.trim()) &&
                 nodeStatus &&
                 !nodeStatus.installed ? (
-                  <div className="notice notice--warning" role="status" style={{ marginTop: 8 }}>
+                  <div className="notice notice--warning u-mt-sm" role="status">
                     <Icon name="alert" size={15} />
-                    <span style={{ flex: 1 }}>
-                      Node.js (npm/npx) was not found on this PC.
-                    </span>
+                    <span className="u-flex-1">Node.js (npm/npx) was not found on this PC.</span>
                     <button
                       type="button"
                       className="btn btn--secondary btn--sm"
@@ -838,9 +792,7 @@ export function McpServersSection({
                       aria-label={`Environment variable name ${index + 1}`}
                       placeholder="VAR_NAME"
                       value={entry.name}
-                      onChange={(event) =>
-                        updateKv('env', index, { name: event.target.value })
-                      }
+                      onChange={(event) => updateKv('env', index, { name: event.target.value })}
                       spellCheck={false}
                       disabled={saving}
                     />
@@ -849,9 +801,7 @@ export function McpServersSection({
                       aria-label={`Environment variable value ${index + 1}`}
                       placeholder="value"
                       value={entry.value}
-                      onChange={(event) =>
-                        updateKv('env', index, { value: event.target.value })
-                      }
+                      onChange={(event) => updateKv('env', index, { value: event.target.value })}
                       autoComplete="off"
                       disabled={saving}
                     />
@@ -909,9 +859,7 @@ export function McpServersSection({
                       aria-label={`Header name ${index + 1}`}
                       placeholder="Authorization"
                       value={entry.name}
-                      onChange={(event) =>
-                        updateKv('headers', index, { name: event.target.value })
-                      }
+                      onChange={(event) => updateKv('headers', index, { name: event.target.value })}
                       spellCheck={false}
                       disabled={saving}
                     />

@@ -929,9 +929,8 @@ export function StudioView({ project, onGoProjects }: StudioViewProps): React.JS
 
           <div className="studio-grid">
             <section
-              className="card studio-card"
+              className="card studio-card u-col-span-full"
               data-testid="studio-scene-card"
-              style={{ gridColumn: '1 / -1' }}
             >
               <div className="studio-card__head">
                 <div className="studio-card__title">
@@ -988,7 +987,7 @@ export function StudioView({ project, onGoProjects }: StudioViewProps): React.JS
                         : `${(sceneStatus.placeFileSizeBytes / 1024).toFixed(1)} KB`
                       : '—'}
                     {sceneStatus?.largeFileWarning ? (
-                      <span style={{ display: 'block', fontSize: '12px', color: 'var(--warning)' }}>
+                      <span className="u-text-warning-sm">
                         Large place file — consider Git LFS if pushing to GitHub.
                       </span>
                     ) : null}
@@ -1003,7 +1002,7 @@ export function StudioView({ project, onGoProjects }: StudioViewProps): React.JS
                   </dd>
                 </div>
               </dl>
-              <div className="studio-card__actions" style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', alignItems: 'center', marginTop: '10px' }}>
+              <div className="studio-card__actions studio-card__actions-row">
                 <button
                   type="button"
                   className="btn btn--primary btn--small"
@@ -1074,7 +1073,7 @@ export function StudioView({ project, onGoProjects }: StudioViewProps): React.JS
                   </dl>
                   <details className="studio-tech-details">
                     <summary>Technical details</summary>
-                    <dl className="detail-grid studio-details" style={{ marginTop: 8 }}>
+                    <dl className="detail-grid studio-details u-mt-sm">
                       <div>
                         <dt>Project file</dt>
                         <dd>
@@ -1236,7 +1235,7 @@ export function StudioView({ project, onGoProjects }: StudioViewProps): React.JS
               </dl>
               <details className="studio-tech-details">
                 <summary>Technical details</summary>
-                <dl className="detail-grid studio-details" style={{ marginTop: 8 }}>
+                <dl className="detail-grid studio-details u-mt-sm">
                   <div>
                     <dt>Protocol</dt>
                     <dd>{status.mcp.protocolVersion ?? '—'}</dd>

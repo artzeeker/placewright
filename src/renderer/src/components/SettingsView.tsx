@@ -538,7 +538,7 @@ export function SettingsView({
                   value={settings?.activeAgentId ?? ''}
                   disabled={!settings || busy || agents.length === 0}
                   onChange={(e) => onSelectAgent(e.target.value as AgentId)}
-                  style={{ width: '100%', height: 34 }}
+                  className="u-field-control--lg"
                 >
                   {agents.map((candidate) => (
                     <option key={candidate.id} value={candidate.id}>
@@ -568,7 +568,7 @@ export function SettingsView({
                       onSetDefaultAgentModel?.(settings.activeAgentId, modelId)
                     }
                   }}
-                  style={{ width: '100%' }}
+                  className="u-w-full"
                 />
               </div>
 
@@ -591,7 +591,7 @@ export function SettingsView({
                       onSetDefaultAgentEffort?.(settings.activeAgentId, effort)
                     }
                   }}
-                  style={{ width: '100%', height: 34 }}
+                  className="u-field-control--lg"
                 />
               </div>
             </div>
@@ -675,7 +675,7 @@ export function SettingsView({
                               onChange={(nextModel) =>
                                 onSetDefaultAgentModel?.(candidate.id, nextModel)
                               }
-                              style={{ width: '100%' }}
+                              className="u-w-full"
                             />
                           </div>
                           <div className="override-form">
@@ -691,13 +691,13 @@ export function SettingsView({
                               onChange={(nextEffort) =>
                                 onSetDefaultAgentEffort?.(candidate.id, nextEffort)
                               }
-                              style={{ width: '100%', height: 32 }}
+                              className="u-field-control"
                             />
                           </div>
                           <div className="override-form">
                             <label>Permission</label>
                             <select
-                              className="assets-select"
+                              className="assets-select u-field-control"
                               aria-label={`Permission override for ${candidate.name}`}
                               data-testid={`agent-default-permission-${candidate.id}`}
                               value={permOverride}
@@ -709,7 +709,6 @@ export function SettingsView({
                                   (val || null) as ChatPermissionMode | null
                                 )
                               }}
-                              style={{ width: '100%', height: 32 }}
                             >
                               <option value="">
                                 Global ({PERMISSION_LABELS[defaultPermissionMode]})
@@ -762,7 +761,7 @@ export function SettingsView({
                       defaultPermissionMode: event.target.value as ChatPermissionMode
                     })
                   }
-                  style={{ width: '100%', height: 34 }}
+                  className="u-field-control--lg"
                 >
                   <option value="ask">Ask every time</option>
                   <option value="auto-read">Auto-approve reads</option>
@@ -781,7 +780,7 @@ export function SettingsView({
                   onChange={(event) =>
                     onUpdatePreferences({ uiDensity: event.target.value as UiDensity })
                   }
-                  style={{ width: '100%', height: 34 }}
+                  className="u-field-control--lg"
                 >
                   <option value="comfortable">Comfortable</option>
                   <option value="compact">Compact</option>
@@ -798,7 +797,7 @@ export function SettingsView({
                   onChange={(event) =>
                     onUpdatePreferences({ editorFontSize: Number(event.target.value) })
                   }
-                  style={{ width: '100%', height: 34 }}
+                  className="u-field-control--lg"
                 >
                   {[12, 13, 14, 15, 16].map((size) => (
                     <option key={size} value={String(size)}>
@@ -818,7 +817,7 @@ export function SettingsView({
                   onChange={(event) =>
                     onUpdatePreferences({ startupView: event.target.value as StartupView })
                   }
-                  style={{ width: '100%', height: 34 }}
+                  className="u-field-control--lg"
                 >
                   <option value="projects">Projects (Starter)</option>
                   <option value="workspace">Workspace (last project)</option>
@@ -828,7 +827,7 @@ export function SettingsView({
               </div>
             </div>
 
-            <div className="notification-toggle-row" style={{ marginTop: 14 }}>
+            <div className="notification-toggle-row u-mt-lg">
               <div className="notification-toggle-row__text">
                 <label htmlFor="desktop-notifications-toggle">Desktop notifications</label>
                 <p className="field-hint">Notify on permission requests or turn completion.</p>
@@ -943,13 +942,12 @@ export function SettingsView({
                         {candidate.custom ? (
                           <button
                             type="button"
-                            className="btn btn--ghost btn--small"
+                            className="btn btn--ghost btn--small u-ml-auto"
                             disabled={customBusy}
                             onClick={(event) => {
                               event.preventDefault()
                               void handleRemoveCustomAgent(candidate.id)
                             }}
-                            style={{ marginLeft: 'auto' }}
                           >
                             Remove
                           </button>
@@ -970,7 +968,7 @@ export function SettingsView({
 
             {customFormOpen ? (
               <div className="override-form settings-custom-agent" data-testid="custom-agent-form">
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 160px', gap: 10 }}>
+                <div className="u-grid-split-1fr-160">
                   <div>
                     <label htmlFor="custom-agent-name">Name</label>
                     <input
@@ -994,7 +992,7 @@ export function SettingsView({
                     />
                   </div>
                 </div>
-                <div style={{ marginTop: 10 }}>
+                <div className="u-mt-md">
                   <label htmlFor="custom-agent-path">Executable path</label>
                   <div className="input-group">
                     <input
@@ -1026,7 +1024,7 @@ export function SettingsView({
                   </div>
                 </div>
                 {customError ? (
-                  <p className="field-error" role="alert" style={{ marginTop: 6 }}>
+                  <p className="field-error u-mt-xs" role="alert">
                     {customError}
                   </p>
                 ) : null}
@@ -1163,7 +1161,7 @@ export function SettingsView({
             <div className="probe-actions">
               <button
                 type="button"
-                className="btn btn--primary"
+                className="btn btn--secondary"
                 onClick={() => onProbe()}
                 disabled={probeDisabled}
               >
@@ -1256,13 +1254,12 @@ export function SettingsView({
             </div>
 
             <div className="override-form">
-              <div style={{ display: 'grid', gridTemplateColumns: '190px 1fr', gap: 10 }}>
+              <div className="u-grid-split-190">
                 <div>
                   <label htmlFor="da-provider">Provider</label>
                   <select
                     id="da-provider"
-                    className="assets-select"
-                    style={{ width: '100%', height: 34 }}
+                    className="assets-select u-field-control--lg"
                     value={daProvider}
                     onChange={(e) => {
                       const next = e.target.value as DirectApiProviderId
@@ -1308,7 +1305,7 @@ export function SettingsView({
               </div>
 
               {daProvider === 'custom' || daBaseUrl ? (
-                <div style={{ marginTop: 10 }}>
+                <div className="u-mt-md">
                   <label htmlFor="da-base-url">Base URL</label>
                   <input
                     id="da-base-url"
@@ -1322,7 +1319,7 @@ export function SettingsView({
                 </div>
               ) : null}
 
-              <div style={{ marginTop: 10 }}>
+              <div className="u-mt-md">
                 <label htmlFor="da-api-key">
                   API Key{' '}
                   {directApiStatus?.hasApiKey
@@ -1367,13 +1364,13 @@ export function SettingsView({
               </div>
 
               {daNotice ? (
-                <div className="notice notice--info" role="status" style={{ marginTop: 8 }}>
+                <div className="notice notice--info u-mt-sm" role="status">
                   <Icon name="check" size={15} />
                   <span>{daNotice}</span>
                 </div>
               ) : null}
               {daError ? (
-                <div className="notice notice--warning" role="alert" style={{ marginTop: 8 }}>
+                <div className="notice notice--warning u-mt-sm" role="alert">
                   <Icon name="alert" size={15} />
                   <span>{daError}</span>
                 </div>
@@ -1409,18 +1406,18 @@ export function SettingsView({
                 const isInstalling = installingAgentId === item.id
                 return (
                   <div key={item.id} className="settings-installer-item">
-                    <div className="settings-installer-item__head">
-                      <strong>{item.name}</strong>
-                      <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                    <div className="settings-installer-item__main">
+                      <div className="settings-installer-item__head">
+                        <strong>{item.name}</strong>
                         <span className="chip">{item.method}</span>
                         {item.ready ? <StatusPill tone="success" dot>Ready</StatusPill> : null}
                       </div>
+                      <p className="field-hint u-m-0">{item.description}</p>
                     </div>
-                    <p className="field-hint" style={{ margin: 0 }}>{item.description}</p>
-                    <div style={{ display: 'flex', gap: 8, marginTop: 4 }}>
+                    <div className="settings-installer-item__actions">
                       <button
                         type="button"
-                        className={`btn ${item.ready ? 'btn--secondary' : 'btn--primary'} btn--small`}
+                        className="btn btn--secondary btn--small"
                         disabled={installingAgentId !== null}
                         onClick={() => void handleInstallAgent(item.id)}
                         data-testid={`agent-install-${item.id}`}
@@ -1443,7 +1440,7 @@ export function SettingsView({
             </div>
 
             {installProgress ? (
-              <div className="notice notice--info" role="status" style={{ marginTop: 10 }}>
+              <div className="notice notice--info u-mt-md" role="status">
                 <Icon name="terminal" size={15} />
                 <span>
                   {installProgress.message}
@@ -1452,13 +1449,13 @@ export function SettingsView({
               </div>
             ) : null}
             {installNotice ? (
-              <div className="notice notice--info" role="status" style={{ marginTop: 8 }}>
+              <div className="notice notice--info u-mt-sm" role="status">
                 <Icon name="check" size={15} />
                 <span>{installNotice}</span>
               </div>
             ) : null}
             {installError ? (
-              <div className="notice notice--warning" role="alert" style={{ marginTop: 8 }}>
+              <div className="notice notice--warning u-mt-sm" role="alert">
                 <Icon name="alert" size={15} />
                 <span>{installError}</span>
               </div>
@@ -1517,13 +1514,12 @@ export function SettingsView({
             </div>
 
             <div className="override-form">
-              <div style={{ display: 'grid', gridTemplateColumns: '160px 1fr', gap: 10 }}>
+              <div className="u-grid-split-160">
                 <div>
                   <label htmlFor="oc-creator-type">Creator Type</label>
                   <select
                     id="oc-creator-type"
-                    className="assets-select"
-                    style={{ width: '100%', height: 34 }}
+                    className="assets-select u-field-control--lg"
                     value={ocCreatorType}
                     onChange={(e) => setOcCreatorType(e.target.value as RobloxCreatorType)}
                     disabled={ocSaving}
@@ -1549,7 +1545,7 @@ export function SettingsView({
                 </div>
               </div>
 
-              <div style={{ marginTop: 10 }}>
+              <div className="u-mt-md">
                 <label htmlFor="oc-api-key">
                   Open Cloud API Key{' '}
                   <span>
@@ -1596,13 +1592,13 @@ export function SettingsView({
               </div>
 
               {ocNotice ? (
-                <div className="notice notice--info" role="status" style={{ marginTop: 8 }}>
+                <div className="notice notice--info u-mt-sm" role="status">
                   <Icon name="check" size={15} />
                   <span>{ocNotice}</span>
                 </div>
               ) : null}
               {ocError ? (
-                <div className="notice notice--warning" role="alert" style={{ marginTop: 8 }}>
+                <div className="notice notice--warning u-mt-sm" role="alert">
                   <Icon name="alert" size={15} />
                   <span>{ocError}</span>
                 </div>
@@ -1773,7 +1769,7 @@ export function SettingsView({
             </dl>
             <details className="studio-tech-details">
               <summary>Local data paths</summary>
-              <dl className="detail-grid detail-grid--three" style={{ marginTop: 10 }}>
+              <dl className="detail-grid detail-grid--three u-mt-md">
                 <div className="detail-grid__wide">
                   <dt>Data folder</dt>
                   <dd>

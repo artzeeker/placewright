@@ -33,8 +33,10 @@ import { ProjectsView } from './components/ProjectsView'
 import { ScaffoldWizard } from './components/ScaffoldWizard'
 import { SettingsView } from './components/SettingsView'
 import { SetupPipeline } from './components/SetupPipeline'
+import { StatusBar } from './components/StatusBar'
 import { StudioView } from './components/StudioView'
 import { TopTabBar, type AppView, type SettingsTab } from './components/TopTabBar'
+import { useStudioChromeState } from './hooks/useStudioChromeState'
 import {
   getStudioCache,
   patchStudioCache,
@@ -110,6 +112,9 @@ export default function App() {
   const [toggleLeftSignal, setToggleLeftSignal] = useState(0)
   const [toggleRightSignal, setToggleRightSignal] = useState(0)
   const [openChatSignal, setOpenChatSignal] = useState(0)
+  const [openEditorSignal, setOpenEditorSignal] = useState(0)
+  const [openDiffSignal, setOpenDiffSignal] = useState(0)
+  const [openGitSignal, setOpenGitSignal] = useState(0)
   const [gitSummary, setGitSummary] = useState<{
     branch: string | null
     dirtyCount: number
@@ -1229,6 +1234,8 @@ export default function App() {
         view === 'studio' ||
         (view === 'settings' && returnView !== 'starter'))
   )
+  const studioChrome = useStudioChromeState(inProject ? activeProject : null)
+  const mcpReadyCount = mcpServers.filter((server) => server.status === 'ready').length
 
   return (
     <div className="app-shell">
@@ -1237,12 +1244,11 @@ export default function App() {
         inProject={inProject}
         activeProject={activeProject}
         projects={projects}
-        activeAgent={activeAgent}
-        gitBranch={gitSummary.branch}
         pendingChangesCount={pendingChangesCount}
         gitDirtyCount={gitSummary.dirtyCount}
         studioLive={studioLive}
         updateAvailable={updateAvailableHint}
+        studioChrome={studioChrome}
         onNavigate={(nextView) => void handleNavigate(nextView)}
         onBackFromSettings={handleBackFromSettings}
         onOpenSettings={(tab) => void handleOpenSettings(tab)}
@@ -1414,6 +1420,9 @@ export default function App() {
                 toggleLeftSignal={toggleLeftSignal}
                 toggleRightSignal={toggleRightSignal}
                 openChatSignal={openChatSignal}
+                openEditorSignal={openEditorSignal}
+                openDiffSignal={openDiffSignal}
+                openGitSignal={openGitSignal}
                 onSelectAgent={(agentId) => void handleSelectAgent(agentId)}
                 onSetChatFeatureAgent={(cfg) => void handleSetFeatureAgent('chat', cfg)}
                 onSetGitFeatureAgent={(cfg) => void handleSetFeatureAgent('git', cfg)}
@@ -1515,6 +1524,38 @@ export default function App() {
           </ErrorBoundary>
         )}
       </main>
+
+      <StatusBar
+        view={view}
+        inProject={inProject}
+        activeAgent={activeAgent}
+        gitBranch={gitSummary.branch}
+        gitDirtyCount={gitSummary.dirtyCount}
+        pendingChangesCount={pendingChangesCount}
+        codeDirty={codeDirty}
+        mcpReadyCount={mcpReadyCount}
+        mcpTotalCount={mcpServers.length}
+        appInfo={appInfo}
+        updateStatus={updateStatus}
+        studioChrome={studioChrome}
+        onNavigate={(nextView) => void handleNavigate(nextView)}
+        onOpenSettings={(tab) => void handleOpenSettings(tab)}
+        onOpenEnvironment={() => setEnvironmentOpen(true)}
+        onOpenGit={() => {
+          setOpenGitSignal((n) => n + 1)
+          void handleNavigate('workspace')
+        }}
+        onOpenDiff={() => {
+          setOpenDiffSignal((n) => n + 1)
+          void handleNavigate('workspace')
+        }}
+        onOpenEditor={() => {
+          setOpenEditorSignal((n) => n + 1)
+          void handleNavigate('workspace')
+        }}
+        onToggleLeftPane={() => setToggleLeftSignal((n) => n + 1)}
+        onToggleRightPane={() => setToggleRightSignal((n) => n + 1)}
+      />
 
       {paletteOpen ? (
         <CommandPalette

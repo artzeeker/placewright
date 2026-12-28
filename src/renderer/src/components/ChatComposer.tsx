@@ -717,17 +717,10 @@ export const ChatComposer = memo(function ChatComposer({
         <label
           className="chat-composer__permission"
           title="Control whether tool calls pause for approval in this chat"
-          style={{
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: 4,
-            marginLeft: 'auto',
-            fontSize: 12,
-            color: 'var(--text-muted, #9aa0a6)'
-          }}
         >
           <Icon name="shield" size={12} />
           <select
+            className="chat-composer__permission-select"
             aria-label="Permission mode"
             data-testid="chat-permission-mode-select"
             value={permissionMode}
@@ -735,15 +728,6 @@ export const ChatComposer = memo(function ChatComposer({
             onChange={(event) =>
               onChangePermissionMode(event.target.value as ChatPermissionMode)
             }
-            style={{
-              background: 'transparent',
-              color: 'inherit',
-              border: '1px solid var(--border-subtle, rgba(255,255,255,0.12))',
-              borderRadius: 6,
-              padding: '2px 6px',
-              fontSize: 12,
-              cursor: state === 'detached' ? 'not-allowed' : 'pointer'
-            }}
           >
             <option value="ask">Ask every time</option>
             <option value="auto-read">Auto reads</option>

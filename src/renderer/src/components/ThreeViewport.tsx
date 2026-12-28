@@ -10,6 +10,9 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
 import type { RobloxCollisionFidelity } from '@shared/contracts'
+import { DEFAULT_THEME_MODE, ROBLUE_THEME_TOKENS } from '@shared/themeTokens'
+
+const VIEWPORT_TOKENS = ROBLUE_THEME_TOKENS[DEFAULT_THEME_MODE].viewport
 
 export type ViewportMode = 'shaded' | 'wireframe' | 'clay' | 'normals' | 'uv'
 export type ViewportLighting = 'studio' | 'daylight' | 'sunset' | 'dark'
@@ -47,11 +50,11 @@ function createUvCheckerTexture(): THREE.CanvasTexture {
     for (let y = 0; y < cells; y += 1) {
       for (let x = 0; x < cells; x += 1) {
         const even = (x + y) % 2 === 0
-        ctx.fillStyle = even ? '#e6e9ef' : '#3b4252'
+        ctx.fillStyle = even ? VIEWPORT_TOKENS.uvCheckerLight : VIEWPORT_TOKENS.uvCheckerDark
         ctx.fillRect(x * step, y * step, step, step)
       }
     }
-    ctx.strokeStyle = '#d89b52'
+    ctx.strokeStyle = VIEWPORT_TOKENS.uvCheckerBorder
     ctx.lineWidth = 4
     ctx.strokeRect(2, 2, size - 4, size - 4)
   }
@@ -219,7 +222,7 @@ export const ThreeViewport = forwardRef<ThreeViewportHandle, ThreeViewportProps>
           off.height = h
           const ctx = off.getContext('2d')
           if (!ctx) return null
-          ctx.fillStyle = '#0e1014'
+          ctx.fillStyle = VIEWPORT_TOKENS.thumbnailBg
           ctx.fillRect(0, 0, w, h)
           const scale = Math.max(w / src.width, h / src.height)
           const sw = w / scale
@@ -270,7 +273,7 @@ export const ThreeViewport = forwardRef<ThreeViewportHandle, ThreeViewportProps>
       renderer.domElement.addEventListener('webglcontextrestored', onRestored)
 
       const scene = new THREE.Scene()
-      scene.background = new THREE.Color('#0c0d10')
+      scene.background = new THREE.Color(VIEWPORT_TOKENS.studioBg)
 
       const pmrem = new THREE.PMREMGenerator(renderer)
       const envTarget = pmrem.fromScene(new RoomEnvironment(), 0.04)
@@ -436,7 +439,7 @@ export const ThreeViewport = forwardRef<ThreeViewportHandle, ThreeViewportProps>
       const s = stateRef.current
       if (!s) return
       if (lighting === 'daylight') {
-        s.scene.background = new THREE.Color('#1a2230')
+        s.scene.background = new THREE.Color(VIEWPORT_TOKENS.daylightBg)
         s.hemiLight.color.set(0xffffff)
         s.hemiLight.groundColor.set(0x525a66)
         s.hemiLight.intensity = 1.25
@@ -447,7 +450,7 @@ export const ThreeViewport = forwardRef<ThreeViewportHandle, ThreeViewportProps>
         s.rimLight.intensity = 0.7
         s.renderer.toneMappingExposure = 1.15
       } else if (lighting === 'sunset') {
-        s.scene.background = new THREE.Color('#17111a')
+        s.scene.background = new THREE.Color(VIEWPORT_TOKENS.sunsetBg)
         s.hemiLight.color.set(0xf5c39c)
         s.hemiLight.groundColor.set(0x282130)
         s.hemiLight.intensity = 0.85
@@ -458,18 +461,18 @@ export const ThreeViewport = forwardRef<ThreeViewportHandle, ThreeViewportProps>
         s.rimLight.intensity = 1.1
         s.renderer.toneMappingExposure = 1.1
       } else if (lighting === 'dark') {
-        s.scene.background = new THREE.Color('#07080a')
+        s.scene.background = new THREE.Color(VIEWPORT_TOKENS.darkBg)
         s.hemiLight.color.set(0x9cb0cc)
         s.hemiLight.groundColor.set(0x111318)
         s.hemiLight.intensity = 0.45
         s.keyLight.color.set(0xf0f4ff)
         s.keyLight.intensity = 1.65
         s.keyLight.position.set(4, 5, 4)
-        s.rimLight.color.set(0xd89b52)
+        s.rimLight.color.set(VIEWPORT_TOKENS.rimDarkHex)
         s.rimLight.intensity = 1.4
         s.renderer.toneMappingExposure = 1.0
       } else {
-        s.scene.background = new THREE.Color('#0c0d10')
+        s.scene.background = new THREE.Color(VIEWPORT_TOKENS.studioBg)
         s.hemiLight.color.set(0xdce6f5)
         s.hemiLight.groundColor.set(0x262930)
         s.hemiLight.intensity = 0.9
@@ -518,10 +521,10 @@ export const ThreeViewport = forwardRef<ThreeViewportHandle, ThreeViewportProps>
       s.modelBox.getCenter(center)
       const color =
         collisionFidelity === 'Box'
-          ? 0x46b882
+          ? VIEWPORT_TOKENS.collisionBoxHex
           : collisionFidelity === 'Hull'
-            ? 0x6b9fd4
-            : 0xd89b52
+            ? VIEWPORT_TOKENS.collisionHullHex
+            : VIEWPORT_TOKENS.collisionDefaultHex
       const boxGeo = new THREE.BoxGeometry(
         Math.max(0.02, size.x),
         Math.max(0.02, size.y),
@@ -576,7 +579,7 @@ export const ThreeViewport = forwardRef<ThreeViewportHandle, ThreeViewportProps>
 
           gltf.scene.updateMatrixWorld(true)
           const wireMat = new THREE.LineBasicMaterial({
-            color: 0xe4b273,
+            color: VIEWPORT_TOKENS.wireframeHex,
             transparent: true,
             opacity: 0.48
           })
@@ -596,7 +599,10 @@ export const ThreeViewport = forwardRef<ThreeViewportHandle, ThreeViewportProps>
 
           st.modelBox.setFromObject(gltf.scene)
           if (!st.modelBox.isEmpty()) {
-            const boxHelper = new THREE.Box3Helper(st.modelBox, new THREE.Color(0xd89b52))
+            const boxHelper = new THREE.Box3Helper(
+              st.modelBox,
+              new THREE.Color(VIEWPORT_TOKENS.boundsHex)
+            )
             st.boundsGroup.add(boxHelper)
             const size = new THREE.Vector3()
             st.modelBox.getSize(size)

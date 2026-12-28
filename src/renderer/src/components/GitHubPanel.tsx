@@ -280,7 +280,7 @@ export function GitHubPanel({
         </div>
 
         {authStatus?.authenticated ? (
-          <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
+          <div className="u-row-sm u-mt-sm">
             <button
               type="button"
               className="btn btn--secondary btn--small"
@@ -292,8 +292,8 @@ export function GitHubPanel({
             </button>
           </div>
         ) : (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginTop: 8 }}>
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+          <div className="u-stack-md u-mt-sm">
+            <div className="u-row-wrap">
               <input
                 type="text"
                 value={oauthClientId}
@@ -302,7 +302,7 @@ export function GitHubPanel({
                 aria-label="GitHub OAuth Client ID"
                 spellCheck={false}
                 autoComplete="off"
-                style={{ flex: '1 1 220px', minWidth: 180 }}
+                className="u-input-grow"
                 disabled={authBusy}
               />
               <button
@@ -320,12 +320,12 @@ export function GitHubPanel({
             {deviceFlow ? (
               <div className="notice notice--info" role="status" data-testid="github-device-code">
                 <Icon name="info" size={15} />
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                <div className="u-stack-xs">
                   <span>
-                    Enter code <strong style={{ letterSpacing: '0.08em' }}>{deviceFlow.userCode}</strong>{' '}
+                    Enter code <strong className="u-code-wide">{deviceFlow.userCode}</strong>{' '}
                     at GitHub to finish signing in.
                   </span>
-                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  <div className="u-row-wrap">
                     <button
                       type="button"
                       className="btn btn--secondary btn--small"
@@ -365,7 +365,7 @@ export function GitHubPanel({
               </div>
             ) : null}
 
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+            <div className="u-row-wrap">
               <input
                 type="password"
                 value={patInput}
@@ -374,7 +374,7 @@ export function GitHubPanel({
                 aria-label="GitHub Personal Access Token"
                 spellCheck={false}
                 autoComplete="new-password"
-                style={{ flex: '1 1 220px', minWidth: 180 }}
+                className="u-input-grow"
                 disabled={authBusy}
               />
               <button
@@ -391,13 +391,13 @@ export function GitHubPanel({
         )}
 
         {authNotice ? (
-          <div className="notice notice--info" role="status" style={{ marginTop: 8 }}>
+          <div className="notice notice--info u-mt-sm" role="status">
             <Icon name="check" size={15} />
             <span>{authNotice}</span>
           </div>
         ) : null}
         {authError ? (
-          <div className="notice notice--warning" role="alert" style={{ marginTop: 8 }}>
+          <div className="notice notice--warning u-mt-sm" role="alert">
             <Icon name="alert" size={15} />
             <span>{authError}</span>
           </div>

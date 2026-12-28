@@ -1,0 +1,374 @@
+/* ==========================================================================
+   Roblue — Studio Design Tokens (Dark & Light Parity)
+   Single source of truth for palette, surfaces, borders, elevation, glass,
+   patterns, radii, spacing, typography, motion, z-index, and syntax colors.
+   ========================================================================== */
+
+:root,
+:root[data-theme='dark'] {
+  color-scheme: dark;
+
+  /* ---------- Surface Ladder (soft neutral charcoal, restful contrast) ---------- */
+  --surface-void: #111215;
+  --surface-canvas: #181a1f;
+  --surface-sunken: #15171b;
+  --surface-recessed: #131519;
+  --surface-panel: #1f2228;
+  --surface-card-hover: #242830;
+  --surface-elevated: #282c35;
+  --surface-hover: #303540;
+  --surface-active: #383e4b;
+  --surface-scrim: rgba(10, 11, 14, 0.72);
+  --surface-overlay: rgba(20, 22, 27, 0.9);
+  --surface-overlay-strong: rgba(17, 18, 21, 0.95);
+  --surface-glass: rgba(24, 26, 31, 0.78);
+  --surface-glass-strong: rgba(31, 34, 40, 0.9);
+  --surface-subtle-1: rgba(255, 255, 255, 0.025);
+  --surface-subtle-2: rgba(255, 255, 255, 0.045);
+  --surface-subtle-3: rgba(255, 255, 255, 0.085);
+  --surface-subtle-4: rgba(255, 255, 255, 0.14);
+  --surface-subtle-5: rgba(255, 255, 255, 0.22);
+
+  /* Backward-compatible surface aliases */
+  --bg-void: var(--surface-void);
+  --bg-canvas: var(--surface-canvas);
+  --bg: var(--surface-canvas);
+  --bg-soft: var(--surface-sunken);
+  --panel: var(--surface-panel);
+  --panel-2: var(--surface-elevated);
+  --panel-hover: var(--surface-hover);
+
+  /* ---------- Borders, Flat Elevation & Glass ---------- */
+  --border-subtle: rgba(255, 255, 255, 0.07);
+  --border: rgba(255, 255, 255, 0.11);
+  --border-strong: rgba(255, 255, 255, 0.17);
+  --border-interactive: rgba(255, 255, 255, 0.25);
+  --rim: none;
+  --rim-strong: inset 0 1px 0 rgba(255, 255, 255, 0.07);
+
+  --shadow-sm: 0 4px 12px rgba(0, 0, 0, 0.32);
+  --shadow-capsule: 0 8px 24px rgba(0, 0, 0, 0.44);
+  --shadow-popover: 0 16px 40px rgba(0, 0, 0, 0.56);
+  --shadow-elevated: 0 24px 64px rgba(0, 0, 0, 0.68);
+  --blur-glass: 14px;
+  --blur-scrim: 10px;
+
+  /* ---------- Studio Viewport Patterns ---------- */
+  --pattern-dot: rgba(255, 255, 255, 0.07);
+  --pattern-grid: rgba(255, 255, 255, 0.035);
+  --pattern-grid-major: rgba(255, 255, 255, 0.07);
+
+  /* ---------- Ink Ladder (restful off-white) ---------- */
+  --text: #eaedf2;
+  --text-bright: #f7f9fc;
+  --text-code: #dce0e8;
+  --text-soft: #9ca3b0;
+  --muted: #707786;
+  --faint: #525866;
+
+  /* ---------- Primary CTA (Balanced Roblue Blue) ---------- */
+  --primary-fill: #3b63f6;
+  --primary-fill-hover: #4e73fa;
+  --primary-fill-active: #2e53df;
+  --primary-ink: #f8faff;
+
+  /* ---------- Brand Accent (Roblue Icon Blue — build/icon.svg) ---------- */
+  --brand: #3661ff;
+  --accent: #4d75ff;
+  --accent-strong: #87a5ff;
+  --accent-ink: #f8faff;
+  --accent-tint: rgba(77, 117, 255, 0.08);
+  --accent-soft: rgba(77, 117, 255, 0.14);
+  --accent-soft-hover: rgba(77, 117, 255, 0.22);
+  --accent-border: rgba(77, 117, 255, 0.3);
+  --accent-border-strong: rgba(77, 117, 255, 0.58);
+  --accent-ring: 0 0 0 2px rgba(77, 117, 255, 0.28);
+  --accent-selection: rgba(77, 117, 255, 0.28);
+
+  /* ---------- Semantic Intents (desaturated, monochrome-first) ---------- */
+  --blue: #689be0;
+  --info: #689be0;
+  --info-text: #94baf0;
+  --info-tint: rgba(104, 155, 224, 0.07);
+  --info-soft: rgba(104, 155, 224, 0.12);
+  --info-border: rgba(104, 155, 224, 0.24);
+
+  --success: #4ea87b;
+  --success-text: #7cc4a0;
+  --success-tint: rgba(78, 168, 123, 0.07);
+  --success-soft: rgba(78, 168, 123, 0.12);
+  --success-border: rgba(78, 168, 123, 0.24);
+  --success-border-strong: rgba(78, 168, 123, 0.42);
+  --success-ring: 0 0 0 3px rgba(78, 168, 123, 0.18);
+
+  --warning: #c9984c;
+  --warning-text: #dfb879;
+  --warning-tint: rgba(201, 152, 76, 0.07);
+  --warning-soft: rgba(201, 152, 76, 0.12);
+  --warning-border: rgba(201, 152, 76, 0.25);
+  --warning-border-strong: rgba(201, 152, 76, 0.44);
+
+  --danger: #cf636f;
+  --danger-hover: #dc7681;
+  --danger-ink: #1a0709;
+  --danger-text: #e3959e;
+  --danger-text-strong: #f0b6bd;
+  --danger-tint: rgba(207, 99, 111, 0.07);
+  --danger-soft: rgba(207, 99, 111, 0.12);
+  --danger-soft-hover: rgba(207, 99, 111, 0.18);
+  --danger-border: rgba(207, 99, 111, 0.25);
+  --danger-border-strong: rgba(207, 99, 111, 0.44);
+
+  /* ---------- Concentric Radii ---------- */
+  --radius-2xs: 6px;
+  --radius-xs: 8px;
+  --radius-sm: 11px;
+  --radius-md: 14px;
+  --radius-lg: 18px;
+  --radius-xl: 22px;
+  --radius-pill: 9999px;
+
+  /* ---------- Spacing & Control Heights ---------- */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --control-height-sm: 26px;
+  --control-height-md: 32px;
+  --control-height-lg: 38px;
+
+  /* ---------- Readable Desktop Type Scale ---------- */
+  --text-2xs: 10px;
+  --text-xs: 11px;
+  --text-sm: 12px;
+  --text-md: 13px;
+  --text-base: 14px;
+  --text-lg: 18px;
+  --text-xl: 22px;
+
+  /* ---------- Typography ---------- */
+  --font-sans:
+    'Noto Sans Thai Variable', 'Noto Sans Thai', 'Segoe UI', system-ui, -apple-system, sans-serif;
+  --font-display:
+    'Noto Sans Thai Variable', 'Noto Sans Thai', 'Segoe UI', system-ui, -apple-system, sans-serif;
+  --font-mono: 'Cascadia Code', 'Cascadia Mono', Consolas, 'Noto Sans Thai Variable', monospace;
+
+  /* ---------- Motion ---------- */
+  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  --duration-fast: 110ms;
+  --duration-base: 160ms;
+  --duration-slow: 240ms;
+
+  /* ---------- Elevation / Stacking Scale ---------- */
+  --z-sticky: 20;
+  --z-topbar: 40;
+  --z-drawer: 80;
+  --z-popover: 200;
+  --z-modal: 900;
+  --z-palette: 1100;
+  --z-confirm: 1200;
+
+  /* ---------- Window Chrome Metrics ---------- */
+  --topbar-height: 40px;
+  --statusbar-height: 26px;
+
+  /* ---------- Syntax Highlighting (aligned with Monaco roblue-dark) ---------- */
+  --syntax-fg: #eaedf2;
+  --syntax-comment: #666e7d;
+  --syntax-keyword: #87a5ff;
+  --syntax-type: #94baf0;
+  --syntax-title: #dce0e8;
+  --syntax-string: #7cc4a0;
+  --syntax-number: #dfb879;
+  --syntax-variable: #c7cdd8;
+  --syntax-deletion: #e3959e;
+}
+
+/* ---------- Light Studio Theme (Parity with Dark) ---------- */
+
+:root[data-theme='light'] {
+  color-scheme: light;
+
+  --surface-void: #eceef2;
+  --surface-canvas: #f5f6f9;
+  --surface-sunken: #f0f2f6;
+  --surface-recessed: #eef0f4;
+  --surface-panel: #ffffff;
+  --surface-card-hover: #f8f9fc;
+  --surface-elevated: #f1f3f7;
+  --surface-hover: #e7eaf0;
+  --surface-active: #dce1ea;
+  --surface-scrim: rgba(17, 19, 24, 0.42);
+  --surface-overlay: rgba(255, 255, 255, 0.9);
+  --surface-overlay-strong: rgba(255, 255, 255, 0.96);
+  --surface-glass: rgba(255, 255, 255, 0.78);
+  --surface-glass-strong: rgba(255, 255, 255, 0.9);
+  --surface-subtle-1: rgba(17, 19, 24, 0.02);
+  --surface-subtle-2: rgba(17, 19, 24, 0.04);
+  --surface-subtle-3: rgba(17, 19, 24, 0.075);
+  --surface-subtle-4: rgba(17, 19, 24, 0.12);
+  --surface-subtle-5: rgba(17, 19, 24, 0.18);
+
+  --border-subtle: rgba(17, 19, 24, 0.06);
+  --border: rgba(17, 19, 24, 0.1);
+  --border-strong: rgba(17, 19, 24, 0.16);
+  --border-interactive: rgba(17, 19, 24, 0.24);
+  --rim: none;
+  --rim-strong: inset 0 1px 0 rgba(255, 255, 255, 0.9);
+
+  --shadow-sm: 0 2px 8px rgba(17, 19, 24, 0.07);
+  --shadow-capsule: 0 6px 20px rgba(17, 19, 24, 0.09);
+  --shadow-popover: 0 12px 32px rgba(17, 19, 24, 0.14);
+  --shadow-elevated: 0 20px 56px rgba(17, 19, 24, 0.18);
+
+  --pattern-dot: rgba(17, 19, 24, 0.08);
+  --pattern-grid: rgba(17, 19, 24, 0.045);
+  --pattern-grid-major: rgba(17, 19, 24, 0.085);
+
+  --text: #000000;
+  --text-bright: #000000;
+  --text-code: #1f2430;
+  --text-soft: #4b5563;
+  --muted: #667085;
+  --faint: #8a94a6;
+
+  --primary-fill: #3661ff;
+  --primary-fill-hover: #2952e8;
+  --primary-fill-active: #1f44d4;
+  --primary-ink: #ffffff;
+
+  --brand: #3661ff;
+  --accent: #3661ff;
+  --accent-strong: #2448d6;
+  --accent-ink: #ffffff;
+  --accent-tint: rgba(54, 97, 255, 0.065);
+  --accent-soft: rgba(54, 97, 255, 0.12);
+  --accent-soft-hover: rgba(54, 97, 255, 0.2);
+  --accent-border: rgba(54, 97, 255, 0.3);
+  --accent-border-strong: rgba(54, 97, 255, 0.56);
+  --accent-ring: 0 0 0 2px rgba(54, 97, 255, 0.24);
+  --accent-selection: rgba(54, 97, 255, 0.22);
+
+  --blue: #2563eb;
+  --info: #2563eb;
+  --info-text: #1d4ed8;
+  --info-tint: rgba(37, 99, 235, 0.07);
+  --info-soft: rgba(37, 99, 235, 0.12);
+  --info-border: rgba(37, 99, 235, 0.26);
+
+  --success: #168a58;
+  --success-text: #117047;
+  --success-tint: rgba(22, 138, 88, 0.07);
+  --success-soft: rgba(22, 138, 88, 0.12);
+  --success-border: rgba(22, 138, 88, 0.26);
+  --success-border-strong: rgba(22, 138, 88, 0.44);
+  --success-ring: 0 0 0 3px rgba(22, 138, 88, 0.18);
+
+  --warning: #b87414;
+  --warning-text: #8c5508;
+  --warning-tint: rgba(184, 116, 20, 0.075);
+  --warning-soft: rgba(184, 116, 20, 0.12);
+  --warning-border: rgba(184, 116, 20, 0.28);
+  --warning-border-strong: rgba(184, 116, 20, 0.48);
+
+  --danger: #c93848;
+  --danger-hover: #b22e3d;
+  --danger-ink: #ffffff;
+  --danger-text: #a62535;
+  --danger-text-strong: #871c2a;
+  --danger-tint: rgba(201, 56, 72, 0.065);
+  --danger-soft: rgba(201, 56, 72, 0.11);
+  --danger-soft-hover: rgba(201, 56, 72, 0.17);
+  --danger-border: rgba(201, 56, 72, 0.26);
+  --danger-border-strong: rgba(201, 56, 72, 0.46);
+
+  --syntax-fg: #14171f;
+  --syntax-comment: #6b7485;
+  --syntax-keyword: #1e42c6;
+  --syntax-type: #1d4ed8;
+  --syntax-title: #1f2430;
+  --syntax-string: #137a4e;
+  --syntax-number: #9c5c0e;
+  --syntax-variable: #3b4252;
+  --syntax-deletion: #a62535;
+}
+
+/* ---------- Compact Density Overrides ---------- */
+
+:root[data-density='compact'] {
+  --control-height-sm: 24px;
+  --control-height-md: 28px;
+  --space-3: 10px;
+  --space-4: 13px;
+}
+
+/* ---------- highlight.js Theme (aligned with Monaco roblue-dark / roblue-light) ---------- */
+
+.hljs {
+  color: var(--syntax-fg);
+  background: transparent;
+}
+
+.hljs-comment,
+.hljs-quote {
+  color: var(--syntax-comment);
+  font-style: italic;
+}
+
+.hljs-keyword,
+.hljs-selector-tag,
+.hljs-literal,
+.hljs-section,
+.hljs-link {
+  color: var(--syntax-keyword);
+}
+
+.hljs-type,
+.hljs-built_in,
+.hljs-class .hljs-title,
+.hljs-title.class_ {
+  color: var(--syntax-type);
+}
+
+.hljs-title,
+.hljs-title.function_,
+.hljs-attr,
+.hljs-property {
+  color: var(--syntax-title);
+}
+
+.hljs-string,
+.hljs-doctag,
+.hljs-regexp,
+.hljs-template-tag,
+.hljs-addition {
+  color: var(--syntax-string);
+}
+
+.hljs-number,
+.hljs-symbol,
+.hljs-bullet,
+.hljs-meta,
+.hljs-variable.constant_ {
+  color: var(--syntax-number);
+}
+
+.hljs-variable,
+.hljs-params,
+.hljs-template-variable {
+  color: var(--syntax-variable);
+}
+
+.hljs-deletion {
+  color: var(--syntax-deletion);
+}
+
+.hljs-emphasis {
+  font-style: italic;
+}
+
+.hljs-strong {
+  font-weight: 600;
+}

@@ -10,19 +10,19 @@
 .projects-view .card,
 .studio-view .card,
 .settings-view .card {
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-subtle);
   border-radius: var(--radius-lg);
   background: var(--panel);
-  box-shadow: var(--rim);
+  box-shadow: none;
 }
 
 .projects-view .chat-empty__glyph,
 .studio-view .chat-empty__glyph {
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--border);
   border-radius: 15px;
   background: var(--panel-2);
   color: var(--text-soft);
-  box-shadow: var(--rim);
+  box-shadow: none;
 }
 
 /* ---------- Projects ---------- */
@@ -46,42 +46,43 @@
   min-width: 0;
   overflow: hidden;
   padding: 0;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
   background: var(--panel);
-  box-shadow: var(--rim);
+  box-shadow: none;
   transition:
-    border-color 140ms ease,
-    background-color 140ms ease;
+    border-color var(--duration-base) var(--ease-standard),
+    background-color var(--duration-base) var(--ease-standard);
 }
 
 .projects-view .project-card:hover {
-  border-color: var(--border-strong);
-  background: #15181e;
+  border-color: var(--border);
+  background: var(--surface-card-hover);
 }
 
 .projects-view .project-card.is-active {
-  border-color: rgba(216, 155, 82, 0.34);
+  border-color: var(--border-strong);
   background: var(--panel);
-  box-shadow: var(--rim);
+  box-shadow: none;
 }
 
-/* Concentric inner thumbnail: 18px outer card − 6px inset = 12px radius */
+/* Flush borderless preview thumbnail (no nested card-in-card) */
 .projects-view .project-card__thumb {
   position: relative;
   flex-shrink: 0;
-  height: 78px;
-  margin: 6px 6px 0;
+  height: 84px;
+  margin: 0;
   overflow: hidden;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
+  border: 0;
+  border-bottom: 1px solid var(--border-subtle);
+  border-radius: 0;
   background-color: var(--bg-soft);
 }
 
 .projects-view .project-card__wire {
   position: absolute;
   inset: 0;
-  background-image: radial-gradient(rgba(255, 255, 255, 0.07) 1px, transparent 1px);
+  background-image: radial-gradient(var(--pattern-dot) 1px, transparent 1px);
   background-size: 14px 14px;
   opacity: 0.72;
 }
@@ -108,9 +109,9 @@
   max-width: calc(100% - 18px);
   padding: 2px 9px;
   overflow: hidden;
-  border: 1px solid var(--border-strong);
+  border: 0;
   border-radius: var(--radius-pill);
-  background: rgba(9, 10, 13, 0.88);
+  background: var(--surface-overlay);
   color: var(--text-soft);
   font-size: 10.5px;
   font-weight: 600;
@@ -167,11 +168,27 @@
 }
 
 .projects-view .project-card__actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
   flex-wrap: wrap;
   gap: 6px;
-  padding: 10px 12px;
-  border-top: 1px solid var(--border);
-  background: rgba(255, 255, 255, 0.014);
+  padding: 9px 12px;
+  border-top: 1px solid var(--border-subtle);
+  background: transparent;
+}
+
+.projects-view .project-card__secondary-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  opacity: 0.38;
+  transition: opacity var(--duration-fast) var(--ease-standard);
+}
+
+.projects-view .project-card:hover .project-card__secondary-actions,
+.projects-view .project-card:focus-within .project-card__secondary-actions {
+  opacity: 1;
 }
 
 .projects-view .project-card__actions .btn {
@@ -183,6 +200,22 @@
 
 .projects-view .project-card__open {
   min-width: 60px;
+  background: var(--surface-elevated);
+  border: 1px solid var(--border);
+  color: var(--text);
+}
+
+.projects-view .project-card:hover .project-card__open,
+.projects-view .project-card.is-active .project-card__open {
+  background: var(--primary-fill);
+  border-color: transparent;
+  color: var(--primary-ink);
+}
+
+.projects-view .project-card__open:hover:not(:disabled) {
+  background: var(--primary-fill-hover);
+  border-color: transparent;
+  color: var(--primary-ink);
 }
 
 .projects-view .project-card__reveal {
@@ -207,19 +240,19 @@
 }
 
 .projects-view .project-card__remove:hover:not(:disabled) {
-  color: #f0a4aa;
-  background: rgba(217, 101, 111, 0.09);
+  color: var(--danger-text);
+  background: var(--danger-soft);
 }
 
 .projects-view .project-card__relocate {
-  border-color: rgba(216, 155, 82, 0.28);
-  background: rgba(216, 155, 82, 0.09);
+  border-color: var(--warning-border);
+  background: var(--warning-tint);
   color: var(--accent-strong);
 }
 
 .projects-view .project-card__relocate:hover:not(:disabled) {
-  border-color: rgba(216, 155, 82, 0.42);
-  background: rgba(216, 155, 82, 0.14);
+  border-color: var(--warning-border-strong);
+  background: var(--warning-soft);
   color: var(--accent-strong);
 }
 
@@ -284,8 +317,8 @@
 }
 
 .wizard--quiet .wizard__icon--warning {
-  border-color: rgba(216, 155, 82, 0.3);
-  background: rgba(216, 155, 82, 0.09);
+  border-color: var(--warning-border);
+  background: var(--warning-tint);
   color: var(--accent-strong);
 }
 
@@ -360,8 +393,8 @@
 .wizard--quiet .input-group input:focus {
   outline: 2px solid transparent;
   outline-offset: 2px;
-  border-color: rgba(216, 155, 82, 0.55);
-  box-shadow: 0 0 0 3px rgba(216, 155, 82, 0.12);
+  border-color: var(--accent-border-strong);
+  box-shadow: var(--accent-ring);
 }
 
 .wizard--quiet .wizard-field .input-group {
@@ -441,8 +474,8 @@
 }
 
 .wizard--quiet .wizard-tool.is-checked {
-  border-color: rgba(216, 155, 82, 0.34);
-  background: rgba(216, 155, 82, 0.055);
+  border-color: var(--accent-border);
+  background: var(--accent-tint);
 }
 
 .wizard--quiet .wizard-tool input,
@@ -526,7 +559,7 @@
 }
 
 .wizard--quiet .wizard-check.is-checked {
-  border-color: rgba(216, 155, 82, 0.24);
+  border-color: var(--accent-border);
 }
 
 .wizard--quiet .wizard-check.is-disabled {
@@ -594,7 +627,7 @@
 }
 
 .wizard--quiet .field-error {
-  color: #f0a4aa;
+  color: var(--danger-text);
 }
 
 .wizard--quiet .field-hint {
@@ -711,8 +744,8 @@
 .studio-view .studio-instance__top select:focus {
   outline: 2px solid transparent;
   outline-offset: 2px;
-  border-color: rgba(216, 155, 82, 0.55);
-  box-shadow: 0 0 0 3px rgba(216, 155, 82, 0.12);
+  border-color: var(--accent-border-strong);
+  box-shadow: var(--accent-ring);
 }
 
 .studio-view .studio-instance__meta {
@@ -837,9 +870,9 @@
 }
 
 .studio-view .studio-card .notice--danger {
-  border-color: rgba(217, 101, 111, 0.26);
-  background: rgba(217, 101, 111, 0.08);
-  color: #f0a4aa;
+  border-color: var(--danger-border);
+  background: var(--danger-tint);
+  color: var(--danger-text);
 }
 
 .studio-view .chat-empty.card {
@@ -848,9 +881,9 @@
 }
 
 .studio-view .chat-inline-warning {
-  border-color: rgba(216, 155, 82, 0.24);
+  border-color: var(--warning-border);
   border-radius: var(--radius-md);
-  background: rgba(216, 155, 82, 0.06);
+  background: var(--warning-tint);
   color: var(--text-soft);
   font-size: var(--text-sm);
 }
@@ -865,35 +898,60 @@
   font-size: var(--text-md);
 }
 
-/* ---------- Settings ---------- */
+/* ---------- Settings (flat hairline-divided sections, zero card-in-card) ---------- */
+
+.settings-view {
+  max-width: 920px;
+  margin: 0 auto;
+}
 
 .settings-view .settings-grid {
-  gap: 16px;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+  width: 100%;
+  max-width: none;
 }
 
 .settings-view .settings-card {
-  padding: 20px;
-  border-radius: var(--radius-lg);
-  background: var(--panel);
+  width: 100%;
+  padding: 22px 0;
+  border: 0;
+  border-bottom: 1px solid var(--border-subtle);
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.settings-view .settings-grid-3 > .override-form,
+.settings-view .settings-feature-overrides > .override-form {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+
+.settings-view .settings-card:last-child {
+  border-bottom: 0;
 }
 
 .settings-view .settings-card__head {
-  gap: 12px;
-  margin-bottom: 16px;
+  gap: 10px;
+  margin-bottom: 14px;
 }
 
 .settings-view .settings-card__icon {
-  width: 36px;
-  height: 36px;
-  border: 1px solid var(--border);
-  border-radius: 11px;
-  background: var(--panel-2);
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: var(--surface-subtle-2);
   color: var(--text-soft);
 }
 
 .settings-view .settings-card__titles h2 {
-  margin-bottom: 3px;
-  font-size: 15.5px;
+  margin-bottom: 2px;
+  font-size: 15px;
 }
 
 .settings-view .settings-card__titles p {
@@ -903,33 +961,41 @@
 }
 
 .settings-view .agent-choice-list {
-  gap: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--surface-panel);
+  overflow: hidden;
 }
 
 .settings-view .agent-choice {
   gap: 10px;
-  padding: 13px 14px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  background: var(--bg-soft);
-  transition:
-    border-color 120ms ease,
-    background-color 120ms ease;
+  padding: 12px 14px;
+  border: 0;
+  border-bottom: 1px solid var(--border-subtle);
+  border-radius: 0;
+  background: transparent;
+  transition: background-color var(--duration-fast) var(--ease-standard);
+}
+
+.settings-view .agent-choice:last-child {
+  border-bottom: 0;
 }
 
 .settings-view .agent-choice:hover {
-  border-color: var(--border-strong);
-  background: var(--panel-2);
+  background: var(--surface-subtle-2);
 }
 
 .settings-view .agent-choice.is-active {
-  border-color: rgba(216, 155, 82, 0.34);
-  background: var(--panel-2);
-  box-shadow: var(--rim);
+  border-color: var(--border-subtle);
+  background: var(--surface-elevated);
+  box-shadow: none;
 }
 
 .settings-view .agent-choice.is-active:hover {
-  background: var(--panel-hover);
+  background: var(--surface-hover);
 }
 
 .settings-view .agent-choice input[type='radio'] {
@@ -1008,23 +1074,24 @@
 
 .settings-view .input-group {
   gap: 8px;
-  margin-top: 8px;
+  margin-top: 0;
 }
 
 .settings-view .input-group input {
-  min-height: 36px;
-  padding: 8px 13px;
+  height: var(--control-height-md);
+  min-height: var(--control-height-md);
+  padding: 0 10px;
   border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--bg-soft);
+  border-radius: var(--radius-xs);
+  background: var(--surface-recessed);
   font-size: var(--text-sm);
 }
 
 .settings-view .input-group input:focus {
   outline: 2px solid transparent;
   outline-offset: 2px;
-  border-color: rgba(216, 155, 82, 0.55);
-  box-shadow: 0 0 0 3px rgba(216, 155, 82, 0.12);
+  border-color: var(--accent-border-strong);
+  box-shadow: var(--accent-ring);
 }
 
 .settings-view .probe-context {
@@ -1049,13 +1116,13 @@
 }
 
 .settings-view .probe-result.is-ok {
-  border-color: rgba(70, 184, 130, 0.24);
-  background: rgba(70, 184, 130, 0.05);
+  border-color: var(--success-border);
+  background: var(--success-tint);
 }
 
 .settings-view .probe-result.is-error {
-  border-color: rgba(217, 101, 111, 0.24);
-  background: rgba(217, 101, 111, 0.055);
+  border-color: var(--danger-border);
+  background: var(--danger-tint);
 }
 
 .settings-view .probe-result__top {
@@ -1068,7 +1135,7 @@
 }
 
 .settings-view .probe-result__error {
-  color: #f0a4aa;
+  color: var(--danger-text);
   font-size: var(--text-sm);
 }
 
@@ -1170,14 +1237,23 @@
 .settings-view .mcp-server-list {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 0;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--surface-panel);
+  overflow: hidden;
 }
 
 .settings-view .mcp-server-item {
   padding: 14px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  background: var(--bg-soft);
+  border: 0;
+  border-bottom: 1px solid var(--border-subtle);
+  border-radius: 0;
+  background: transparent;
+}
+
+.settings-view .mcp-server-item:last-child {
+  border-bottom: 0;
 }
 
 .settings-view .mcp-server-item.is-disabled {
@@ -1254,7 +1330,7 @@
 }
 
 .settings-view .mcp-delete-btn {
-  color: #f0a4aa;
+  color: var(--danger-text);
 }
 
 .settings-view .mcp-probe-result {
@@ -1266,7 +1342,7 @@
 }
 
 .settings-view .mcp-probe-result.is-error {
-  border-color: rgba(217, 101, 111, 0.34);
+  border-color: var(--danger-border);
 }
 
 .settings-view .mcp-probe-result__summary {
@@ -1283,7 +1359,7 @@
 
 .settings-view .mcp-probe-result__error {
   margin: 6px 0 0;
-  color: #f0a4aa;
+  color: var(--danger-text);
   font-size: var(--text-xs);
 }
 
@@ -1375,7 +1451,7 @@
   display: grid;
   place-items: center;
   padding: 24px;
-  background: rgba(4, 5, 7, 0.76);
+  background: var(--surface-scrim);
   backdrop-filter: blur(8px);
   -webkit-app-region: no-drag;
   animation: view-in 0.15s ease both;
@@ -1485,8 +1561,8 @@
 .clone-field input[type='text']:focus {
   outline: 2px solid transparent;
   outline-offset: 2px;
-  border-color: rgba(216, 155, 82, 0.55);
-  box-shadow: 0 0 0 3px rgba(216, 155, 82, 0.12);
+  border-color: var(--accent-border-strong);
+  box-shadow: var(--accent-ring);
 }
 
 .clone-field input[readonly] {
@@ -1524,16 +1600,16 @@
 
 .clone-dialog__error {
   align-items: flex-start;
-  border-color: rgba(217, 101, 111, 0.26);
-  background: rgba(217, 101, 111, 0.08);
-  color: #f0a4aa;
+  border-color: var(--danger-border);
+  background: var(--danger-tint);
+  color: var(--danger-text);
   font-size: var(--text-sm);
   line-height: 1.5;
 }
 
 .clone-dialog__error svg {
   flex-shrink: 0;
-  color: #f0a4aa;
+  color: var(--danger-text);
 }
 
 .clone-dialog__footer {
@@ -1544,7 +1620,7 @@
   gap: 8px;
   padding: 14px 24px 18px;
   border-top: 1px solid var(--border);
-  background: rgba(255, 255, 255, 0.012);
+  background: var(--surface-subtle-1);
 }
 
 @media (max-width: 640px) {
@@ -1643,8 +1719,8 @@
 }
 
 .settings-view .quiet-switch__input:checked + .quiet-switch__track {
-  border-color: rgba(216, 155, 82, 0.5);
-  background: rgba(216, 155, 82, 0.16);
+  border-color: var(--accent-border-strong);
+  background: var(--accent-soft);
 }
 
 .settings-view .quiet-switch__input:checked + .quiet-switch__track .quiet-switch__thumb {
@@ -1655,8 +1731,8 @@
 .settings-view .quiet-switch__input:focus-visible + .quiet-switch__track {
   outline: 2px solid transparent;
   outline-offset: 2px;
-  border-color: rgba(216, 155, 82, 0.55);
-  box-shadow: 0 0 0 3px rgba(216, 155, 82, 0.2);
+  border-color: var(--accent-border-strong);
+  box-shadow: var(--accent-ring);
 }
 
 .settings-view .quiet-switch__input:disabled + .quiet-switch__track {

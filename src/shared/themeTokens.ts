@@ -1,0 +1,229 @@
+export const THEME_MODES = ['dark', 'light'] as const
+
+export type ThemeMode = (typeof THEME_MODES)[number]
+
+export const DEFAULT_THEME_MODE: ThemeMode = 'dark'
+
+export interface MonacoTokenRule {
+  token: string
+  foreground: string
+  fontStyle?: string
+}
+
+export interface RoblueThemeTokenSet {
+  window: {
+    background: string
+    titleBarOverlayColor: string
+    titleBarSymbolColor: string
+    titleBarHeight: number
+  }
+  brand: {
+    primary: string
+    accent: string
+    accentStrong: string
+  }
+  semantic: {
+    success: string
+    warning: string
+    danger: string
+    info: string
+  }
+  monaco: {
+    id: 'roblue-dark' | 'roblue-light'
+    base: 'vs-dark' | 'vs'
+    rules: MonacoTokenRule[]
+    colors: Record<string, string>
+  }
+  viewport: {
+    studioBg: string
+    darkBg: string
+    daylightBg: string
+    sunsetBg: string
+    thumbnailBg: string
+    uvCheckerLight: string
+    uvCheckerDark: string
+    uvCheckerBorder: string
+    wireframeHex: number
+    boundsHex: number
+    rimDarkHex: number
+    collisionBoxHex: number
+    collisionHullHex: number
+    collisionDefaultHex: number
+  }
+  gitLaneColors: readonly string[]
+}
+
+export const ROBLUE_THEME_TOKENS: Record<ThemeMode, RoblueThemeTokenSet> = {
+  dark: {
+    window: {
+      background: '#111215',
+      titleBarOverlayColor: '#111215',
+      titleBarSymbolColor: '#9ca3b0',
+      titleBarHeight: 40
+    },
+    brand: {
+      primary: '#3661ff',
+      accent: '#4d75ff',
+      accentStrong: '#87a5ff'
+    },
+    semantic: {
+      success: '#4ea87b',
+      warning: '#c9984c',
+      danger: '#cf636f',
+      info: '#689be0'
+    },
+    monaco: {
+      id: 'roblue-dark',
+      base: 'vs-dark',
+      rules: [
+        { token: 'comment', foreground: '666e7d', fontStyle: 'italic' },
+        { token: 'keyword', foreground: '87a5ff' },
+        { token: 'string', foreground: '7cc4a0' },
+        { token: 'number', foreground: 'dfb879' },
+        { token: 'type', foreground: '94baf0' },
+        { token: 'delimiter', foreground: '9ca3b0' },
+        { token: 'annotation', foreground: 'd99a7e' },
+        { token: 'operator', foreground: '9ca3b0' }
+      ],
+      colors: {
+        'editor.background': '#181a1f',
+        'editor.foreground': '#eaedf2',
+        'editorLineNumber.foreground': '#525866',
+        'editorLineNumber.activeForeground': '#87a5ff',
+        'editorCursor.foreground': '#4d75ff',
+        'editor.selectionBackground': '#26355c',
+        'editor.inactiveSelectionBackground': '#1f2840',
+        'editor.lineHighlightBackground': '#1f2228',
+        'editor.lineHighlightBorder': '#00000000',
+        'editorIndentGuide.background1': '#242830',
+        'editorIndentGuide.activeBackground1': '#383e4b',
+        'editorGutter.background': '#181a1f',
+        'editorWidget.background': '#1f2228',
+        'editorWidget.border': '#2e333e',
+        'editorSuggestWidget.background': '#1f2228',
+        'editorSuggestWidget.border': '#2e333e',
+        'editorSuggestWidget.selectedBackground': '#282c35',
+        'editorHoverWidget.background': '#1f2228',
+        'editorHoverWidget.border': '#2e333e',
+        'input.background': '#131519',
+        'dropdown.background': '#1f2228',
+        'scrollbarSlider.background': '#ffffff1a',
+        'scrollbarSlider.hoverBackground': '#ffffff30',
+        'scrollbarSlider.activeBackground': '#4d75ff66',
+        'minimap.background': '#181a1f'
+      }
+    },
+    viewport: {
+      studioBg: '#181a1f',
+      darkBg: '#111215',
+      daylightBg: '#1e2636',
+      sunsetBg: '#1e1824',
+      thumbnailBg: '#181a1f',
+      uvCheckerLight: '#e6e9ef',
+      uvCheckerDark: '#363d4d',
+      uvCheckerBorder: '#4d75ff',
+      wireframeHex: 0x87a5ff,
+      boundsHex: 0x4d75ff,
+      rimDarkHex: 0x4d75ff,
+      collisionBoxHex: 0x4ea87b,
+      collisionHullHex: 0x689be0,
+      collisionDefaultHex: 0x4d75ff
+    },
+    gitLaneColors: [
+      '#4d75ff',
+      '#4ea87b',
+      '#c9984c',
+      '#a984d9',
+      '#cf636f',
+      '#5caed6',
+      '#cbb35b',
+      '#8d96a6'
+    ]
+  },
+  light: {
+    window: {
+      background: '#f5f6f9',
+      titleBarOverlayColor: '#f5f6f9',
+      titleBarSymbolColor: '#4b5563',
+      titleBarHeight: 40
+    },
+    brand: {
+      primary: '#3661ff',
+      accent: '#3661ff',
+      accentStrong: '#2448d6'
+    },
+    semantic: {
+      success: '#168a58',
+      warning: '#b87414',
+      danger: '#c93848',
+      info: '#2563eb'
+    },
+    monaco: {
+      id: 'roblue-light',
+      base: 'vs',
+      rules: [
+        { token: 'comment', foreground: '6b7485', fontStyle: 'italic' },
+        { token: 'keyword', foreground: '1e42c6' },
+        { token: 'string', foreground: '137a4e' },
+        { token: 'number', foreground: '9c5c0e' },
+        { token: 'type', foreground: '1d4ed8' },
+        { token: 'delimiter', foreground: '5b6474' },
+        { token: 'annotation', foreground: 'b24926' },
+        { token: 'operator', foreground: '5b6474' }
+      ],
+      colors: {
+        'editor.background': '#f5f6f9',
+        'editor.foreground': '#14171f',
+        'editorLineNumber.foreground': '#9aa3b2',
+        'editorLineNumber.activeForeground': '#2b55eb',
+        'editorCursor.foreground': '#2b55eb',
+        'editor.selectionBackground': '#d6e2ff',
+        'editor.inactiveSelectionBackground': '#e5ebf7',
+        'editor.lineHighlightBackground': '#edf0f5',
+        'editor.lineHighlightBorder': '#00000000',
+        'editorIndentGuide.background1': '#e0e4ec',
+        'editorIndentGuide.activeBackground1': '#c3cad8',
+        'editorGutter.background': '#f5f6f9',
+        'editorWidget.background': '#ffffff',
+        'editorWidget.border': '#d5dae3',
+        'editorSuggestWidget.background': '#ffffff',
+        'editorSuggestWidget.border': '#d5dae3',
+        'editorSuggestWidget.selectedBackground': '#eef2f9',
+        'editorHoverWidget.background': '#ffffff',
+        'editorHoverWidget.border': '#d5dae3',
+        'input.background': '#eef0f4',
+        'dropdown.background': '#ffffff',
+        'scrollbarSlider.background': '#1113181e',
+        'scrollbarSlider.hoverBackground': '#11131833',
+        'scrollbarSlider.activeBackground': '#2b55eb66',
+        'minimap.background': '#f5f6f9'
+      }
+    },
+    viewport: {
+      studioBg: '#eceef3',
+      darkBg: '#161820',
+      daylightBg: '#dce6f4',
+      sunsetBg: '#e8dfd6',
+      thumbnailBg: '#eceef3',
+      uvCheckerLight: '#f2f4f8',
+      uvCheckerDark: '#475063',
+      uvCheckerBorder: '#2b55eb',
+      wireframeHex: 0x2b55eb,
+      boundsHex: 0x2b55eb,
+      rimDarkHex: 0x4c7bff,
+      collisionBoxHex: 0x168a58,
+      collisionHullHex: 0x2563eb,
+      collisionDefaultHex: 0x2b55eb
+    },
+    gitLaneColors: [
+      '#2b55eb',
+      '#168a58',
+      '#c27a14',
+      '#9333ea',
+      '#dc3852',
+      '#0284c7',
+      '#a16207',
+      '#64748b'
+    ]
+  }
+}

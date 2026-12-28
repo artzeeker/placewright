@@ -1,14 +1,8 @@
 import type { GitCommitSummary } from '@shared/contracts'
+import { DEFAULT_THEME_MODE, ROBLUE_THEME_TOKENS } from '@shared/themeTokens'
 
 export const GIT_LANE_COLORS = [
-  '#ffb256',
-  '#6cb8ff',
-  '#54d6a2',
-  '#d39bff',
-  '#ff8f9c',
-  '#ffd166',
-  '#66d9e8',
-  '#b0bec5'
+  ...ROBLUE_THEME_TOKENS[DEFAULT_THEME_MODE].gitLaneColors
 ]
 
 export interface GitGraphPassEdge {

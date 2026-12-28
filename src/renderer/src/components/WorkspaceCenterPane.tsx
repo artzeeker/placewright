@@ -179,7 +179,7 @@ export function WorkspaceCenterPane({
               {isLuauOrLuaPath(activeTab.path) ? (
                 <button
                   type="button"
-                  className="btn btn--secondary btn--small editor-tool-btn"
+                  className="btn btn--ghost btn--small editor-tool-btn"
                   title={
                     code.formatEnabled
                       ? 'Format with StyLua'
@@ -194,7 +194,7 @@ export function WorkspaceCenterPane({
               ) : null}
               <button
                 type="button"
-                className="btn btn--secondary btn--small editor-tool-btn"
+                className="btn btn--ghost btn--small editor-tool-btn"
                 title={
                   code.lintEnabled
                     ? 'Lint workspace with Selene'
@@ -209,7 +209,7 @@ export function WorkspaceCenterPane({
               {dirty ? (
                 <button
                   type="button"
-                  className="btn btn--secondary btn--small"
+                  className="btn btn--ghost btn--small"
                   onClick={() => void code.handleDiscard()}
                   disabled={saving}
                 >
@@ -218,7 +218,7 @@ export function WorkspaceCenterPane({
               ) : null}
               <button
                 type="button"
-                className="btn btn--secondary btn--small"
+                className="btn btn--ghost btn--small"
                 onClick={() => void code.handleReload()}
                 disabled={saving || fileLoading}
                 title="Reload from disk"

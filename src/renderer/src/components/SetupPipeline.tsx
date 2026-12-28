@@ -977,7 +977,7 @@ export function SetupPipeline({
                       ) : null}
                       {studioTool?.status !== 'ready' && machine?.wingetAvailable ? (
                         <li>
-                          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                          <label className="u-inline-row-xs">
                             <input
                               type="checkbox"
                               checked={expressIncludeStudio}
@@ -1226,7 +1226,7 @@ export function SetupPipeline({
                     </div>
                   ) : null}
                   {mode === 'custom' && rokitTool?.status !== 'ready' ? (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    <div className="u-stack-sm">
                       {machine?.wingetAvailable ? (
                         <div className="setup-options-row">
                           <label
@@ -1858,7 +1858,7 @@ export function SetupPipeline({
                   </section>
                 ) : projectTab === 'open' ? (
                   <section className="setup-card">
-                    <p style={{ margin: 0, color: 'var(--text-soft)', fontSize: '12.5px' }}>
+                    <p className="u-text-soft-sm">
                       Open an existing folder. Roblue will scan for missing Roblox config files
                       and offer non-destructive initialization without overwriting anything you
                       already have.

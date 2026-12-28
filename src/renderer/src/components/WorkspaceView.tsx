@@ -81,6 +81,9 @@ export interface WorkspaceViewProps {
   toggleLeftSignal: number
   toggleRightSignal: number
   openChatSignal: number
+  openEditorSignal?: number
+  openDiffSignal?: number
+  openGitSignal?: number
   onSelectAgent: (agentId: AgentId) => void
   onSetChatFeatureAgent?: (config: FeatureAgentConfig) => void
   onSetGitFeatureAgent?: (config: FeatureAgentConfig) => void
@@ -112,6 +115,9 @@ export function WorkspaceView({
   toggleLeftSignal,
   toggleRightSignal,
   openChatSignal,
+  openEditorSignal = 0,
+  openDiffSignal = 0,
+  openGitSignal = 0,
   onSelectAgent,
   onSetChatFeatureAgent,
   onSetGitFeatureAgent,
@@ -144,6 +150,9 @@ export function WorkspaceView({
   const lastToggleLeftRef = useRef(toggleLeftSignal)
   const lastToggleRightRef = useRef(toggleRightSignal)
   const lastOpenChatRef = useRef(openChatSignal)
+  const lastOpenEditorRef = useRef(openEditorSignal)
+  const lastOpenDiffRef = useRef(openDiffSignal)
+  const lastOpenGitRef = useRef(openGitSignal)
   const refreshGitRef = useRef<() => void>(() => undefined)
 
   const changeCenterMode = useCallback(
@@ -278,6 +287,30 @@ export function WorkspaceView({
       changeCenterMode('chat')
     }
   }, [openChatSignal, changeCenterMode])
+
+  useEffect(() => {
+    if (openEditorSignal !== lastOpenEditorRef.current) {
+      lastOpenEditorRef.current = openEditorSignal
+      changeCenterMode('editor')
+    }
+  }, [openEditorSignal, changeCenterMode])
+
+  useEffect(() => {
+    if (openDiffSignal !== lastOpenDiffRef.current) {
+      lastOpenDiffRef.current = openDiffSignal
+      changeCenterMode('diff')
+      setDiffSource('review')
+    }
+  }, [openDiffSignal, changeCenterMode])
+
+  useEffect(() => {
+    if (openGitSignal !== lastOpenGitRef.current) {
+      lastOpenGitRef.current = openGitSignal
+      setRightCollapsed(false)
+      persist(RIGHT_COLLAPSED_KEY, 'false')
+      setRightTab('git')
+    }
+  }, [openGitSignal])
 
   useEffect(() => {
     if (initialChatDraft) {

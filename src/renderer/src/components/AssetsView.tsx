@@ -1218,7 +1218,7 @@ export function AssetsView({
                 onChange={(e) => setGenHeight(e.target.value)}
               />
             </div>
-            <div className="assets-field" style={{ justifyContent: 'flex-end' }}>
+            <div className="assets-field u-justify-end">
               {isGenerating ? (
                 <button
                   type="button"
@@ -1278,7 +1278,7 @@ export function AssetsView({
           </div>
         </section>
 
-        <section className="assets-panel-section" style={{ flex: 1, borderBottom: 0 }}>
+        <section className="assets-panel-section u-flex-1 u-border-b-0">
           <div className="assets-panel-title">
             <span>Library ({assets.length})</span>
             <div className="assets-btn-row">
@@ -1458,8 +1458,7 @@ export function AssetsView({
           </div>
 
           <select
-            className="assets-select"
-            style={{ width: 100, height: 28 }}
+            className="assets-select assets-id-input"
             aria-label="Lighting preset"
             value={lighting}
             onChange={(e) => setLighting(e.target.value as ViewportLighting)}
@@ -1503,12 +1502,12 @@ export function AssetsView({
         </div>
 
         {error ? (
-          <div className="assets-notice assets-notice--error" style={{ margin: '8px 12px 0' }} role="alert">
+          <div className="assets-notice assets-notice--error assets-notice--spaced" role="alert">
             {error}
           </div>
         ) : null}
         {notice ? (
-          <div className="assets-notice assets-notice--success" style={{ margin: '8px 12px 0' }} role="status">
+          <div className="assets-notice assets-notice--success assets-notice--spaced" role="status">
             {notice}
           </div>
         ) : null}
@@ -1746,7 +1745,7 @@ export function AssetsView({
                       <span>{genEvent.message}</span>
                     </div>
                   ) : null}
-                  <div className="assets-btn-row" style={{ justifyContent: 'space-between' }}>
+                  <div className="assets-btn-row u-row-between">
                     {!assetAgentReady ? (
                       <span className="assets-check__msg">
                         Select a ready agent above to continue this session.
@@ -1941,7 +1940,7 @@ export function AssetsView({
                   }
                   if (f.type === 'boolean') {
                     return (
-                      <label key={f.key} className="assets-part-row" style={{ cursor: 'pointer' }}>
+                      <label key={f.key} className="assets-part-row u-pointer">
                         <span>{f.label}</span>
                         <input
                           type="checkbox"
@@ -2140,7 +2139,7 @@ export function AssetsView({
                 />
               </div>
 
-              <label className="assets-part-row" style={{ cursor: 'pointer' }}>
+              <label className="assets-part-row u-pointer">
                 <span>DoubleSided</span>
                 <input
                   type="checkbox"
@@ -2198,7 +2197,7 @@ export function AssetsView({
                 </select>
               </div>
               {(['anchored', 'canCollide', 'castShadow'] as const).map((flag) => (
-                <label key={flag} className="assets-part-row" style={{ cursor: 'pointer' }}>
+                <label key={flag} className="assets-part-row u-pointer">
                   <span>{flag}</span>
                   <input
                     type="checkbox"
@@ -2386,7 +2385,7 @@ export function AssetsView({
                         <option value="game.ServerStorage">game.ServerStorage</option>
                       </select>
                     </div>
-                    <label className="assets-part-row" style={{ cursor: 'pointer' }}>
+                    <label className="assets-part-row u-pointer">
                       <span>Apply Roblox preset</span>
                       <input
                         type="checkbox"
