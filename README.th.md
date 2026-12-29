@@ -1,76 +1,158 @@
-# Roblue
+<div align="center">
+  <img src="./build/icon.svg" width="88" height="88" alt="Roblue logo" />
+  <h1>Roblue</h1>
+  <p><strong>เดสก์ท็อปสตูดิโอแบบ AI-native บน Windows สำหรับสร้างเกม Roblox ด้วย ACP agent หรือ API key ของคุณเอง</strong></p>
 
-[English](./README.md) · **ไทย**
+  <p>
+    <a href="https://github.com/artzeeker/roblue/actions/workflows/ci.yml"><img src="https://github.com/artzeeker/roblue/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
+    <a href="https://github.com/artzeeker/roblue/releases/latest"><img src="https://img.shields.io/github/v/release/artzeeker/roblue?style=flat-square&color=3661FF" alt="Latest Release" /></a>
+    <img src="https://img.shields.io/badge/platform-Windows%2010%2F11-1f2228?style=flat-square" alt="Platform: Windows 10/11" />
+    <img src="https://img.shields.io/badge/Electron-45-1f2228?style=flat-square&logo=electron&logoColor=white" alt="Electron 45" />
+    <img src="https://img.shields.io/badge/React-19-1f2228?style=flat-square&logo=react&logoColor=white" alt="React 19" />
+    <img src="https://img.shields.io/badge/TypeScript-5.9-1f2228?style=flat-square&logo=typescript&logoColor=white" alt="TypeScript 5.9" />
+  </p>
 
-> **เดสก์ท็อปสตูดิโอแบบ AI-native บน Windows สำหรับสร้างเกม Roblox ด้วย AI agent หรือ API key ของคุณเอง**
+  <p>
+    <a href="./README.md">English</a> · <strong>ไทย</strong>
+  </p>
 
-Roblue รวมการ scaffold โปรเจ็ค, แชทกับ AI agent หลายตัว, ตัวแก้ไขและรีวิวโค้ด, Git & GitHub, เครื่องมือ 3D asset และการเชื่อมต่อ Roblox Studio ไว้ใน workspace เดียวกัน
+  <p>
+    <a href="#ดาวน์โหลด">ดาวน์โหลด</a> ·
+    <a href="#ความสามารถหลัก">ความสามารถหลัก</a> ·
+    <a href="#ai-agent-และ-mcp-ที่รองรับ">Agents &amp; MCP</a> ·
+    <a href="#สถาปัตยกรรม">สถาปัตยกรรม</a> ·
+    <a href="#การพัฒนา">การพัฒนา</a> ·
+    <a href="#ความปลอดภัย">ความปลอดภัย</a>
+  </p>
+</div>
+
+---
+
+Roblue รวมการ scaffold โปรเจ็ค, แชทกับ AI agent หลายตัว, ตัวแก้ไขและรีวิวโค้ด Luau, Git & GitHub, เครื่องมือ 3D asset และการเชื่อมต่อ Roblox Studio ไว้ในแอปเดสก์ท็อปแบบ local-first ตัวเดียว ตามมาตรฐาน [ระบบออกแบบ Roblue Studio](./docs/DESIGN-SYSTEM.th.md)
+
+## ทำไมต้อง Roblue
+
+| Local-First และปลอดภัย | ใช้ AI Agent ได้หลากหลาย | ครบวงจรสำหรับ Roblox |
+| :--- | :--- | :--- |
+| ไฟล์โปรเจ็คคือ source of truth ข้อมูลลับเข้ารหัสใน `safeStorage` ของ OS และทุกการแก้ไขจาก AI รีวิวก่อน accept หรือ commit ได้ | เชื่อม ACP CLI agent ในเครื่องผ่าน stdio, ติดตั้ง agent ยอดนิยมได้ในคลิกเดียว หรือใช้ Built-in Direct API Agent ด้วย API key ของคุณเอง | scaffold ด้วย Rokit & Rojo, แก้ไข Luau ใน Monaco, จัดการ Git & GitHub, สร้าง/นำเข้า 3D asset และคุม playtest, console, screenshot ของ Studio |
+
+## ดาวน์โหลด
+
+ดาวน์โหลดเวอร์ชัน Windows x64 ล่าสุดได้จาก [GitHub Releases](https://github.com/artzeeker/roblue/releases/latest):
+
+| แพ็กเกจ | ไฟล์ | รายละเอียด |
+| :--- | :--- | :--- |
+| **ตัวติดตั้ง (NSIS)** | `Roblue-Setup-<version>-win-x64.exe` | ติดตั้งมาตรฐานบน Windows พร้อมทางลัดและระบบอัปเดตอัตโนมัติผ่าน `electron-updater` |
+| **พกพา (Portable)** | `Roblue-Portable-<version>-win-x64.exe` | ไฟล์ exe เดี่ยว ใช้งานได้ทันทีไม่ต้องติดตั้ง |
+
+> **หมายเหตุ:** Roblox Studio และ CLI agent ภายนอกติดตั้งแยกต่างหาก โดยมี **Setup Pipeline** ในแอปสำหรับช่วยติดตั้งเครื่องมือ (`git`, `rokit`, `gh`) และติดตั้ง CLI agent ในคลิกเดียว
 
 ## ความสามารถหลัก
 
-- **Unified Studio Shell** — เปิดแอปแบบ maximized, แถบแท็บด้านบนสไตล์ Roblox Studio (`Starter`, `Workspace` 3 ช่อง, `Assets`, `Studio`, `Settings`), แถบสถานะด้านล่าง (`StatusBar`), Command Palette (`Ctrl+K`), ฟอนต์ Noto Sans Thai, ธีม dark/light และโหมด compact ตามมาตรฐาน [ระบบออกแบบ Roblue Studio](./docs/DESIGN-SYSTEM.th.md)
-- **Projects & Setup Pipeline** — จัดการรายการโปรเจ็คในเครื่องพร้อม Relocate และ Clone repo, wizard สร้างโปรเจ็ค Luau + Rojo พร้อม `.rbxsetup.json` schema v1, Rokit toolchain ที่ pin ไว้, เทมเพลต Baseplate และไฟล์คำแนะนำ `AGENTS.md`, Setup Pipeline สำหรับติดตั้งเครื่องมือ (`git`, `rokit`, `gh`), ตัวอัปเดต toolchain และ checklist สภาพแวดล้อมรายโปรเจ็คสไตล์ ComfyUI
-- **Multi-Agent AI & Central MCP Hub** —
-  - รองรับ ACP agent ที่ติดตั้งในเครื่องผ่าน stdio: **DeepSeek Harness**, **omp**, **Antigravity (`agy`)**, **Claude Code (ACP)**, **OpenAI Codex (ACP)**, **OpenCode**, **Pi (ACP)**, **Grok Build**, **Gemini CLI** รวมถึงการตรวจจับอัตโนมัติและการเพิ่ม custom launcher
-  - **ติดตั้ง CLI agent ในคลิกเดียว** ผ่าน `npm` หรือ `winget` พร้อมตรวจสถานะ Node runtime
-  - **Built-in Direct API Agent** (in-process) รองรับ DeepSeek, Gemini, OpenAI, Anthropic, OpenRouter และ custom endpoint แบบ OpenAI-compatible โดยเข้ารหัส API key ด้วย Electron `safeStorage` (`SecretVault`)
-  - เลือก agent, model และ effort แยกตามฟีเจอร์ (`chat`, `assets`, `git`)
-  - **Central MCP Server Hub** พร้อม Roblox Studio MCP แบบ built-in ที่จำเป็น, เซิร์ฟเวอร์ custom (`stdio`/`http`/`sse`) และ remote presets (GitHub Remote MCP และ Context7 Docs MCP)
-- **Chat & Change Safety** — แชทที่ผูกกับโปรเจ็คพร้อมค้นหา, ปักหมุด, เปลี่ยนชื่อในที่, export Markdown, คิวข้อความ, streaming Markdown (copy-code, retry, edit & resend), `@file` autocomplete, Prompt Starters, ตัวดู `AGENTS.md`, แสดง ACP `plan` / token usage / `configOptions`, โหมด permission (`ask`, `auto-read`, `auto-edit`, `full-auto`) พร้อม prompt แบบ inline และ SQLite Permission Audit, desktop notification, session reconnect/resume และระบบ baseline snapshot ต่อ turn พร้อม diff, conflict protection และ accept/revert
-- **Code Workspace & Review** — Monaco Editor แบบ lazy-load พร้อมธีม `roblue-dark` / `roblue-light` และ Luau Monarch tokenizer, แก้ไขหลายแท็บ, File CRUD, live `fs.watch`, Quick Open (`Ctrl+P`), Workspace Search (`Ctrl+Shift+F`), จัดรูปแบบด้วย StyLua, ตรวจด้วย Selene และหน้า Review แบบ side-by-side
-- **Git & GitHub** — init repo, stage/commit/amend, **สร้างข้อความ commit ด้วย AI**, history และ commit graph, branch, remote, fetch/push/fast-forward pull, stash, working-tree diff, discard, conflict continue/abort, **built-in GitHub auth** (OAuth device flow หรือ PAT ที่เข้ารหัสไว้ใน `SecretVault`) และเชื่อมต่อ GitHub CLI (`gh`) สำหรับ publish, PR และ clone
-- **3D Asset Forge** — pipeline สำหรับสร้างและนำเข้า asset 3 มิติ พร้อม Three.js viewport, OBJ/PNG codecs, แยก mesh, สร้าง LOD, ตัวช่วยแปลง FBX, ตรวจมาตรฐาน Roblox, อัปโหลดขึ้น Roblox Open Cloud และซิงก์ catalog
-- **Studio Cockpit** — จัดการ Rojo server และ sync ปลั๊กอิน Rojo, ตัวช่วยสิทธิ์ Studio VFS, Studio MCP stdio client (ขีดจำกัด frame 36 MiB) ที่แสดงสถานะตามจริง, scene sync, เริ่ม/หยุด playtest, console แบบ poll และจับภาพ/บันทึก screenshot
-- **Auto-Update & Windows Packaging** — ตรวจและดาวน์โหลดอัปเดตผ่าน `electron-updater`, GitHub Actions CI และ release workflow สำหรับสร้างตัวติดตั้ง Windows NSIS และไฟล์ portable ตาม tag
+| หมวดหมู่ | รายละเอียด |
+| :--- | :--- |
+| **Studio Shell** | เปิดแอปแบบ maximized, แถบแท็บด้านบนสไตล์ Roblox Studio (`Starter`, `Workspace` 3 ช่อง, `Assets`, `Studio`, `Settings`), แถบสถานะด้านล่าง (`StatusBar`), Command Palette (`Ctrl+K`), ฟอนต์ Noto Sans Thai, ธีม dark/light และโหมด compact |
+| **Projects & Setup** | จัดการรายการโปรเจ็คในเครื่องพร้อม Relocate และ Clone repo, wizard สร้างโปรเจ็ค Luau + Rojo (`.rbxsetup.json` schema v1, Rokit toolchain ที่ pin ไว้, เทมเพลต Baseplate, ไฟล์ `AGENTS.md`), Setup Pipeline พร้อมตัวติดตั้งเครื่องมือ, ตัวอัปเดต toolchain และ checklist สภาพแวดล้อมรายโปรเจ็ค |
+| **AI Chat & Safety** | แชทที่ผูกกับโปรเจ็คพร้อมค้นหา, ปักหมุด, เปลี่ยนชื่อในที่, export Markdown, คิวข้อความ, streaming Markdown (copy-code, retry, edit & resend), `@file` autocomplete, Prompt Starters, ตัวดู `AGENTS.md`, แสดง ACP `plan` / token usage / `configOptions`, โหมด permission (`ask`, `auto-read`, `auto-edit`, `full-auto`), SQLite Permission Audit, desktop notification, reconnect/resume และ baseline snapshot ต่อ turn พร้อม diff และ accept/revert |
+| **Code & Review** | Monaco Editor 0.58 แบบ lazy-load พร้อมธีม `roblue-dark` / `roblue-light`, Luau Monarch tokenizer, แก้ไขหลายแท็บ, File CRUD, live `fs.watch`, Quick Open (`Ctrl+P`), Workspace Search (`Ctrl+Shift+F`), StyLua format, Selene lint และ Review แบบ side-by-side |
+| **Git & GitHub** | init repo, stage, commit, amend, **สร้างข้อความ commit ด้วย AI**, history & commit graph, branch, remote, fetch/push/fast-forward pull, stash, working-tree diff, discard, conflict continue/abort, **built-in GitHub auth** (OAuth device flow หรือ PAT ที่เข้ารหัส) และเชื่อมต่อ GitHub CLI (`gh`) สำหรับ publish, PR และ clone |
+| **3D Asset Forge** | pipeline สร้างและนำเข้า asset 3 มิติ พร้อม Three.js viewport, OBJ/PNG codecs, แยก mesh, สร้าง LOD, ตัวช่วยแปลง FBX, ตรวจมาตรฐาน Roblox, อัปโหลดขึ้น Roblox Open Cloud และซิงก์ catalog |
+| **Studio Cockpit** | จัดการ Rojo server และ sync ปลั๊กอิน Rojo, ตัวช่วยสิทธิ์ Studio VFS, Studio MCP stdio client (ขีดจำกัด frame 36 MiB) ที่แสดงสถานะตามจริง, scene sync, เริ่ม/หยุด playtest, console แบบ poll และจับภาพ/บันทึก screenshot |
+
+## AI Agent และ MCP ที่รองรับ
+
+กำหนดค่า **agent, model และ effort** แยกอิสระตามฟีเจอร์ (`chat`, `assets`, `git`) ได้
+
+| ประเภท | รายการที่รองรับ |
+| :--- | :--- |
+| **ACP CLI Agents** | **DeepSeek Harness**, **omp**\*, **Antigravity (`agy`)**, **Claude Code (ACP)**\*, **OpenAI Codex (ACP)**\*, **OpenCode**\*, **Pi (ACP)**\*, **Grok Build**\*, **Gemini CLI**\* รวมถึงการตรวจจับอัตโนมัติและการเพิ่ม custom launcher |
+| **Built-in Direct API** | agent ในตัว (ไม่ต้องติดตั้ง CLI) รองรับ **DeepSeek**, **Gemini**, **OpenAI**, **Anthropic**, **OpenRouter** และ custom endpoint แบบ OpenAI-compatible |
+| **Central MCP Hub** | **Roblox Studio MCP** แบบ built-in ที่จำเป็น, เซิร์ฟเวอร์ custom (`stdio` / `http` / `sse`) และ remote presets (**GitHub Remote MCP**, **Context7 Docs MCP**) |
+
+<sup>\* ติดตั้งได้ในคลิกเดียวจากภายในแอป (`npm` หรือ `winget`)</sup>
 
 ## สถาปัตยกรรม
 
-```text
-Roblue (Electron · TypeScript · React)
-├─ Renderer (React 19 + Monaco + Three.js)
-│   └─ Typed allowlisted IPC ผ่าน preload (context isolation, sandbox, CSP)
-└─ Main process
-    ├─ SQLite (node:sqlite, WAL, migrations v1–v8) และ SecretVault (safeStorage)
-    ├─ AgentService (ACP stdio clients, CLI agent installer, DirectApiClient)
-    ├─ McpService (Roblox Studio MCP, custom & remote MCP presets)
-    ├─ ChatService & ChangeTracker (per-turn snapshots, diffs, accept/revert)
-    ├─ FilesService, FileWatcher, ScaffoldService & Setup Pipeline
-    ├─ GitService, AiCommitService, GitHubAuthService & GitHubApiClient
-    ├─ AssetsService (procedural/import pipeline, validator, Open Cloud upload)
-    ├─ StudioService, StudioMcpClient, SceneSyncService & ProcessSupervisor
-    └─ AutoUpdateService (electron-updater)
+```mermaid
+flowchart LR
+  subgraph Renderer["Renderer Process (Sandboxed)"]
+    UI["React 19 UI + TopTabBar + StatusBar"]
+    Editors["Monaco Editor (Luau) & Three.js Viewport"]
+  end
+
+  subgraph Preload["Preload Bridge"]
+    IPC["Typed Allowlisted IPC"]
+  end
+
+  subgraph Main["Main Process"]
+    DB["SQLite (node:sqlite, WAL, v1-v8)"]
+    Vault["SecretVault (safeStorage)"]
+    Agents["AgentService (ACP stdio + Direct API)"]
+    MCP["McpService (Studio + Custom + Remote)"]
+    Core["Chat / ChangeTracker / Files / Scaffold / Git"]
+    Assets["AssetsService & Open Cloud"]
+    Studio["StudioService / StudioMcpClient / Rojo"]
+    Updater["AutoUpdateService (electron-updater)"]
+  end
+
+  UI --> IPC
+  Editors --> IPC
+  IPC --> DB
+  IPC --> Vault
+  IPC --> Agents
+  IPC --> MCP
+  IPC --> Core
+  IPC --> Assets
+  IPC --> Studio
+  IPC --> Updater
 ```
 
-- **Local-first** — ไฟล์โปรเจ็ค, metadata ใน SQLite และ transcript แชทอยู่ในเครื่องของคุณ
-- **ไฟล์คือ source of truth** — โค้ดอยู่ในไฟล์โปรเจ็คและ sync เข้า Studio ผ่าน Rojo ส่วน Studio MCP ใช้สำหรับ inspect, playtest และจัดการ asset
-- **เข้ารหัสข้อมูลลับ** — API key, GitHub token และ credential ที่ Roblue จัดการถูกเก็บผ่าน `SecretVault` (Electron `safeStorage` ของระบบปฏิบัติการ) ไม่เก็บแบบ plaintext ใน SQLite หรือ log
-- **Windows 10/11** — รองรับเดสก์ท็อป Windows เป็นหลัก
+## ความปลอดภัย
+
+- **ค่าเริ่มต้น Electron ที่รัดกุม** — เปิด context isolation, renderer sandbox, CSP เข้มสำหรับ production และ preload API แบบ typed allowlist
+- **เข้ารหัสข้อมูลลับ** — API key, GitHub token และ credential ที่ Roblue จัดการถูกเข้ารหัสผ่าน Electron `safeStorage` (`SecretVault`) ไม่เก็บแบบ plaintext ใน SQLite หรือไฟล์ log
+- **ควบคุมสิทธิ์การทำงานของเครื่องมือ** — action ที่มีผลข้างเคียงทำงานตาม permission mode ที่เลือก (ค่าเริ่มต้น `ask`) การ reject ป้องกันการทำงานจริง และบันทึกประวัติไว้ใน SQLite Permission Audit
+- **Local-first และไฟล์คือ source of truth** — ไฟล์โปรเจ็ค, metadata ใน SQLite และ transcript แชทอยู่ในเครื่องของคุณ โค้ด sync เข้า Studio ผ่าน Rojo ส่วน Studio MCP ใช้สำหรับ inspect, playtest และจัดการ asset
 
 ## การพัฒนา
 
-ความต้องการเบื้องต้น: Windows 10/11, Node.js `>=22.13.0` และ npm โดย Roblox Studio และ CLI agent ภายนอกติดตั้งแยกต่างหาก (มีตัวช่วยติดตั้งเครื่องมือและ agent ภายในแอป)
+**ความต้องการเบื้องต้น:** Windows 10/11, Node.js `>=22.13.0` และ npm
 
 ```powershell
+git clone https://github.com/artzeeker/roblue.git
+cd roblue
 npm install
-npm run dev              # Electron + Vite dev server
-npm run typecheck        # ตรวจ TypeScript (main, preload, renderer)
-npm run lint             # ตรวจ ESLint flat config
-npm run format:check     # ตรวจ Prettier ใน src/ และ tests/
-npm run build            # typecheck + production bundles ใน out/
-npm run start            # preview แอปที่ build แล้ว
-npm test                 # unit tests (Vitest)
-npm run test:e2e         # build + Playwright Electron E2E suite
-npm run dist:win:dir     # build โฟลเดอร์ Windows ใน release/win-unpacked
-npm run dist:win         # build ตัวติดตั้ง NSIS + portable exe ใน release/
-npm run dist:win:publish # build และเผยแพร่ release artifact บน Windows
-npm run spike:acp        # วินิจฉัยการ handshake ของ DeepSeek Harness ACP
-npm run spike:omp        # วินิจฉัยการ handshake/auth/session ของ omp ACP
-npm run spike:studio     # วินิจฉัยสภาพแวดล้อม Studio MCP / Rojo
+npm run dev
 ```
+
+| คำสั่ง | รายละเอียด |
+| :--- | :--- |
+| `npm run dev` | เปิด Electron + Vite dev server |
+| `npm run typecheck` | ตรวจ TypeScript (`main`, `preload`, `renderer`) |
+| `npm run lint` | ตรวจ ESLint flat config |
+| `npm run format:check` | ตรวจรูปแบบโค้ด Prettier ใน `src/` และ `tests/` |
+| `npm test` | รัน unit tests ด้วย Vitest (รวมตัวตรวจ design token) |
+| `npm run build` | typecheck และ build production bundle ลง `out/` |
+| `npm run start` | preview แอปที่ build แล้วในเครื่อง |
+| `npm run test:e2e` | build และรันชุดทดสอบ Playwright Electron E2E |
+| `npm run dist:win:dir` | แพ็กแอป Windows แบบ unpacked ที่ `release/win-unpacked` |
+| `npm run dist:win` | สร้างตัวติดตั้ง Windows NSIS และไฟล์ portable ที่ `release/` |
+| `npm run dist:win:publish` | build และเผยแพร่ release artifact บน Windows |
+
+<details>
+<summary><strong>สคริปต์วินิจฉัย (Diagnostics)</strong></summary>
+
+```powershell
+npm run spike:acp    # ตรวจการ handshake และ session ของ DeepSeek Harness ACP
+npm run spike:omp    # ตรวจการ handshake, auto-auth และ session ของ omp ACP
+npm run spike:studio # ตรวจสภาพแวดล้อม Roblox Studio MCP และ Rojo ในเครื่อง
+```
+
+</details>
 
 ## เอกสาร
 
-- [ระบบออกแบบ Roblue Studio](./docs/DESIGN-SYSTEM.th.md) — design tokens, typography, component primitives และเทสต์ตรวจสอบอัตโนมัติ (`tests/unit/designTokens.test.ts`)
+- [ระบบออกแบบ Roblue Studio](./docs/DESIGN-SYSTEM.th.md) — design tokens, typography, UI primitives และเทสต์ตรวจอัตโนมัติ (`tests/unit/designTokens.test.ts`)
 
 ## ข้อจำกัดความรับผิดชอบ
 
