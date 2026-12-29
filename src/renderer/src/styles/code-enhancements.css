@@ -1515,3 +1515,228 @@
   font-family: var(--font-mono);
   font-size: 10px;
 }
+
+/* ---------- Drop-in Luau Game Kits Dialog ---------- */
+
+.kits-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-modal);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: var(--surface-scrim);
+  backdrop-filter: blur(var(--blur-scrim));
+}
+
+.kits-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: min(820px, 96vw);
+  max-height: 86vh;
+  overflow: auto;
+  padding: 20px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  background: var(--surface-panel);
+  box-shadow: var(--shadow-elevated);
+}
+
+.kits-dialog__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.kits-dialog__head h2 {
+  margin: 2px 0 0;
+  font-size: var(--text-lg);
+  color: var(--text);
+}
+
+.kits-dialog__filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.kits-filter-chip {
+  padding: 4px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  background: var(--surface-recessed);
+  color: var(--text-soft);
+  font: inherit;
+  font-size: var(--text-xs);
+  cursor: pointer;
+}
+
+.kits-filter-chip:hover {
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+
+.kits-filter-chip.is-active {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+
+.kits-dialog__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: 10px;
+}
+
+.kits-dialog__empty {
+  margin: 12px 0;
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+
+.kits-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 11px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-recessed);
+  cursor: pointer;
+}
+
+.kits-card:hover {
+  border-color: var(--border-strong);
+  background: var(--surface-card-hover);
+}
+
+.kits-card.is-selected {
+  border-color: var(--accent-border-strong);
+  background: var(--accent-tint);
+}
+
+.kits-card input[type='checkbox'] {
+  margin-top: 3px;
+  flex-shrink: 0;
+}
+
+.kits-card__body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.kits-card__title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.kits-card__title-row strong {
+  font-size: var(--text-sm);
+  color: var(--text);
+}
+
+.kits-card__cat {
+  font-size: var(--text-2xs);
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.kits-card__body p {
+  margin: 0;
+  font-size: var(--text-xs);
+  line-height: 1.45;
+  color: var(--text-soft);
+}
+
+.kits-card__meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: var(--text-2xs);
+  color: var(--muted);
+}
+
+.kits-preview,
+.kits-result {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-sunken);
+}
+
+.kits-preview__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: var(--text-xs);
+  color: var(--text);
+}
+
+.kits-preview__files {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.kits-preview__files li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 8px;
+  border-radius: var(--radius-2xs);
+  background: var(--surface-recessed);
+  font-size: var(--text-xs);
+}
+
+.kits-preview__options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+}
+
+.kits-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--text-xs);
+  color: var(--text-soft);
+  cursor: pointer;
+}
+
+.kits-result__links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.kits-result__notes {
+  margin: 0;
+  padding-left: 18px;
+  font-size: var(--text-xs);
+  line-height: 1.5;
+  color: var(--text-soft);
+}
+
+.kits-dialog__foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding-top: 4px;
+}

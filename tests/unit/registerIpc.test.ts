@@ -2203,5 +2203,43 @@ describe('registerIpcHandlers', () => {
       })
       expect(sendBad.ok).toBe(false)
     })
+
+    it('validates and forwards kits:* IPC channels', async () => {
+      const kitInstallerService = {
+        listKits: vi.fn(() => []),
+        previewInstall: vi.fn(() => ({
+          projectId: 'project-1',
+          requestedKitIds: ['vfx-juice'],
+          resolvedKitIds: ['vfx-juice'],
+          files: [],
+          conflictCount: 0
+        })),
+        installKits: vi.fn(async () => ({
+          projectId: 'project-1',
+          installedKitIds: ['vfx-juice'],
+          writtenFiles: ['src/client/Kits/VfxJuice.luau'],
+          skippedFiles: [],
+          setupNotes: [],
+          seleneResult: null,
+          rojoBuildOk: null,
+          rojoBuildMessage: null
+        }))
+      }
+      const customServices = createServices()
+      Object.assign(customServices, {
+        kitInstallerService: kitInstallerService as unknown as IpcServices['kitInstallerService']
+      })
+      electronMock.handlers.clear()
+      registerIpcHandlers(customServices as unknown as IpcServices)
+
+      expect((await invoke(IPC_CHANNELS.kitsList, 'project-1')).ok).toBe(true)
+      expect((await invoke(IPC_CHANNELS.kitsPreview, 'project-1', ['vfx-juice'])).ok).toBe(true)
+      expect((await invoke(IPC_CHANNELS.kitsPreview, 'project-1', 'bad')).ok).toBe(false)
+      expect(
+        (await invoke(IPC_CHANNELS.kitsInstall, { projectId: 'project-1', kitIds: ['vfx-juice'] }))
+          .ok
+      ).toBe(true)
+      expect((await invoke(IPC_CHANNELS.kitsInstall, 'bad')).ok).toBe(false)
+    })
   })
 })

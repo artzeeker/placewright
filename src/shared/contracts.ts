@@ -914,6 +914,50 @@ interface TimelinePartBase {
   updatedAt: string
 }
 
+export type GameKitCategory = 'persistence' | 'economy' | 'gameplay' | 'ui' | 'vfx'
+
+export interface GameKitSummary {
+  id: string
+  name: string
+  category: GameKitCategory
+  description: string
+  dependencies: string[]
+  files: string[]
+  setupNotes: string[]
+  installed: boolean
+}
+
+export interface GameKitFilePreview {
+  relativePath: string
+  status: 'new' | 'identical' | 'conflict'
+}
+
+export interface GameKitInstallPreview {
+  projectId: string
+  requestedKitIds: string[]
+  resolvedKitIds: string[]
+  files: GameKitFilePreview[]
+  conflictCount: number
+}
+
+export interface GameKitInstallRequest {
+  projectId: string
+  kitIds: string[]
+  overwriteConflicts?: boolean
+  runChecks?: boolean
+}
+
+export interface GameKitInstallResult {
+  projectId: string
+  installedKitIds: string[]
+  writtenFiles: string[]
+  skippedFiles: string[]
+  setupNotes: string[]
+  seleneResult: SeleneLintResult | null
+  rojoBuildOk: boolean | null
+  rojoBuildMessage: string | null
+}
+
 export interface PlaybookChapterSummary {
   id: string
   title: string
@@ -2355,6 +2399,14 @@ export interface RoblueApi {
       mergedAgentsMd: string
     ) => Promise<IpcResult<{ saved: boolean; path: string }>>
   }
+  kits: {
+    list: (projectId?: string) => Promise<IpcResult<GameKitSummary[]>>
+    preview: (
+      projectId: string,
+      kitIds: string[]
+    ) => Promise<IpcResult<GameKitInstallPreview>>
+    install: (request: GameKitInstallRequest) => Promise<IpcResult<GameKitInstallResult>>
+  }
   scaffold: {
     preflight: () => Promise<IpcResult<ScaffoldPreflight>>
     create: (request: ScaffoldCreateRequest) => Promise<IpcResult<ScaffoldCreateResult>>
@@ -2675,6 +2727,9 @@ export const IPC_CHANNELS = {
   playbookSetProjectConfig: 'playbook:set-project-config',
   playbookMapProject: 'playbook:map-project',
   playbookApplyProjectMap: 'playbook:apply-project-map',
+  kitsList: 'kits:list',
+  kitsPreview: 'kits:preview',
+  kitsInstall: 'kits:install',
   scaffoldPreflight: 'scaffold:preflight',
   scaffoldCreate: 'scaffold:create',
   environmentStatus: 'environment:status',

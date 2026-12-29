@@ -69,6 +69,10 @@ import {
   type FileNode,
   type FileSearchResult,
   type FileWriteOptions,
+  type GameKitInstallPreview,
+  type GameKitInstallRequest,
+  type GameKitInstallResult,
+  type GameKitSummary,
   type GitBranchesResult,
   type GitCloneResult,
   type GitCommitOptions,
@@ -165,6 +169,7 @@ import type { SceneSyncService } from '../studio/sceneSyncService'
 import type { AutoUpdateService } from '../updater/autoUpdateService'
 import type { McpService } from '../mcp/mcpService'
 import type { PlaybookService } from '../playbook/playbookService'
+import type { KitInstallerService } from '../kits/kitInstallerService'
 import type { AssetsService } from '../assets/assetsService'
 import type { RobloxUploadService } from '../assets/robloxUploadService'
 import {
@@ -208,6 +213,7 @@ export interface IpcServices {
   autoUpdateService?: AutoUpdateService
   mcpService?: McpService
   playbookService?: PlaybookService
+  kitInstallerService?: KitInstallerService
   assetsService?: AssetsService
   robloxUploadService?: RobloxUploadService
   toolchainService?: ToolchainService
@@ -2293,6 +2299,65 @@ export function registerIpcHandlers(services: IpcServices): void {
         project.id,
         requireString(mergedAgentsMd, 'AGENTS.md content')
       )
+    },
+    { mutating: true }
+  )
+
+  handle<GameKitSummary[]>(
+    services,
+    IPC_CHANNELS.kitsList,
+    (projectId) => {
+      if (!services.kitInstallerService) {
+        return []
+      }
+      const id =
+        typeof projectId === 'string' && projectId.trim() ? projectId.trim() : undefined
+      return services.kitInstallerService.listKits(id)
+    }
+  )
+
+  handle<GameKitInstallPreview>(
+    services,
+    IPC_CHANNELS.kitsPreview,
+    (projectId, rawKitIds) => {
+      if (!services.kitInstallerService) {
+        throw new Error('Game kits service is unavailable.')
+      }
+      const project = requireActiveProject(projectId)
+      if (!Array.isArray(rawKitIds)) {
+        throw new Error('kitIds must be an array.')
+      }
+      return services.kitInstallerService.previewInstall(
+        project.id,
+        rawKitIds.map((id) => requireString(id, 'Kit id'))
+      )
+    }
+  )
+
+  handle<GameKitInstallResult>(
+    services,
+    IPC_CHANNELS.kitsInstall,
+    async (rawRequest) => {
+      if (!services.kitInstallerService) {
+        throw new Error('Game kits service is unavailable.')
+      }
+      if (!rawRequest || typeof rawRequest !== 'object' || Array.isArray(rawRequest)) {
+        throw new Error('Kit install request must be an object.')
+      }
+      const record = rawRequest as Record<string, unknown>
+      const project = requireActiveProject(record.projectId)
+      if (!Array.isArray(record.kitIds)) {
+        throw new Error('kitIds must be an array.')
+      }
+      const request: GameKitInstallRequest = {
+        projectId: project.id,
+        kitIds: record.kitIds.map((id) => requireString(id, 'Kit id')),
+        ...(record.overwriteConflicts !== undefined
+          ? { overwriteConflicts: Boolean(record.overwriteConflicts) }
+          : {}),
+        ...(record.runChecks !== undefined ? { runChecks: Boolean(record.runChecks) } : {})
+      }
+      return services.kitInstallerService.installKits(request)
     },
     { mutating: true }
   )

@@ -63,6 +63,7 @@ import { SceneSyncService } from './studio/sceneSyncService'
 import { AutoUpdateService } from './updater/autoUpdateService'
 import { McpService } from './mcp/mcpService'
 import { PlaybookService } from './playbook/playbookService'
+import { KitInstallerService } from './kits/kitInstallerService'
 
 interface Runtime {
   database: AppDatabase
@@ -314,6 +315,11 @@ function initializeRuntime(): Runtime {
     }
   })
   const toolchainService = new ToolchainService()
+  const kitInstallerService = new KitInstallerService({
+    projectService,
+    toolchainService,
+    logger
+  })
   let toolchainUpdateServiceRef: ToolchainUpdateService | null = null
   const scaffoldService = new ScaffoldService({
     toolchain: toolchainService,
@@ -492,6 +498,7 @@ function initializeRuntime(): Runtime {
     secretVault,
     mcpService,
     playbookService,
+    kitInstallerService,
     supervisor,
     logger,
     defaultProbeCwd: userDataPath,

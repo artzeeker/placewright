@@ -64,6 +64,10 @@ import {
   type FileNode,
   type FileSearchResult,
   type FileWriteOptions,
+  type GameKitInstallPreview,
+  type GameKitInstallRequest,
+  type GameKitInstallResult,
+  type GameKitSummary,
   type GitCloneInput,
   type GitCloneResult,
   type GitBranchesResult,
@@ -571,6 +575,13 @@ const api: RoblueApi = {
         projectId,
         mergedAgentsMd
       )
+  },
+  kits: {
+    list: (projectId) => invoke<GameKitSummary[]>(IPC_CHANNELS.kitsList, projectId),
+    preview: (projectId, kitIds) =>
+      invoke<GameKitInstallPreview>(IPC_CHANNELS.kitsPreview, projectId, kitIds),
+    install: (request: GameKitInstallRequest) =>
+      invoke<GameKitInstallResult>(IPC_CHANNELS.kitsInstall, request)
   },
   scaffold: {
     preflight: () => invoke<ScaffoldPreflight>(IPC_CHANNELS.scaffoldPreflight),

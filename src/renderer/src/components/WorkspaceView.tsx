@@ -13,6 +13,7 @@ import { ChatSessionsPane } from './ChatSessionsPane'
 import { CodeExplorerPane } from './CodeExplorerPane'
 import { GitRightPane } from './GitRightPane'
 import { Icon } from './Icon'
+import { KitsDialog } from './KitsDialog'
 import {
   WorkspaceCenterPane,
   type CenterMode,
@@ -136,6 +137,7 @@ export function WorkspaceView({
   )
   const [diffSource, setDiffSource] = useState<DiffSource>('review')
   const [rightTab, setRightTab] = useState<RightPaneTab>('explorer')
+  const [kitsOpen, setKitsOpen] = useState(false)
   const [leftWidth, setLeftWidth] = useState(() =>
     readStoredNumber(LEFT_WIDTH_KEY, LEFT_DEFAULT, LEFT_MIN, LEFT_MAX)
   )
@@ -493,6 +495,16 @@ export function WorkspaceView({
               <button
                 type="button"
                 className="icon-btn workspace-pane-collapse"
+                aria-label="Open Game Kits"
+                title="Drop-in Luau Game Kits"
+                data-testid="open-kits-btn"
+                onClick={() => setKitsOpen(true)}
+              >
+                <Icon name="sparkles" size={13} />
+              </button>
+              <button
+                type="button"
+                className="icon-btn workspace-pane-collapse"
                 aria-label="Collapse Explorer and Git pane"
                 title="Collapse right pane (Ctrl+B)"
                 onClick={toggleRight}
@@ -519,6 +531,18 @@ export function WorkspaceView({
         </>
       ) : null}
 
+      {kitsOpen ? (
+        <KitsDialog
+          project={project}
+          onClose={() => setKitsOpen(false)}
+          onInstalled={() => {
+            code.triggerTreeRefresh()
+            void code.refreshCleanTabs()
+            git.triggerRefresh()
+          }}
+          onOpenCodeFile={handleOpenCodeFile}
+        />
+      ) : null}
       {chat.confirmDialog}
       {code.confirmDialog}
       {git.confirmDialog}
