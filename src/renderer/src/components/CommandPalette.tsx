@@ -23,6 +23,7 @@ interface CommandPaletteProps {
   onRefreshStudio: () => void
   onSelectProject: (project: Project) => void
   onOpenMarket?: () => void
+  onOpenCompanion?: () => void
 }
 
 interface PaletteCommand {
@@ -56,7 +57,8 @@ export function CommandPalette({
   onToggleRightPane,
   onRefreshStudio,
   onSelectProject,
-  onOpenMarket
+  onOpenMarket,
+  onOpenCompanion
 }: CommandPaletteProps): React.JSX.Element {
   const activeProjectId = activeProject?.id ?? ''
   const environment = useProjectEnvironment(activeProjectId)
@@ -253,6 +255,18 @@ export function CommandPalette({
             keywords: 'market trends roblox charts genres ccu idea score',
             icon: 'globe' as IconName,
             run: onOpenMarket
+          }
+        ]
+      : []),
+    ...(onOpenCompanion
+      ? [
+          {
+            id: 'nav-companion',
+            group: 'Navigate',
+            title: 'Phone Companion (LAN QR)',
+            keywords: 'phone companion mobile lan wifi qr approve remote',
+            icon: 'plug' as IconName,
+            run: onOpenCompanion
           }
         ]
       : []),

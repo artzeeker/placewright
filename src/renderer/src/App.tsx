@@ -31,6 +31,7 @@ import { useConfirmDialog } from './components/ConfirmDialog'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import { ProjectsView } from './components/ProjectsView'
 import { MarketExplorerModal } from './components/MarketExplorerModal'
+import { PhoneCompanionModal } from './components/PhoneCompanionModal'
 import { ScaffoldWizard } from './components/ScaffoldWizard'
 import { SettingsView } from './components/SettingsView'
 import { SetupPipeline } from './components/SetupPipeline'
@@ -103,6 +104,7 @@ export default function App() {
   const [scaffoldOpen, setScaffoldOpen] = useState(false)
   const [environmentOpen, setEnvironmentOpen] = useState(false)
   const [marketOpen, setMarketOpen] = useState(false)
+  const [companionOpen, setCompanionOpen] = useState(false)
   const [setupPipelineOpen, setSetupPipelineOpen] = useState(false)
   const [setupReopened, setSetupReopened] = useState(false)
   const [autoStartChatProjectId, setAutoStartChatProjectId] = useState<string | null>(null)
@@ -1279,6 +1281,7 @@ export default function App() {
         onAddProject={() => void handleAddProject()}
         onOpenPalette={() => setPaletteOpen(true)}
         onOpenEnvironment={() => setEnvironmentOpen(true)}
+        onOpenCompanion={() => setCompanionOpen(true)}
       />
 
       <main
@@ -1592,6 +1595,7 @@ export default function App() {
           onRefreshStudio={() => void refreshStudioStatus()}
           onSelectProject={(project) => void handleOpenProject(project)}
           onOpenMarket={() => setMarketOpen(true)}
+          onOpenCompanion={() => setCompanionOpen(true)}
         />
       ) : null}
 
@@ -1623,6 +1627,10 @@ export default function App() {
             }
           }}
         />
+      ) : null}
+
+      {companionOpen ? (
+        <PhoneCompanionModal onClose={() => setCompanionOpen(false)} />
       ) : null}
 
       {setupPipelineOpen ? (

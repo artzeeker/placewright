@@ -83,6 +83,7 @@ import {
   type PromoCopyDraft,
   type PromoRenderProgressEvent,
   type PromoRenderResult,
+  type PhoneCompanionStatus,
   type GitCloneInput,
   type GitCloneResult,
   type GitBranchesResult,
@@ -669,6 +670,14 @@ const api: RoblueApi = {
         ipcRenderer.removeListener(IPC_CHANNELS.mediaRenderProgress, wrapped)
       }
     }
+  },
+  companion: {
+    getStatus: () => invoke<PhoneCompanionStatus>(IPC_CHANNELS.companionStatus),
+    enable: (bindAddress) =>
+      invoke<PhoneCompanionStatus>(IPC_CHANNELS.companionEnable, bindAddress),
+    disable: () => invoke<PhoneCompanionStatus>(IPC_CHANNELS.companionDisable),
+    rotateToken: () =>
+      invoke<PhoneCompanionStatus>(IPC_CHANNELS.companionRotateToken)
   },
   scaffold: {
     preflight: () => invoke<ScaffoldPreflight>(IPC_CHANNELS.scaffoldPreflight),

@@ -2549,5 +2549,36 @@ describe('registerIpcHandlers', () => {
       ).toBe(true)
       expect((await invoke(IPC_CHANNELS.mediaCancelRender)).ok).toBe(true)
     })
+
+    it('validates and forwards companion:* IPC channels', async () => {
+      const phoneCompanionServer = {
+        getStatus: vi.fn(() => ({
+          enabled: false,
+          listening: false,
+          bindAddress: null,
+          port: null,
+          url: null,
+          pairingUrl: null,
+          qrSvg: null,
+          connectedClients: 0,
+          interfaces: [],
+          warning: null
+        })),
+        enable: vi.fn(async () => ({ enabled: true, listening: true })),
+        disable: vi.fn(async () => ({ enabled: false, listening: false })),
+        rotateToken: vi.fn(() => ({ enabled: true, listening: true }))
+      }
+      const customServices = createServices()
+      Object.assign(customServices, {
+        phoneCompanionServer: phoneCompanionServer as unknown as IpcServices['phoneCompanionServer']
+      })
+      electronMock.handlers.clear()
+      registerIpcHandlers(customServices as unknown as IpcServices)
+
+      expect((await invoke(IPC_CHANNELS.companionStatus)).ok).toBe(true)
+      expect((await invoke(IPC_CHANNELS.companionEnable, '127.0.0.1')).ok).toBe(true)
+      expect((await invoke(IPC_CHANNELS.companionRotateToken)).ok).toBe(true)
+      expect((await invoke(IPC_CHANNELS.companionDisable)).ok).toBe(true)
+    })
   })
 })

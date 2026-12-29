@@ -72,6 +72,7 @@ import { CreatorStoreService } from './studio/creatorStoreService'
 import { RobloxAuditService } from './audit/robloxAuditService'
 import { RobloxMarketService } from './market/robloxMarketService'
 import { PromoVideoService } from './media/promoVideoService'
+import { PhoneCompanionServer } from './companion/phoneCompanionServer'
 
 interface Runtime {
   database: AppDatabase
@@ -87,6 +88,7 @@ interface Runtime {
   assetsService: AssetsService
   roblueMcpServer: RoblueMcpServer
   promoVideoService: PromoVideoService
+  phoneCompanionServer: PhoneCompanionServer
   fileWatcher: ProjectFileWatcher
   userDataPath: string
   databasePath: string
@@ -294,6 +296,7 @@ function initializeRuntime(): Runtime {
     studioService,
     logger
   })
+  let phoneCompanionServerRef: PhoneCompanionServer | null = null
   const chatService = new ChatService({
     repository: chatRepository,
     projectService,
@@ -308,6 +311,7 @@ function initializeRuntime(): Runtime {
     appVersion: app.getVersion(),
     snapshotRoot: path.join(userDataPath, 'change-snapshots'),
     emitEvent: (event: ChatEvent) => {
+      phoneCompanionServerRef?.pushChatEvent(event)
       for (const window of BrowserWindow.getAllWindows()) {
         if (!window.isDestroyed()) {
           window.webContents.send(IPC_CHANNELS.chatEvent, event)
@@ -506,6 +510,12 @@ function initializeRuntime(): Runtime {
       }
     }
   })
+  const phoneCompanionServer = new PhoneCompanionServer({
+    chatService,
+    projectService,
+    logger
+  })
+  phoneCompanionServerRef = phoneCompanionServer
   if (settingsService.getRoblueMcpEnabled()) {
     void roblueMcpServer.start().catch((error: unknown) => {
       logger.warn('Failed to start local Roblue MCP server', {
@@ -562,6 +572,7 @@ function initializeRuntime(): Runtime {
     robloxAuditService,
     robloxMarketService,
     promoVideoService,
+    phoneCompanionServer,
     supervisor,
     logger,
     defaultProbeCwd: userDataPath,
@@ -615,6 +626,7 @@ function initializeRuntime(): Runtime {
     assetsService,
     roblueMcpServer,
     promoVideoService,
+    phoneCompanionServer,
     fileWatcher,
     userDataPath,
     databasePath,
@@ -893,6 +905,12 @@ function cleanupRuntime(): Promise<void> {
       await current.promoVideoService.cancelRender()
     } catch (error) {
       current.logger.error('Failed to cancel promo render', error)
+    }
+
+    try {
+      await current.phoneCompanionServer.stop()
+    } catch (error) {
+      current.logger.error('Failed to stop LAN phone companion', error)
     }
 
     try {

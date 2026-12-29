@@ -95,6 +95,7 @@ import {
   type PromoRenderRequest,
   type PromoRenderResult,
   type PromoTemplateId,
+  type PhoneCompanionStatus,
   type ScriptSafetyBadge,
   type FileNode,
   type FileSearchResult,
@@ -205,6 +206,7 @@ import type { RoblueMcpServer } from '../mcp/roblueMcpServer'
 import type { RobloxAuditService } from '../audit/robloxAuditService'
 import type { RobloxMarketService } from '../market/robloxMarketService'
 import type { PromoVideoService } from '../media/promoVideoService'
+import type { PhoneCompanionServer } from '../companion/phoneCompanionServer'
 import type { AssetsService } from '../assets/assetsService'
 import type { RobloxUploadService } from '../assets/robloxUploadService'
 import {
@@ -254,6 +256,7 @@ export interface IpcServices {
   robloxAuditService?: RobloxAuditService
   robloxMarketService?: RobloxMarketService
   promoVideoService?: PromoVideoService
+  phoneCompanionServer?: PhoneCompanionServer
   assetsService?: AssetsService
   robloxUploadService?: RobloxUploadService
   toolchainService?: ToolchainService
@@ -2786,6 +2789,57 @@ export function registerIpcHandlers(services: IpcServices): void {
     services,
     IPC_CHANNELS.mediaCancelRender,
     () => services.promoVideoService?.cancelRender()
+  )
+
+  handle<PhoneCompanionStatus>(
+    services,
+    IPC_CHANNELS.companionStatus,
+    () => {
+      if (!services.phoneCompanionServer) {
+        throw new Error('LAN Phone Companion service is unavailable.')
+      }
+      return services.phoneCompanionServer.getStatus()
+    }
+  )
+
+  handle<PhoneCompanionStatus>(
+    services,
+    IPC_CHANNELS.companionEnable,
+    (bindAddress) => {
+      if (!services.phoneCompanionServer) {
+        throw new Error('LAN Phone Companion service is unavailable.')
+      }
+      return services.phoneCompanionServer.enable(
+        typeof bindAddress === 'string' && bindAddress.trim()
+          ? bindAddress.trim()
+          : undefined
+      )
+    },
+    { mutating: true }
+  )
+
+  handle<PhoneCompanionStatus>(
+    services,
+    IPC_CHANNELS.companionDisable,
+    () => {
+      if (!services.phoneCompanionServer) {
+        throw new Error('LAN Phone Companion service is unavailable.')
+      }
+      return services.phoneCompanionServer.disable()
+    },
+    { mutating: true }
+  )
+
+  handle<PhoneCompanionStatus>(
+    services,
+    IPC_CHANNELS.companionRotateToken,
+    () => {
+      if (!services.phoneCompanionServer) {
+        throw new Error('LAN Phone Companion service is unavailable.')
+      }
+      return services.phoneCompanionServer.rotateToken()
+    },
+    { mutating: true }
   )
 
   handle<void>(

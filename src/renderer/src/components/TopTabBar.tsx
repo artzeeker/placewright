@@ -24,7 +24,8 @@ export function TopTabBar({
   onNewProject,
   onAddProject,
   onOpenPalette,
-  onOpenEnvironment
+  onOpenEnvironment,
+  onOpenCompanion
 }: {
   view: AppView
   inProject: boolean
@@ -44,6 +45,7 @@ export function TopTabBar({
   onAddProject: () => void
   onOpenPalette: () => void
   onOpenEnvironment: () => void
+  onOpenCompanion?: () => void
 }): React.JSX.Element {
   const project = inProject ? activeProject : null
   const [menuOpen, setMenuOpen] = useState(false)
@@ -342,6 +344,19 @@ export function TopTabBar({
         >
           <Icon name="search" size={14} />
         </button>
+
+        {onOpenCompanion ? (
+          <button
+            type="button"
+            className="top-tabbar__icon-action"
+            aria-label="Phone Companion (LAN QR)"
+            title="Opt-in LAN Phone Companion"
+            data-testid="topbar-companion"
+            onClick={onOpenCompanion}
+          >
+            <Icon name="plug" size={14} />
+          </button>
+        ) : null}
 
         <button
           type="button"

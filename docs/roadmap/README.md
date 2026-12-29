@@ -13,7 +13,7 @@ This roadmap captures high-value features inspired by the `rolab.gg` comparison,
 
 | # | Feature | Priority | Spec File | GitHub Issue | Worktree Slug | Dependencies |
 | --- | --- | --- | --- | --- | --- | --- |
-| 12 | Opt-in LAN Phone Companion via QR Code | P3 | [12-lan-phone-companion.md](./12-lan-phone-companion.md) | [#13](https://github.com/artzeeker/roblue/issues/13) | `lan-phone-companion` | None |
+| — | All 12 roadmap items completed (see Completed below) | — | — | — | — | — |
 
 ## Parallel Execution Waves (Conflict-Safe Grouping)
 
@@ -64,6 +64,7 @@ Limit concurrent workers per wave to avoid excessive rebase churn across `src/sh
 
 ## Completed
 
+- `12` — Opt-in LAN Phone Companion via QR Code ([#13](https://github.com/artzeeker/roblue/issues/13))
 - `11` — 9:16 Promo Video Studio with Managed `ffmpeg` ([#12](https://github.com/artzeeker/roblue/issues/12))
 - `09` — Thumbnail & Icon Competitor Grid Tester ([#10](https://github.com/artzeeker/roblue/issues/10))
 - `08` — Local Roblox Market & Trend Explorer ([#9](https://github.com/artzeeker/roblue/issues/9))

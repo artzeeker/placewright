@@ -1169,6 +1169,25 @@ export interface PromoRenderResult {
   message: string
 }
 
+export interface LanInterfaceOption {
+  name: string
+  address: string
+  isPrivate: boolean
+}
+
+export interface PhoneCompanionStatus {
+  enabled: boolean
+  listening: boolean
+  bindAddress: string | null
+  port: number | null
+  url: string | null
+  pairingUrl: string | null
+  qrSvg: string | null
+  connectedClients: number
+  interfaces: LanInterfaceOption[]
+  warning: string | null
+}
+
 export type CreatorStoreCategory = 'models' | 'audio' | 'vfx'
 
 export type ScriptSafetyBadge =
@@ -2815,6 +2834,12 @@ export interface RoblueApi {
       listener: (event: PromoRenderProgressEvent) => void
     ) => () => void
   }
+  companion: {
+    getStatus: () => Promise<IpcResult<PhoneCompanionStatus>>
+    enable: (bindAddress?: string) => Promise<IpcResult<PhoneCompanionStatus>>
+    disable: () => Promise<IpcResult<PhoneCompanionStatus>>
+    rotateToken: () => Promise<IpcResult<PhoneCompanionStatus>>
+  }
   scaffold: {
     preflight: () => Promise<IpcResult<ScaffoldPreflight>>
     create: (request: ScaffoldCreateRequest) => Promise<IpcResult<ScaffoldCreateResult>>
@@ -3171,6 +3196,10 @@ export const IPC_CHANNELS = {
   mediaRenderPromo: 'media:render-promo',
   mediaCancelRender: 'media:cancel-render',
   mediaRenderProgress: 'media:render-progress',
+  companionStatus: 'companion:status',
+  companionEnable: 'companion:enable',
+  companionDisable: 'companion:disable',
+  companionRotateToken: 'companion:rotate-token',
   scaffoldPreflight: 'scaffold:preflight',
   scaffoldCreate: 'scaffold:create',
   environmentStatus: 'environment:status',
