@@ -22,6 +22,7 @@ interface CommandPaletteProps {
   onToggleRightPane: () => void
   onRefreshStudio: () => void
   onSelectProject: (project: Project) => void
+  onOpenMarket?: () => void
 }
 
 interface PaletteCommand {
@@ -54,7 +55,8 @@ export function CommandPalette({
   onToggleChatPane,
   onToggleRightPane,
   onRefreshStudio,
-  onSelectProject
+  onSelectProject,
+  onOpenMarket
 }: CommandPaletteProps): React.JSX.Element {
   const activeProjectId = activeProject?.id ?? ''
   const environment = useProjectEnvironment(activeProjectId)
@@ -242,6 +244,18 @@ export function CommandPalette({
       icon: 'folder',
       run: () => onNavigate('starter')
     },
+    ...(onOpenMarket
+      ? [
+          {
+            id: 'nav-market',
+            group: 'Navigate',
+            title: 'Market & Trend Explorer',
+            keywords: 'market trends roblox charts genres ccu idea score',
+            icon: 'globe' as IconName,
+            run: onOpenMarket
+          }
+        ]
+      : []),
     {
       id: 'workspace-new-project',
       group: 'Workspace',

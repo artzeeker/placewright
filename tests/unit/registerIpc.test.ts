@@ -2441,5 +2441,41 @@ describe('registerIpcHandlers', () => {
           .ok
       ).toBe(true)
     })
+
+    it('validates and forwards market:* IPC channels', async () => {
+      const robloxMarketService = {
+        getSnapshot: vi.fn(async () => ({
+          snapshotId: null,
+          fetchedAt: null,
+          sourceStatus: 'empty',
+          stale: true,
+          warning: null,
+          hasPreviousSnapshot: false,
+          games: [],
+          genres: []
+        })),
+        refresh: vi.fn(async () => ({
+          snapshotId: 's1',
+          fetchedAt: new Date().toISOString(),
+          sourceStatus: 'live',
+          stale: false,
+          warning: null,
+          hasPreviousSnapshot: false,
+          games: [],
+          genres: []
+        })),
+        getGameHistory: vi.fn(() => [])
+      }
+      const customServices = createServices()
+      Object.assign(customServices, {
+        robloxMarketService: robloxMarketService as unknown as IpcServices['robloxMarketService']
+      })
+      electronMock.handlers.clear()
+      registerIpcHandlers(customServices as unknown as IpcServices)
+
+      expect((await invoke(IPC_CHANNELS.marketGetSnapshot)).ok).toBe(true)
+      expect((await invoke(IPC_CHANNELS.marketRefresh)).ok).toBe(true)
+      expect((await invoke(IPC_CHANNELS.marketGameHistory, '12345', 10)).ok).toBe(true)
+    })
   })
 })

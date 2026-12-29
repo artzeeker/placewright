@@ -77,6 +77,8 @@ import {
   type RoblueMcpTokenResult,
   type AuditAiPromptResult,
   type AuditScanResult,
+  type MarketGameHistoryPoint,
+  type MarketSnapshotView,
   type GitCloneInput,
   type GitCloneResult,
   type GitBranchesResult,
@@ -631,6 +633,16 @@ const api: RoblueApi = {
     scan: (request) => invoke<AuditScanResult>(IPC_CHANNELS.auditScan, request),
     buildAiPrompt: (request) =>
       invoke<AuditAiPromptResult>(IPC_CHANNELS.auditBuildAiPrompt, request)
+  },
+  market: {
+    getSnapshot: () => invoke<MarketSnapshotView>(IPC_CHANNELS.marketGetSnapshot),
+    refresh: () => invoke<MarketSnapshotView>(IPC_CHANNELS.marketRefresh),
+    gameHistory: (universeId, limit) =>
+      invoke<MarketGameHistoryPoint[]>(
+        IPC_CHANNELS.marketGameHistory,
+        universeId,
+        limit
+      )
   },
   scaffold: {
     preflight: () => invoke<ScaffoldPreflight>(IPC_CHANNELS.scaffoldPreflight),

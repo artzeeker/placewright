@@ -1,0 +1,435 @@
+/* ==========================================================================
+   Roblue — Market Explorer & Thumbnail/Icon Tester (token-only styles)
+   ========================================================================== */
+
+.market-backdrop,
+.thumb-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 55;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: var(--surface-scrim);
+}
+
+.market-modal,
+.thumb-modal {
+  display: flex;
+  flex-direction: column;
+  width: min(1120px, 95vw);
+  height: min(760px, 90vh);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--bg-canvas);
+  color: var(--text);
+  overflow: hidden;
+  box-shadow: var(--shadow-elevated);
+}
+
+.market-modal__head,
+.thumb-modal__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-soft);
+}
+
+.market-modal__title,
+.thumb-modal__title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.market-modal__title h2,
+.thumb-modal__title h2 {
+  margin: 0;
+  font-size: var(--text-lg);
+}
+
+.market-modal__actions,
+.thumb-modal__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.market-tabs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-soft);
+}
+
+.market-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  flex: 1;
+  min-height: 0;
+  padding: 14px 16px;
+  overflow-y: auto;
+}
+
+.market-filters {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.market-filters input,
+.market-filters select {
+  height: var(--control-height-md);
+  padding: 0 10px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--border);
+  background: var(--surface-recessed);
+  color: var(--text);
+  font-size: var(--text-sm);
+}
+
+.market-table-wrap {
+  overflow: auto;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--panel);
+}
+
+.market-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-sm);
+}
+
+.market-table th,
+.market-table td {
+  padding: 8px 10px;
+  text-align: left;
+  border-bottom: 1px solid var(--border-subtle);
+  vertical-align: middle;
+}
+
+.market-table th {
+  font-size: var(--text-xs);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+  background: var(--bg-soft);
+  position: sticky;
+  top: 0;
+}
+
+.market-game-cell {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.market-thumb {
+  width: 40px;
+  height: 40px;
+  border-radius: var(--radius-xs);
+  background: var(--surface-recessed);
+  border: 1px solid var(--border-subtle);
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted);
+  flex-shrink: 0;
+}
+
+.market-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.market-game-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.market-game-meta span {
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+
+.market-idea-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-width: 680px;
+}
+
+.market-idea-form label {
+  font-size: var(--text-xs);
+  color: var(--text-soft);
+}
+
+.market-idea-form textarea {
+  min-height: 120px;
+  padding: 10px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--border);
+  background: var(--panel);
+  color: var(--text);
+  font-size: var(--text-sm);
+  resize: vertical;
+}
+
+.market-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 36px 20px;
+  color: var(--muted);
+  text-align: center;
+  font-size: var(--text-sm);
+}
+
+/* ---------- Thumbnail & Icon Competitor Grid Tester ---------- */
+
+.thumb-layout {
+  display: grid;
+  grid-template-columns: 300px minmax(0, 1fr);
+  flex: 1;
+  min-height: 0;
+}
+
+.thumb-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border-right: 1px solid var(--border);
+  background: var(--bg-soft);
+  overflow-y: auto;
+}
+
+.thumb-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: var(--text-xs);
+  color: var(--text-soft);
+}
+
+.thumb-field input[type='text'] {
+  height: var(--control-height-md);
+  padding: 0 8px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--border);
+  background: var(--panel);
+  color: var(--text);
+  font-size: var(--text-sm);
+}
+
+.thumb-toggles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: var(--text-xs);
+  color: var(--text-soft);
+}
+
+.thumb-toggles label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+}
+
+.thumb-dropzone {
+  padding: 8px;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-xs);
+  text-align: center;
+  font-size: var(--text-xs);
+  color: var(--muted);
+  background: var(--surface-recessed);
+}
+
+.thumb-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 16px;
+  overflow-y: auto;
+  min-width: 0;
+}
+
+.thumb-surface-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.thumb-grid {
+  display: grid;
+  gap: 12px;
+}
+
+.thumb-grid--desktop-icon {
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+}
+
+.thumb-grid--desktop-thumb {
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+}
+
+.thumb-grid--mobile-icon {
+  max-width: 380px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.thumb-grid--mobile-thumb {
+  max-width: 380px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.thumb-side-by-side {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 260px;
+  gap: 16px;
+  align-items: start;
+}
+
+.thumb-card {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.thumb-card__media {
+  position: relative;
+  width: 100%;
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  border: 1px solid var(--border-subtle);
+  background: var(--panel);
+}
+
+.thumb-card__media--icon {
+  aspect-ratio: 1 / 1;
+}
+
+.thumb-card__media--thumbnail {
+  aspect-ratio: 16 / 9;
+}
+
+.thumb-card.is-candidate .thumb-card__media {
+  border-color: var(--accent);
+  box-shadow: var(--accent-ring);
+}
+
+.thumb-card__media img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.thumb-card__media.is-grayscale img {
+  filter: grayscale(1);
+}
+
+.thumb-card__media.is-blur img {
+  filter: blur(2.5px);
+}
+
+.thumb-card__media.is-grayscale.is-blur img {
+  filter: grayscale(1) blur(2.5px);
+}
+
+.thumb-card__safe-zone {
+  position: absolute;
+  inset: 8%;
+  border: 1px dashed var(--accent-strong);
+  border-radius: var(--radius-sm);
+  pointer-events: none;
+}
+
+.thumb-card__synth {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--text-soft);
+  padding: 8px;
+  text-align: center;
+}
+
+.thumb-card__synth--0 {
+  background: var(--accent-soft);
+}
+
+.thumb-card__synth--1 {
+  background: var(--success-soft);
+}
+
+.thumb-card__synth--2 {
+  background: var(--warning-soft);
+}
+
+.thumb-card__synth--3 {
+  background: var(--info-soft);
+}
+
+.thumb-card__synth--4 {
+  background: var(--danger-soft);
+}
+
+.thumb-card__title {
+  font-size: var(--text-xs);
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.thumb-card__stats {
+  font-size: var(--text-2xs);
+  color: var(--muted);
+}
+
+.thumb-modal__foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 10px 16px;
+  border-top: 1px solid var(--border);
+  background: var(--bg-soft);
+}
+
+@media (max-width: 900px) {
+  .thumb-layout,
+  .thumb-side-by-side {
+    grid-template-columns: 1fr;
+  }
+
+  .thumb-controls {
+    border-right: 0;
+    border-bottom: 1px solid var(--border);
+  }
+}

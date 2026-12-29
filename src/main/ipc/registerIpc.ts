@@ -86,6 +86,8 @@ import {
   type AuditRuleId,
   type AuditScanRequest,
   type AuditScanResult,
+  type MarketGameHistoryPoint,
+  type MarketSnapshotView,
   type ScriptSafetyBadge,
   type FileNode,
   type FileSearchResult,
@@ -194,6 +196,7 @@ import type { KitInstallerService } from '../kits/kitInstallerService'
 import type { CreatorStoreService } from '../studio/creatorStoreService'
 import type { RoblueMcpServer } from '../mcp/roblueMcpServer'
 import type { RobloxAuditService } from '../audit/robloxAuditService'
+import type { RobloxMarketService } from '../market/robloxMarketService'
 import type { AssetsService } from '../assets/assetsService'
 import type { RobloxUploadService } from '../assets/robloxUploadService'
 import {
@@ -241,6 +244,7 @@ export interface IpcServices {
   creatorStoreService?: CreatorStoreService
   roblueMcpServer?: RoblueMcpServer
   robloxAuditService?: RobloxAuditService
+  robloxMarketService?: RobloxMarketService
   assetsService?: AssetsService
   robloxUploadService?: RobloxUploadService
   toolchainService?: ToolchainService
@@ -2599,6 +2603,42 @@ export function registerIpcHandlers(services: IpcServices): void {
           : {})
       }
       return services.robloxAuditService.buildAiReviewPrompt(request)
+    }
+  )
+
+  handle<MarketSnapshotView>(
+    services,
+    IPC_CHANNELS.marketGetSnapshot,
+    () => {
+      if (!services.robloxMarketService) {
+        throw new Error('Market Explorer service is unavailable.')
+      }
+      return services.robloxMarketService.getSnapshot()
+    }
+  )
+
+  handle<MarketSnapshotView>(
+    services,
+    IPC_CHANNELS.marketRefresh,
+    () => {
+      if (!services.robloxMarketService) {
+        throw new Error('Market Explorer service is unavailable.')
+      }
+      return services.robloxMarketService.refresh()
+    }
+  )
+
+  handle<MarketGameHistoryPoint[]>(
+    services,
+    IPC_CHANNELS.marketGameHistory,
+    (universeId, limit) => {
+      if (!services.robloxMarketService) {
+        throw new Error('Market Explorer service is unavailable.')
+      }
+      return services.robloxMarketService.getGameHistory(
+        requireString(universeId, 'Universe ID'),
+        typeof limit === 'number' && Number.isFinite(limit) ? limit : 30
+      )
     }
   )
 

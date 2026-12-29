@@ -33,6 +33,7 @@ import { SettingsRepository } from './database/settingsRepository'
 import { ChatRepository } from './database/chatRepository'
 import { McpRepository } from './database/mcpRepository'
 import { AssetRepository } from './database/assetRepository'
+import { MarketRepository } from './database/marketRepository'
 import { AssetsService } from './assets/assetsService'
 import { RobloxUploadService } from './assets/robloxUploadService'
 import { SecretVault } from './security/secretVault'
@@ -68,6 +69,7 @@ import { PlaybookService } from './playbook/playbookService'
 import { KitInstallerService } from './kits/kitInstallerService'
 import { CreatorStoreService } from './studio/creatorStoreService'
 import { RobloxAuditService } from './audit/robloxAuditService'
+import { RobloxMarketService } from './market/robloxMarketService'
 
 interface Runtime {
   database: AppDatabase
@@ -180,6 +182,11 @@ function initializeRuntime(): Runtime {
   const chatRepository = new ChatRepository(database.connection)
   const mcpRepository = new McpRepository(database.connection)
   const assetRepository = new AssetRepository(database.connection)
+  const marketRepository = new MarketRepository(database.connection)
+  const robloxMarketService = new RobloxMarketService({
+    repository: marketRepository,
+    logger
+  })
   const projectService = new ProjectService(projectRepository)
   const settingsService = new SettingsService(settingsRepository)
   const secretVault = new SecretVault(path.join(userDataPath, 'secrets.vault.json'))
@@ -537,6 +544,7 @@ function initializeRuntime(): Runtime {
     creatorStoreService,
     roblueMcpServer,
     robloxAuditService,
+    robloxMarketService,
     supervisor,
     logger,
     defaultProbeCwd: userDataPath,

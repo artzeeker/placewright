@@ -310,6 +310,7 @@ interface ProjectsViewProps {
   onReveal: (project: Project) => void
   onRelocateProject?: (project: Project) => void
   onClonedProject?: (project: Project) => void
+  onOpenMarket?: () => void
 }
 
 export function ProjectsView({
@@ -322,7 +323,8 @@ export function ProjectsView({
   onRemove,
   onReveal,
   onRelocateProject,
-  onClonedProject
+  onClonedProject,
+  onOpenMarket
 }: ProjectsViewProps) {
   const adding = busyAction === 'add'
   const [, setStudioRevision] = useState(0)
@@ -380,6 +382,17 @@ export function ProjectsView({
             <Icon name="git" size={14} />
             Clone repo
           </button>
+          {onOpenMarket ? (
+            <button
+              type="button"
+              className="btn btn--ghost"
+              onClick={() => onOpenMarket()}
+              data-testid="open-market-btn"
+            >
+              <Icon name="globe" size={14} />
+              Market
+            </button>
+          ) : null}
           <button
             type="button"
             className="btn btn--primary"

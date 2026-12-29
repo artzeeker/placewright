@@ -1066,6 +1066,52 @@ export interface AuditAiPromptResult {
   truncated: boolean
 }
 
+export interface MarketGameEntry {
+  universeId: string
+  placeId: string | null
+  rank: number
+  name: string
+  creatorName: string
+  genre: string
+  playing: number
+  visits: number
+  upVotes: number
+  downVotes: number
+  likeRatio: number | null
+  thumbnailDataUrl: string | null
+  playingDelta: number | null
+  rankDelta: number | null
+}
+
+export interface MarketGenreSummary {
+  genre: string
+  gameCount: number
+  sharePercent: number
+  totalPlaying: number
+  medianPlaying: number
+  avgLikeRatio: number | null
+}
+
+export interface MarketSnapshotView {
+  snapshotId: string | null
+  fetchedAt: string | null
+  sourceStatus: 'live' | 'cached' | 'offline-fallback' | 'empty'
+  stale: boolean
+  warning: string | null
+  hasPreviousSnapshot: boolean
+  games: MarketGameEntry[]
+  genres: MarketGenreSummary[]
+}
+
+export interface MarketGameHistoryPoint {
+  snapshotId: string
+  fetchedAt: string
+  rank: number
+  playing: number
+  upVotes: number
+  downVotes: number
+}
+
 export type CreatorStoreCategory = 'models' | 'audio' | 'vfx'
 
 export type ScriptSafetyBadge =
@@ -2693,6 +2739,14 @@ export interface RoblueApi {
       request: AuditAiPromptRequest
     ) => Promise<IpcResult<AuditAiPromptResult>>
   }
+  market: {
+    getSnapshot: () => Promise<IpcResult<MarketSnapshotView>>
+    refresh: () => Promise<IpcResult<MarketSnapshotView>>
+    gameHistory: (
+      universeId: string,
+      limit?: number
+    ) => Promise<IpcResult<MarketGameHistoryPoint[]>>
+  }
   scaffold: {
     preflight: () => Promise<IpcResult<ScaffoldPreflight>>
     create: (request: ScaffoldCreateRequest) => Promise<IpcResult<ScaffoldCreateResult>>
@@ -3039,6 +3093,9 @@ export const IPC_CHANNELS = {
   roblueMcpDismissPlan: 'roblue-mcp:dismiss-plan',
   auditScan: 'audit:scan',
   auditBuildAiPrompt: 'audit:build-ai-prompt',
+  marketGetSnapshot: 'market:get-snapshot',
+  marketRefresh: 'market:refresh',
+  marketGameHistory: 'market:game-history',
   scaffoldPreflight: 'scaffold:preflight',
   scaffoldCreate: 'scaffold:create',
   environmentStatus: 'environment:status',

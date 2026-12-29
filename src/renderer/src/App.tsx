@@ -30,6 +30,7 @@ import { Icon } from './components/Icon'
 import { useConfirmDialog } from './components/ConfirmDialog'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import { ProjectsView } from './components/ProjectsView'
+import { MarketExplorerModal } from './components/MarketExplorerModal'
 import { ScaffoldWizard } from './components/ScaffoldWizard'
 import { SettingsView } from './components/SettingsView'
 import { SetupPipeline } from './components/SetupPipeline'
@@ -101,6 +102,7 @@ export default function App() {
   const [loading, setLoading] = useState(true)
   const [scaffoldOpen, setScaffoldOpen] = useState(false)
   const [environmentOpen, setEnvironmentOpen] = useState(false)
+  const [marketOpen, setMarketOpen] = useState(false)
   const [setupPipelineOpen, setSetupPipelineOpen] = useState(false)
   const [setupReopened, setSetupReopened] = useState(false)
   const [autoStartChatProjectId, setAutoStartChatProjectId] = useState<string | null>(null)
@@ -1416,6 +1418,7 @@ export default function App() {
               onReveal={(project) => void handleRevealProject(project)}
               onRelocateProject={(project) => void handleRelocateProject(project)}
               onClonedProject={(project) => void handleClonedProject(project)}
+              onOpenMarket={() => setMarketOpen(true)}
             />
           </ErrorBoundary>
         ) : view === 'workspace' ? (
@@ -1588,6 +1591,7 @@ export default function App() {
           onToggleRightPane={() => setToggleRightSignal((n) => n + 1)}
           onRefreshStudio={() => void refreshStudioStatus()}
           onSelectProject={(project) => void handleOpenProject(project)}
+          onOpenMarket={() => setMarketOpen(true)}
         />
       ) : null}
 
@@ -1603,6 +1607,21 @@ export default function App() {
           project={activeProject}
           onClose={() => setEnvironmentOpen(false)}
           onOpenSetupWizard={handleOpenSetupWizard}
+        />
+      ) : null}
+
+      {marketOpen ? (
+        <MarketExplorerModal
+          onClose={() => setMarketOpen(false)}
+          onSendToChat={(prompt) => {
+            setRequestedChatDraft(prompt)
+            if (activeProject) {
+              setOpenChatSignal((n) => n + 1)
+              void handleNavigate('workspace')
+            } else {
+              void handleNavigate('starter')
+            }
+          }}
         />
       ) : null}
 

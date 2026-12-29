@@ -161,6 +161,41 @@ export const MIGRATIONS: readonly Migration[] = [
     sql: `
       ALTER TABLE chat_sessions ADD COLUMN effort TEXT;
     `
+  },
+  {
+    version: 9,
+    name: 'market_snapshots',
+    sql: `
+      CREATE TABLE market_snapshots (
+        id TEXT PRIMARY KEY,
+        fetched_at TEXT NOT NULL,
+        source_status TEXT NOT NULL,
+        game_count INTEGER NOT NULL
+      );
+
+      CREATE INDEX idx_market_snapshots_fetched
+        ON market_snapshots (fetched_at DESC);
+
+      CREATE TABLE market_games (
+        snapshot_id TEXT NOT NULL,
+        rank INTEGER NOT NULL,
+        universe_id TEXT NOT NULL,
+        place_id TEXT,
+        name TEXT NOT NULL,
+        creator_name TEXT NOT NULL,
+        genre TEXT NOT NULL,
+        playing INTEGER NOT NULL,
+        visits INTEGER NOT NULL,
+        up_votes INTEGER NOT NULL,
+        down_votes INTEGER NOT NULL,
+        thumbnail_url TEXT,
+        PRIMARY KEY (snapshot_id, universe_id),
+        FOREIGN KEY (snapshot_id) REFERENCES market_snapshots(id) ON DELETE CASCADE
+      );
+
+      CREATE INDEX idx_market_games_universe
+        ON market_games (universe_id, snapshot_id);
+    `
   }
 ]
 
