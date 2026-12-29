@@ -2477,5 +2477,77 @@ describe('registerIpcHandlers', () => {
       expect((await invoke(IPC_CHANNELS.marketRefresh)).ok).toBe(true)
       expect((await invoke(IPC_CHANNELS.marketGameHistory, '12345', 10)).ok).toBe(true)
     })
+
+    it('validates media:* IPC channels and enforces clip picker approval', async () => {
+      const clipPath = path.join(tempRoot, 'clip.mp4')
+      const promoVideoService = {
+        getFfmpegStatus: vi.fn(async () => ({
+          available: true,
+          source: 'path',
+          path: 'ffmpeg',
+          version: '7.1',
+          managedInstallSupported: true,
+          downloadSizeHint: '~90 MB',
+          downloadSource: 'github',
+          message: null
+        })),
+        installManagedFfmpeg: vi.fn(async () => ({ available: true })),
+        draftPromoCopy: vi.fn(async () => ({
+          hook: 'h',
+          subtitle: 's',
+          caption: 'c',
+          hashtags: ['#Roblox'],
+          source: 'template'
+        })),
+        renderPromo: vi.fn(async () => ({
+          rendered: true,
+          outputPath: path.join(tempRoot, 'out.mp4'),
+          durationSec: 5,
+          message: 'ok'
+        })),
+        cancelRender: vi.fn(async () => undefined)
+      }
+      const customServices = createServices()
+      Object.assign(customServices, {
+        promoVideoService: promoVideoService as unknown as IpcServices['promoVideoService']
+      })
+      electronMock.handlers.clear()
+      registerIpcHandlers(customServices as unknown as IpcServices)
+
+      expect((await invoke(IPC_CHANNELS.mediaFfmpegStatus)).ok).toBe(true)
+      expect(
+        (
+          await invoke(IPC_CHANNELS.mediaRenderPromo, {
+            projectId: 'project-1',
+            clipPath,
+            templateId: 'showcase',
+            framing: 'blur-pad',
+            hookText: 'Hi'
+          })
+        ).ok
+      ).toBe(false)
+
+      electronMock.dialog.showOpenDialog.mockResolvedValue({
+        canceled: false,
+        filePaths: [clipPath]
+      })
+      expect((await invoke(IPC_CHANNELS.mediaPickClip)).ok).toBe(true)
+      electronMock.dialog.showSaveDialog.mockResolvedValue({
+        canceled: false,
+        filePath: path.join(tempRoot, 'out.mp4')
+      })
+      expect(
+        (
+          await invoke(IPC_CHANNELS.mediaRenderPromo, {
+            projectId: 'project-1',
+            clipPath,
+            templateId: 'showcase',
+            framing: 'blur-pad',
+            hookText: 'Hi'
+          })
+        ).ok
+      ).toBe(true)
+      expect((await invoke(IPC_CHANNELS.mediaCancelRender)).ok).toBe(true)
+    })
   })
 })

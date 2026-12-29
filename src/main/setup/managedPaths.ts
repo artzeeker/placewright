@@ -90,6 +90,23 @@ export function managedGhCandidates(
   return [path.join(dir, 'gh', 'bin', 'gh')]
 }
 
+export function managedFfmpegCandidates(
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform
+): string[] {
+  const dir = getManagedToolsDir(env, platform)
+  if (platform === 'win32') {
+    return [
+      path.join(dir, 'ffmpeg', 'bin', 'ffmpeg.exe'),
+      path.join(dir, 'ffmpeg', 'ffmpeg.exe')
+    ]
+  }
+  return [
+    path.join(dir, 'ffmpeg', 'bin', 'ffmpeg'),
+    path.join(dir, 'ffmpeg', 'ffmpeg')
+  ]
+}
+
 export function isManagedToolPath(
   candidatePath: string | null | undefined,
   env: NodeJS.ProcessEnv = process.env,

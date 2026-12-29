@@ -88,6 +88,13 @@ import {
   type AuditScanResult,
   type MarketGameHistoryPoint,
   type MarketSnapshotView,
+  type FfmpegStatus,
+  type PromoCopyDraft,
+  type PromoCopyDraftRequest,
+  type PromoFramingMode,
+  type PromoRenderRequest,
+  type PromoRenderResult,
+  type PromoTemplateId,
   type ScriptSafetyBadge,
   type FileNode,
   type FileSearchResult,
@@ -197,6 +204,7 @@ import type { CreatorStoreService } from '../studio/creatorStoreService'
 import type { RoblueMcpServer } from '../mcp/roblueMcpServer'
 import type { RobloxAuditService } from '../audit/robloxAuditService'
 import type { RobloxMarketService } from '../market/robloxMarketService'
+import type { PromoVideoService } from '../media/promoVideoService'
 import type { AssetsService } from '../assets/assetsService'
 import type { RobloxUploadService } from '../assets/robloxUploadService'
 import {
@@ -245,6 +253,7 @@ export interface IpcServices {
   roblueMcpServer?: RoblueMcpServer
   robloxAuditService?: RobloxAuditService
   robloxMarketService?: RobloxMarketService
+  promoVideoService?: PromoVideoService
   assetsService?: AssetsService
   robloxUploadService?: RobloxUploadService
   toolchainService?: ToolchainService
@@ -2640,6 +2649,143 @@ export function registerIpcHandlers(services: IpcServices): void {
         typeof limit === 'number' && Number.isFinite(limit) ? limit : 30
       )
     }
+  )
+
+  const approvedClipPaths = new Set<string>()
+  const PROMO_TEMPLATES = new Set<PromoTemplateId>([
+    'prompt-story',
+    'showcase',
+    'teach-one-thing'
+  ])
+  const PROMO_FRAMINGS = new Set<PromoFramingMode>(['crop-fill', 'blur-pad'])
+
+  handle<FfmpegStatus>(services, IPC_CHANNELS.mediaFfmpegStatus, () => {
+    if (!services.promoVideoService) {
+      throw new Error('Promo Video service is unavailable.')
+    }
+    return services.promoVideoService.getFfmpegStatus()
+  })
+
+  handle<FfmpegStatus>(
+    services,
+    IPC_CHANNELS.mediaInstallFfmpeg,
+    () => {
+      if (!services.promoVideoService) {
+        throw new Error('Promo Video service is unavailable.')
+      }
+      return services.promoVideoService.installManagedFfmpeg()
+    },
+    { mutating: true }
+  )
+
+  handle<string | null>(services, IPC_CHANNELS.mediaPickClip, async () => {
+    const window = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0]
+    const options: Electron.OpenDialogOptions = {
+      title: 'Select Gameplay Clip',
+      properties: ['openFile'],
+      filters: [
+        { name: 'Video Files', extensions: ['mp4', 'mov', 'webm', 'mkv'] }
+      ]
+    }
+    const result = window
+      ? await dialog.showOpenDialog(window, options)
+      : await dialog.showOpenDialog(options)
+    if (result.canceled || result.filePaths.length === 0) {
+      return null
+    }
+    const chosen = path.resolve(result.filePaths[0])
+    approvedClipPaths.add(chosen)
+    return chosen
+  })
+
+  handle<PromoCopyDraft>(
+    services,
+    IPC_CHANNELS.mediaDraftCopy,
+    async (rawRequest) => {
+      if (!services.promoVideoService) {
+        throw new Error('Promo Video service is unavailable.')
+      }
+      if (!rawRequest || typeof rawRequest !== 'object' || Array.isArray(rawRequest)) {
+        throw new Error('Promo copy request must be an object.')
+      }
+      const r = rawRequest as Record<string, unknown>
+      const project = requireActiveProject(r.projectId)
+      const templateId = r.templateId as PromoTemplateId
+      if (!PROMO_TEMPLATES.has(templateId)) {
+        throw new Error('Invalid promo template ID.')
+      }
+      const request: PromoCopyDraftRequest = {
+        projectId: project.id,
+        templateId,
+        topic: requireString(r.topic, 'Topic'),
+        ...(typeof r.userNote === 'string' ? { userNote: r.userNote.slice(0, 600) } : {})
+      }
+      return services.promoVideoService.draftPromoCopy(request)
+    }
+  )
+
+  handle<PromoRenderResult>(
+    services,
+    IPC_CHANNELS.mediaRenderPromo,
+    async (rawRequest) => {
+      if (!services.promoVideoService) {
+        throw new Error('Promo Video service is unavailable.')
+      }
+      if (!rawRequest || typeof rawRequest !== 'object' || Array.isArray(rawRequest)) {
+        throw new Error('Promo render request must be an object.')
+      }
+      const r = rawRequest as Record<string, unknown>
+      const project = requireActiveProject(r.projectId)
+      const clipPath = path.resolve(requireString(r.clipPath, 'Clip path'))
+      if (!approvedClipPaths.has(clipPath)) {
+        throw new Error('Gameplay clip must be selected using the native file picker.')
+      }
+      const templateId = r.templateId as PromoTemplateId
+      if (!PROMO_TEMPLATES.has(templateId)) {
+        throw new Error('Invalid promo template ID.')
+      }
+      const framing = r.framing as PromoFramingMode
+      if (!PROMO_FRAMINGS.has(framing)) {
+        throw new Error('Invalid framing mode.')
+      }
+
+      const window = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0]
+      const saveOptions: Electron.SaveDialogOptions = {
+        title: 'Export 9:16 Promo MP4',
+        defaultPath: path.join(project.path, `${project.name.replace(/[^a-zA-Z0-9_-]/g, '_')}-promo-9x16.mp4`),
+        filters: [{ name: 'MP4 Video', extensions: ['mp4'] }]
+      }
+      const saveResult = window
+        ? await dialog.showSaveDialog(window, saveOptions)
+        : await dialog.showSaveDialog(saveOptions)
+      if (saveResult.canceled || !saveResult.filePath) {
+        return {
+          rendered: false,
+          outputPath: null,
+          durationSec: 0,
+          message: 'Export cancelled.'
+        }
+      }
+
+      const request: PromoRenderRequest = {
+        projectId: project.id,
+        clipPath,
+        templateId,
+        framing,
+        hookText: typeof r.hookText === 'string' ? r.hookText.slice(0, 80) : '',
+        ...(typeof r.subtitleText === 'string' ? { subtitleText: r.subtitleText.slice(0, 90) } : {}),
+        ...(typeof r.startSec === 'number' && Number.isFinite(r.startSec) ? { startSec: r.startSec } : {}),
+        ...(typeof r.endSec === 'number' && Number.isFinite(r.endSec) ? { endSec: r.endSec } : {})
+      }
+      return services.promoVideoService.renderPromo(request, saveResult.filePath)
+    },
+    { mutating: true }
+  )
+
+  handle<void>(
+    services,
+    IPC_CHANNELS.mediaCancelRender,
+    () => services.promoVideoService?.cancelRender()
   )
 
   handle<void>(

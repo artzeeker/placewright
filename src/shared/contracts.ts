@@ -1112,6 +1112,63 @@ export interface MarketGameHistoryPoint {
   downVotes: number
 }
 
+export type PromoTemplateId = 'prompt-story' | 'showcase' | 'teach-one-thing'
+
+export type PromoFramingMode = 'crop-fill' | 'blur-pad'
+
+export interface FfmpegStatus {
+  available: boolean
+  source: 'path' | 'managed' | 'override' | 'none'
+  path: string | null
+  version: string | null
+  managedInstallSupported: boolean
+  downloadSizeHint: string
+  downloadSource: string
+  message: string | null
+}
+
+export interface PromoCopyDraftRequest {
+  projectId: string
+  templateId: PromoTemplateId
+  topic: string
+  userNote?: string
+}
+
+export interface PromoCopyDraft {
+  hook: string
+  subtitle: string
+  caption: string
+  hashtags: string[]
+  source: 'ai' | 'template'
+}
+
+export interface PromoRenderRequest {
+  projectId: string
+  clipPath: string
+  outputPath?: string
+  templateId: PromoTemplateId
+  framing: PromoFramingMode
+  hookText: string
+  subtitleText?: string
+  startSec?: number
+  endSec?: number
+}
+
+export interface PromoRenderProgressEvent {
+  jobId: string
+  phase: 'preparing' | 'rendering' | 'done' | 'cancelled' | 'error'
+  percent: number
+  timeSec: number
+  message: string
+}
+
+export interface PromoRenderResult {
+  rendered: boolean
+  outputPath: string | null
+  durationSec: number
+  message: string
+}
+
 export type CreatorStoreCategory = 'models' | 'audio' | 'vfx'
 
 export type ScriptSafetyBadge =
@@ -2747,6 +2804,17 @@ export interface RoblueApi {
       limit?: number
     ) => Promise<IpcResult<MarketGameHistoryPoint[]>>
   }
+  media: {
+    ffmpegStatus: () => Promise<IpcResult<FfmpegStatus>>
+    installFfmpeg: () => Promise<IpcResult<FfmpegStatus>>
+    pickClip: () => Promise<IpcResult<string | null>>
+    draftCopy: (request: PromoCopyDraftRequest) => Promise<IpcResult<PromoCopyDraft>>
+    renderPromo: (request: PromoRenderRequest) => Promise<IpcResult<PromoRenderResult>>
+    cancelRender: () => Promise<IpcResult<void>>
+    onRenderProgress: (
+      listener: (event: PromoRenderProgressEvent) => void
+    ) => () => void
+  }
   scaffold: {
     preflight: () => Promise<IpcResult<ScaffoldPreflight>>
     create: (request: ScaffoldCreateRequest) => Promise<IpcResult<ScaffoldCreateResult>>
@@ -3096,6 +3164,13 @@ export const IPC_CHANNELS = {
   marketGetSnapshot: 'market:get-snapshot',
   marketRefresh: 'market:refresh',
   marketGameHistory: 'market:game-history',
+  mediaFfmpegStatus: 'media:ffmpeg-status',
+  mediaInstallFfmpeg: 'media:install-ffmpeg',
+  mediaPickClip: 'media:pick-clip',
+  mediaDraftCopy: 'media:draft-copy',
+  mediaRenderPromo: 'media:render-promo',
+  mediaCancelRender: 'media:cancel-render',
+  mediaRenderProgress: 'media:render-progress',
   scaffoldPreflight: 'scaffold:preflight',
   scaffoldCreate: 'scaffold:create',
   environmentStatus: 'environment:status',

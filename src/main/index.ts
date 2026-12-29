@@ -19,7 +19,8 @@ import {
   type AssetUploadEvent,
   type ChatEvent,
   type DirectApiProviderId,
-  type FileChangedEvent
+  type FileChangedEvent,
+  type PromoRenderProgressEvent
 } from '@shared/contracts'
 import {
   DEFAULT_THEME_PREFERENCE,
@@ -70,6 +71,7 @@ import { KitInstallerService } from './kits/kitInstallerService'
 import { CreatorStoreService } from './studio/creatorStoreService'
 import { RobloxAuditService } from './audit/robloxAuditService'
 import { RobloxMarketService } from './market/robloxMarketService'
+import { PromoVideoService } from './media/promoVideoService'
 
 interface Runtime {
   database: AppDatabase
@@ -84,6 +86,7 @@ interface Runtime {
   autoUpdateService: AutoUpdateService
   assetsService: AssetsService
   roblueMcpServer: RoblueMcpServer
+  promoVideoService: PromoVideoService
   fileWatcher: ProjectFileWatcher
   userDataPath: string
   databasePath: string
@@ -490,6 +493,19 @@ function initializeRuntime(): Runtime {
     assetsService,
     logger
   })
+  const promoVideoService = new PromoVideoService({
+    projectService,
+    supervisor,
+    logger,
+    getDirectApiAuth,
+    emitProgress: (event: PromoRenderProgressEvent) => {
+      for (const window of BrowserWindow.getAllWindows()) {
+        if (!window.isDestroyed()) {
+          window.webContents.send(IPC_CHANNELS.mediaRenderProgress, event)
+        }
+      }
+    }
+  })
   if (settingsService.getRoblueMcpEnabled()) {
     void roblueMcpServer.start().catch((error: unknown) => {
       logger.warn('Failed to start local Roblue MCP server', {
@@ -545,6 +561,7 @@ function initializeRuntime(): Runtime {
     roblueMcpServer,
     robloxAuditService,
     robloxMarketService,
+    promoVideoService,
     supervisor,
     logger,
     defaultProbeCwd: userDataPath,
@@ -597,6 +614,7 @@ function initializeRuntime(): Runtime {
     autoUpdateService,
     assetsService,
     roblueMcpServer,
+    promoVideoService,
     fileWatcher,
     userDataPath,
     databasePath,
@@ -869,6 +887,12 @@ function cleanupRuntime(): Promise<void> {
       await current.roblueMcpServer.stop()
     } catch (error) {
       current.logger.error('Failed to stop local MCP server', error)
+    }
+
+    try {
+      await current.promoVideoService.cancelRender()
+    } catch (error) {
+      current.logger.error('Failed to cancel promo render', error)
     }
 
     try {

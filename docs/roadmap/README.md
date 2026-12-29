@@ -13,7 +13,6 @@ This roadmap captures high-value features inspired by the `rolab.gg` comparison,
 
 | # | Feature | Priority | Spec File | GitHub Issue | Worktree Slug | Dependencies |
 | --- | --- | --- | --- | --- | --- | --- |
-| 11 | 9:16 Promo Video Studio with Managed `ffmpeg` | P3 | [11-promo-video-studio.md](./11-promo-video-studio.md) | [#12](https://github.com/artzeeker/roblue/issues/12) | `promo-video-studio` | None |
 | 12 | Opt-in LAN Phone Companion via QR Code | P3 | [12-lan-phone-companion.md](./12-lan-phone-companion.md) | [#13](https://github.com/artzeeker/roblue/issues/13) | `lan-phone-companion` | None |
 
 ## Parallel Execution Waves (Conflict-Safe Grouping)
@@ -65,6 +64,7 @@ Limit concurrent workers per wave to avoid excessive rebase churn across `src/sh
 
 ## Completed
 
+- `11` — 9:16 Promo Video Studio with Managed `ffmpeg` ([#12](https://github.com/artzeeker/roblue/issues/12))
 - `09` — Thumbnail & Icon Competitor Grid Tester ([#10](https://github.com/artzeeker/roblue/issues/10))
 - `08` — Local Roblox Market & Trend Explorer ([#9](https://github.com/artzeeker/roblue/issues/9))
 - `07` — Roblox Know-how Auditor (Security, DataStore, Leaks & Mobile UI) ([#8](https://github.com/artzeeker/roblue/issues/8))

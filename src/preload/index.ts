@@ -79,6 +79,10 @@ import {
   type AuditScanResult,
   type MarketGameHistoryPoint,
   type MarketSnapshotView,
+  type FfmpegStatus,
+  type PromoCopyDraft,
+  type PromoRenderProgressEvent,
+  type PromoRenderResult,
   type GitCloneInput,
   type GitCloneResult,
   type GitBranchesResult,
@@ -643,6 +647,28 @@ const api: RoblueApi = {
         universeId,
         limit
       )
+  },
+  media: {
+    ffmpegStatus: () => invoke<FfmpegStatus>(IPC_CHANNELS.mediaFfmpegStatus),
+    installFfmpeg: () => invoke<FfmpegStatus>(IPC_CHANNELS.mediaInstallFfmpeg),
+    pickClip: () => invoke<string | null>(IPC_CHANNELS.mediaPickClip),
+    draftCopy: (request) =>
+      invoke<PromoCopyDraft>(IPC_CHANNELS.mediaDraftCopy, request),
+    renderPromo: (request) =>
+      invoke<PromoRenderResult>(IPC_CHANNELS.mediaRenderPromo, request),
+    cancelRender: () => invoke<void>(IPC_CHANNELS.mediaCancelRender),
+    onRenderProgress: (listener) => {
+      const wrapped = (
+        _event: IpcRendererEvent,
+        payload: PromoRenderProgressEvent
+      ): void => {
+        listener(payload)
+      }
+      ipcRenderer.on(IPC_CHANNELS.mediaRenderProgress, wrapped)
+      return () => {
+        ipcRenderer.removeListener(IPC_CHANNELS.mediaRenderProgress, wrapped)
+      }
+    }
   },
   scaffold: {
     preflight: () => invoke<ScaffoldPreflight>(IPC_CHANNELS.scaffoldPreflight),

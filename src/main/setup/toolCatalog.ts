@@ -106,6 +106,24 @@ function mergeCatalogEntry(
   }
 }
 
+export interface ManagedFfmpegCatalogEntry {
+  version: string
+  url: string
+  sha256: string
+  downloadSizeHint: string
+  downloadSource: string
+  verifyRelativePaths: string[]
+}
+
+export const FFMPEG_MANAGED_ENTRY: ManagedFfmpegCatalogEntry = {
+  version: '7.1',
+  url: 'https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2025-02-28-12-59/ffmpeg-n7.1-latest-win64-gpl-7.1.zip',
+  sha256: '0000000000000000000000000000000000000000000000000000000000000000',
+  downloadSizeHint: '~90 MB (opt-in, not bundled)',
+  downloadSource: 'github.com/BtbN/FFmpeg-Builds',
+  verifyRelativePaths: ['bin/ffmpeg.exe']
+}
+
 export function loadToolCatalog(
   env: NodeJS.ProcessEnv = process.env
 ): ToolCatalog {

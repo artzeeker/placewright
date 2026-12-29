@@ -10,6 +10,7 @@ import { Icon } from './Icon'
 import { InfoTip } from './InfoTip'
 import { StatusPill, type Tone } from './StatusPill'
 import { ThumbnailTesterModal } from './ThumbnailTesterModal'
+import { PromoStudioModal } from './PromoStudioModal'
 import {
   getStudioCache,
   patchStudioCache,
@@ -128,6 +129,7 @@ export function StudioView({ project, onGoProjects }: StudioViewProps): React.JS
   const [notice, setNotice] = useState<string | null>(null)
   const [busyAction, setBusyAction] = useState<string | null>(null)
   const [thumbTesterOpen, setThumbTesterOpen] = useState(false)
+  const [promoOpen, setPromoOpen] = useState(false)
   const [selectedStudioId, setSelectedStudioId] = useState(
     initialCache?.selectedStudioId ?? ''
   )
@@ -821,16 +823,27 @@ export function StudioView({ project, onGoProjects }: StudioViewProps): React.JS
         </div>
         <div className="studio-header__actions">
           {project && project.exists ? (
-            <button
-              type="button"
-              className="btn btn--secondary btn--small"
-              onClick={handleRefresh}
-              disabled={loading || busy}
-              data-testid="studio-refresh"
-            >
-              <Icon name="refresh" size={14} />
-              {loading ? 'Refreshing…' : 'Refresh'}
-            </button>
+            <>
+              <button
+                type="button"
+                className="btn btn--secondary btn--small"
+                onClick={() => setPromoOpen(true)}
+                data-testid="studio-open-promo-btn"
+              >
+                <Icon name="play" size={14} />
+                Promo Studio
+              </button>
+              <button
+                type="button"
+                className="btn btn--secondary btn--small"
+                onClick={handleRefresh}
+                disabled={loading || busy}
+                data-testid="studio-refresh"
+              >
+                <Icon name="refresh" size={14} />
+                {loading ? 'Refreshing…' : 'Refresh'}
+              </button>
+            </>
           ) : null}
         </div>
       </header>
@@ -1513,6 +1526,13 @@ export function StudioView({ project, onGoProjects }: StudioViewProps): React.JS
           projectName={project.name}
           initialImageDataUrl={screenshot?.dataUrl ?? null}
           onClose={() => setThumbTesterOpen(false)}
+        />
+      ) : null}
+      {promoOpen && project ? (
+        <PromoStudioModal
+          projectId={project.id}
+          projectName={project.name}
+          onClose={() => setPromoOpen(false)}
         />
       ) : null}
     </div>
