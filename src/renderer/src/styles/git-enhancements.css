@@ -550,10 +550,24 @@
 }
 
 .git-view .git-file {
-  gap: 6px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-rows: auto auto;
+  align-items: center;
+  gap: 4px 6px;
   padding: 6px 8px 6px 10px;
   border-radius: 10px;
   cursor: pointer;
+}
+
+.git-view .git-file__path {
+  grid-column: 1 / -1;
+  grid-row: 1;
+}
+
+.git-view .git-file__actions {
+  grid-column: 2;
+  grid-row: 2;
 }
 
 .git-view .git-file:hover {
@@ -576,6 +590,8 @@
 }
 
 .git-view .git-file__badge {
+  grid-column: 1;
+  grid-row: 2;
   font-size: 9.5px;
 }
 
