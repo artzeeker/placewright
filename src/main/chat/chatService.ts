@@ -16,6 +16,7 @@ import {
   isAgentId,
   isChatPermissionMode,
   type AgentId,
+  type AttachQaSnapshotRequest,
   type DirectApiProviderId,
   type AgentMessagePart,
   type ChangeFileEntry,
@@ -37,6 +38,9 @@ import {
   type PermissionPart,
   type PlanEntryView,
   type PlanPart,
+  type RequestChangesInput,
+  type RequestChangesResult,
+  type RunQaPlaytestRequest,
   type ThinkingPart,
   type TimelinePart,
   type ToolCallPart,
@@ -61,6 +65,8 @@ import { AcpClient } from '../acp/acpClient'
 import { DirectApiClient } from '../agents/directApiClient'
 import type { ResolvedMcpBundle } from '../mcp/mcpService'
 import type { PlaybookService } from '../playbook/playbookService'
+import { QaPlaytestRunner } from '../studio/qaPlaytestRunner'
+import type { StudioService } from '../studio/studioService'
 import {
   ChangeTracker,
   type BaselineSnapshot,
@@ -84,6 +90,10 @@ export interface ChatServiceDeps {
     ): Promise<ResolvedMcpBundle>
   }
   playbookService?: PlaybookService
+  studioService?: Pick<
+    StudioService,
+    'getCockpitStatus' | 'setPlay' | 'getConsole' | 'getScreenshot'
+  >
   supervisor: ProcessSupervisor
   logger: Logger
   emitEvent: (event: ChatEvent) => void
@@ -424,6 +434,7 @@ export class ChatService {
   private readonly cancelGraceMs: number
   private readonly shutdownTimeoutMs: number
   private readonly changeTracker: ChangeTracker
+  private readonly qaRunner: QaPlaytestRunner | null
   private shuttingDown = false
 
   constructor(private readonly deps: ChatServiceDeps) {
@@ -431,6 +442,13 @@ export class ChatService {
     this.cancelGraceMs = deps.cancelGraceMs ?? DEFAULT_CANCEL_GRACE_MS
     this.shutdownTimeoutMs = deps.shutdownTimeoutMs ?? DEFAULT_SHUTDOWN_TIMEOUT_MS
     this.changeTracker = new ChangeTracker(deps.snapshotRoot, deps.logger)
+    this.qaRunner = deps.studioService
+      ? new QaPlaytestRunner({
+          studioService: deps.studioService,
+          changeTracker: this.changeTracker,
+          logger: deps.logger
+        })
+      : null
     this.activeSnapshotTurns = new Set(this.deps.repository.listActiveChangeTurnIds())
     void this.changeTracker
       .cleanupOrphanSnapshots(this.activeSnapshotTurns)
@@ -1216,15 +1234,202 @@ export class ChatService {
       const hasPending = part.files.some((file) => file.decision === 'pending')
       if (!hasPending && part.snapshotDir) {
         const snapshotDir = part.snapshotDir
-        await this.changeTracker.removeSnapshotDir(snapshotDir)
+        const hasQaImages = Boolean(
+          part.qaReport?.beforeScreenshotPath || part.qaReport?.afterScreenshotPath
+        )
+        if (hasQaImages) {
+          await this.changeTracker.removeBeforeBaseline(snapshotDir)
+        } else {
+          await this.changeTracker.removeSnapshotDir(snapshotDir)
+          this.activeSnapshotTurns.delete(part.turnId)
+        }
         part.snapshotDir = null
-        this.activeSnapshotTurns.delete(part.turnId)
       }
 
       this.deps.repository.upsertPart(part)
       this.emit({ type: 'part_updated', sessionId, part: structuredClone(part) })
       return structuredClone(part)
     })
+  }
+
+  async runQaPlaytest(input: RunQaPlaytestRequest): Promise<ChangesPart> {
+    this.assertNotShuttingDown()
+    if (!this.qaRunner) {
+      throw new Error('Roblox Studio service is unavailable for QA playtests.')
+    }
+    const record = this.deps.repository.findSession(input.sessionId)
+    if (!record) {
+      throw new Error('Chat session not found.')
+    }
+    const runtime = this.runtimes.get(input.sessionId)
+    const parts = runtime ? runtime.parts : this.deps.repository.listParts(input.sessionId)
+    const part = parts.find(
+      (candidate): candidate is ChangesPart =>
+        candidate.kind === 'changes' && candidate.turnId === input.turnId
+    )
+    if (!part) {
+      throw new Error('Change set not found.')
+    }
+
+    const report = await this.qaRunner.runPlaytest({
+      projectId: record.projectId,
+      sessionId: input.sessionId,
+      turnId: input.turnId,
+      studioId: input.studioId,
+      durationMs: input.durationMs,
+      captureBefore: input.captureBefore
+    })
+
+    return this.withSessionLock(input.sessionId, async () => {
+      const activeRuntime = this.runtimes.get(input.sessionId)
+      const targetParts = activeRuntime
+        ? activeRuntime.parts
+        : this.deps.repository.listParts(input.sessionId)
+      const target = targetParts.find(
+        (candidate): candidate is ChangesPart =>
+          candidate.kind === 'changes' && candidate.turnId === input.turnId
+      )
+      if (!target) {
+        throw new Error('Change set was removed before the QA report could be saved.')
+      }
+      target.qaReport = report
+      target.updatedAt = new Date().toISOString()
+      if (report.beforeScreenshotPath || report.afterScreenshotPath) {
+        this.activeSnapshotTurns.add(target.turnId)
+      }
+      this.deps.repository.upsertPart(target)
+      this.emit({
+        type: 'part_updated',
+        sessionId: input.sessionId,
+        part: structuredClone(target)
+      })
+      return structuredClone(target)
+    })
+  }
+
+  cancelQaPlaytest(sessionId: string, turnId: string): void {
+    this.qaRunner?.cancel(sessionId, turnId)
+  }
+
+  async attachQaSnapshot(input: AttachQaSnapshotRequest): Promise<ChangesPart> {
+    this.assertNotShuttingDown()
+    if (!this.qaRunner) {
+      throw new Error('Roblox Studio service is unavailable for QA snapshots.')
+    }
+    const record = this.deps.repository.findSession(input.sessionId)
+    if (!record) {
+      throw new Error('Chat session not found.')
+    }
+    const report = await this.qaRunner.captureSnapshot({
+      projectId: record.projectId,
+      turnId: input.turnId,
+      studioId: input.studioId
+    })
+
+    return this.withSessionLock(input.sessionId, async () => {
+      const activeRuntime = this.runtimes.get(input.sessionId)
+      const targetParts = activeRuntime
+        ? activeRuntime.parts
+        : this.deps.repository.listParts(input.sessionId)
+      const target = targetParts.find(
+        (candidate): candidate is ChangesPart =>
+          candidate.kind === 'changes' && candidate.turnId === input.turnId
+      )
+      if (!target) {
+        throw new Error('Change set not found.')
+      }
+      target.qaReport = report
+      target.updatedAt = new Date().toISOString()
+      if (report.afterScreenshotPath) {
+        this.activeSnapshotTurns.add(target.turnId)
+      }
+      this.deps.repository.upsertPart(target)
+      this.emit({
+        type: 'part_updated',
+        sessionId: input.sessionId,
+        part: structuredClone(target)
+      })
+      return structuredClone(target)
+    })
+  }
+
+  async readQaImage(imagePath: string): Promise<string> {
+    return this.changeTracker.readQaImageDataUrl(imagePath)
+  }
+
+  async requestChanges(input: RequestChangesInput): Promise<RequestChangesResult> {
+    this.assertNotShuttingDown()
+    const feedback = typeof input.feedback === 'string' ? input.feedback.trim() : ''
+    if (!feedback) {
+      throw new Error('Enter a change request note first.')
+    }
+    if (feedback.length > 8_000) {
+      throw new Error('Change request note is too long.')
+    }
+
+    const record = this.deps.repository.findSession(input.sessionId)
+    if (!record) {
+      throw new Error('Chat session not found.')
+    }
+    const runtime = this.runtimes.get(input.sessionId)
+    const parts = runtime ? runtime.parts : this.deps.repository.listParts(input.sessionId)
+    const part = parts.find(
+      (candidate): candidate is ChangesPart =>
+        candidate.kind === 'changes' && candidate.turnId === input.turnId
+    )
+    if (!part) {
+      throw new Error('Change set not found.')
+    }
+
+    const fileLines = part.files.map((file) => `- ${file.path} (${file.status})`)
+    const sections = [
+      'Please revise the changes from the previous review turn:',
+      feedback,
+      '',
+      'Changed files:',
+      ...fileLines
+    ]
+    if (input.includeConsole !== false && part.qaReport?.consoleExcerpt) {
+      sections.push(
+        '',
+        `QA Playtest status: ${part.qaReport.status} (${part.qaReport.consoleErrorCount} error(s), ${part.qaReport.consoleWarningCount} warning(s))`,
+        'Studio console output:',
+        '```',
+        part.qaReport.consoleExcerpt,
+        '```'
+      )
+    }
+    const prompt = sections.join('\n')
+
+    if (!runtime || runtime.closed) {
+      return {
+        dispatched: false,
+        sessionId: input.sessionId,
+        prompt,
+        reason: 'This session is from a previous run. The feedback prompt was copied to Chat.'
+      }
+    }
+    if (
+      runtime.running ||
+      runtime.busy ||
+      runtime.state === 'starting' ||
+      runtime.state === 'cancelling'
+    ) {
+      return {
+        dispatched: false,
+        sessionId: input.sessionId,
+        prompt,
+        reason: 'The session is currently busy. The feedback prompt was copied to Chat.'
+      }
+    }
+
+    await this.sendMessage(input.sessionId, prompt)
+    return {
+      dispatched: true,
+      sessionId: input.sessionId,
+      prompt,
+      reason: null
+    }
   }
 
   async closeSession(sessionId: string): Promise<void> {
@@ -1974,8 +2179,13 @@ export class ChatService {
   private async cleanupSnapshotsForParts(parts: TimelinePart[]): Promise<void> {
     for (const part of parts) {
       if (part.kind === 'changes') {
-        if (part.snapshotDir) {
-          await this.changeTracker.removeSnapshotDir(part.snapshotDir)
+        const dir =
+          part.snapshotDir ??
+          (part.qaReport?.beforeScreenshotPath || part.qaReport?.afterScreenshotPath
+            ? this.changeTracker.resolveSnapshotDir(part.turnId)
+            : null)
+        if (dir) {
+          await this.changeTracker.removeSnapshotDir(dir)
         }
         this.activeSnapshotTurns.delete(part.turnId)
       }

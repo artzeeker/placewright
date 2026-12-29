@@ -399,12 +399,16 @@ export class ChatRepository {
     for (const row of rows) {
       try {
         const parsed = JSON.parse(row.payload) as Partial<ChangesPart>
+        const hasSnapshotDir =
+          typeof parsed.snapshotDir === 'string' && parsed.snapshotDir.length > 0
+        const hasQaImages = Boolean(
+          parsed.qaReport?.beforeScreenshotPath || parsed.qaReport?.afterScreenshotPath
+        )
         if (
           parsed &&
           parsed.kind === 'changes' &&
           typeof parsed.turnId === 'string' &&
-          typeof parsed.snapshotDir === 'string' &&
-          parsed.snapshotDir.length > 0
+          (hasSnapshotDir || hasQaImages)
         ) {
           turnIds.push(parsed.turnId)
         }

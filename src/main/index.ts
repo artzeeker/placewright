@@ -288,6 +288,7 @@ function initializeRuntime(): Runtime {
     getDirectApiAuth,
     mcpService,
     playbookService,
+    studioService,
     supervisor,
     logger,
     appVersion: app.getVersion(),

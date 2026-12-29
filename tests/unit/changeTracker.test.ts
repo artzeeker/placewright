@@ -310,4 +310,34 @@ describe('ChangeTracker', () => {
     expect(existsSync(path.join(snapshotRoot, 'notes.txt'))).toBe(true)
     expect(() => tracker.resolveSnapshotDir('../escape')).toThrow(/turn id/i)
   })
+
+  it('saves and reads QA screenshots safely and preserves them when pruning before/', async () => {
+    const pngBytes = Buffer.from([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d,
+      0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01
+    ])
+    const dataUrl = `data:image/png;base64,${pngBytes.toString('base64')}`
+
+    const turnDir = tracker.resolveSnapshotDir('qa-turn-1')
+    writeFile(turnDir, 'before/file.luau', 'orig\n')
+    const saved = await tracker.saveQaImage('qa-turn-1', 'qa-after', dataUrl)
+    expect(existsSync(saved)).toBe(true)
+
+    const loaded = await tracker.readQaImageDataUrl(saved)
+    expect(loaded.startsWith('data:image/png;base64,')).toBe(true)
+
+    await expect(
+      tracker.readQaImageDataUrl(path.join(tempRoot, 'outside.png'))
+    ).rejects.toThrow(/outside/i)
+    await expect(
+      tracker.readQaImageDataUrl(path.join(turnDir, 'not-qa.png'))
+    ).rejects.toThrow(/not a QA screenshot/i)
+
+    await tracker.removeBeforeBaseline(turnDir)
+    expect(existsSync(path.join(turnDir, 'before'))).toBe(false)
+    expect(existsSync(saved)).toBe(true)
+
+    await tracker.removeSnapshotDir(turnDir)
+    expect(existsSync(saved)).toBe(false)
+  })
 })

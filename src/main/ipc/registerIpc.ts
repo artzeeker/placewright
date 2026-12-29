@@ -38,6 +38,10 @@ import {
   type ChatPermissionMode,
   type ChatSendMessageOptions,
   type CreateChatSessionOptions,
+  type AttachQaSnapshotRequest,
+  type RequestChangesInput,
+  type RequestChangesResult,
+  type RunQaPlaytestRequest,
   type CustomAgentConfig,
   type FeatureAgentConfig,
   type AssetBinaryPayload,
@@ -2545,6 +2549,90 @@ export function registerIpcHandlers(services: IpcServices): void {
         requireString(projectId, 'Project id')
       )
     }
+  )
+
+  handle<ChangesPart>(
+    services,
+    IPC_CHANNELS.chatRunQaPlaytest,
+    async (rawRequest) => {
+      if (!rawRequest || typeof rawRequest !== 'object' || Array.isArray(rawRequest)) {
+        throw new Error('QA playtest request must be an object.')
+      }
+      const r = rawRequest as Record<string, unknown>
+      const request: RunQaPlaytestRequest = {
+        sessionId: requireString(r.sessionId, 'Chat session id'),
+        turnId: requireString(r.turnId, 'Turn id'),
+        ...(typeof r.studioId === 'string' && r.studioId.trim()
+          ? { studioId: r.studioId.trim() }
+          : {}),
+        ...(typeof r.durationMs === 'number' && Number.isFinite(r.durationMs)
+          ? { durationMs: r.durationMs }
+          : {}),
+        ...(typeof r.captureBefore === 'boolean'
+          ? { captureBefore: r.captureBefore }
+          : {})
+      }
+      return services.chatService.runQaPlaytest(request)
+    },
+    { mutating: true }
+  )
+
+  handle<void>(
+    services,
+    IPC_CHANNELS.chatCancelQaPlaytest,
+    (sessionId, turnId) => {
+      services.chatService.cancelQaPlaytest(
+        requireString(sessionId, 'Chat session id'),
+        requireString(turnId, 'Turn id')
+      )
+    }
+  )
+
+  handle<ChangesPart>(
+    services,
+    IPC_CHANNELS.chatAttachQaSnapshot,
+    async (rawRequest) => {
+      if (!rawRequest || typeof rawRequest !== 'object' || Array.isArray(rawRequest)) {
+        throw new Error('QA snapshot request must be an object.')
+      }
+      const r = rawRequest as Record<string, unknown>
+      const request: AttachQaSnapshotRequest = {
+        sessionId: requireString(r.sessionId, 'Chat session id'),
+        turnId: requireString(r.turnId, 'Turn id'),
+        ...(typeof r.studioId === 'string' && r.studioId.trim()
+          ? { studioId: r.studioId.trim() }
+          : {})
+      }
+      return services.chatService.attachQaSnapshot(request)
+    },
+    { mutating: true }
+  )
+
+  handle<string>(
+    services,
+    IPC_CHANNELS.chatReadQaImage,
+    (imagePath) => services.chatService.readQaImage(requireString(imagePath, 'Image path'))
+  )
+
+  handle<RequestChangesResult>(
+    services,
+    IPC_CHANNELS.chatRequestChanges,
+    async (rawInput) => {
+      if (!rawInput || typeof rawInput !== 'object' || Array.isArray(rawInput)) {
+        throw new Error('Request changes payload must be an object.')
+      }
+      const r = rawInput as Record<string, unknown>
+      const input: RequestChangesInput = {
+        sessionId: requireString(r.sessionId, 'Chat session id'),
+        turnId: requireString(r.turnId, 'Turn id'),
+        feedback: requireString(r.feedback, 'Feedback note'),
+        ...(typeof r.includeConsole === 'boolean'
+          ? { includeConsole: r.includeConsole }
+          : {})
+      }
+      return services.chatService.requestChanges(input)
+    },
+    { mutating: true }
   )
 
   handle<ChatSessionDetail>(

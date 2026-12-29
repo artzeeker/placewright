@@ -121,6 +121,7 @@ describe('ChatService', () => {
       onNotify?: (notification: { title: string; body: string }) => void
       mcpService?: ChatServiceDeps['mcpService']
       playbookService?: ChatServiceDeps['playbookService']
+      studioService?: ChatServiceDeps['studioService']
     } = {}
   ): ChatService {
     return new ChatService({
@@ -2081,4 +2082,181 @@ process.stdin.on('data', (chunk) => {
 
     await serviceWithPlaybook.shutdown()
   }, 15_000)
+
+  it('persists QA playtest reports, cleans up QA screenshots on delete, and handles requestChanges', async () => {
+    const samplePng = `data:image/png;base64,${Buffer.from([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d,
+      0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01
+    ]).toString('base64')}`
+    const mockStudio = {
+      getCockpitStatus: async () => ({
+        projectId,
+        studioProcessRunning: true,
+        installation: {
+          installed: true,
+          versionDir: null,
+          studioExecutable: null,
+          mcpExecutable: null,
+          batchPath: null,
+          override: false
+        },
+        mcp: {
+          state: 'connected' as const,
+          protocolVersion: '2025-03-26',
+          serverName: 'StudioMCP',
+          serverVersion: '1.0',
+          toolCount: 5,
+          supported: true,
+          missingTools: [],
+          pid: 1,
+          message: null
+        },
+        studios: [
+          {
+            id: 'studio-1',
+            name: 'QaPlace',
+            mode: 'Edit',
+            state: 'Idle',
+            isPlaying: false,
+            persistedToCloud: false,
+            placeId: null,
+            universeId: null,
+            file: null
+          }
+        ],
+        message: null,
+        rojo: {
+          state: 'stopped' as const,
+          launcher: null,
+          version: null,
+          projectFile: null,
+          port: null,
+          url: null,
+          pid: null,
+          projectId: null,
+          startedAt: null,
+          message: null,
+          output: []
+        }
+      }),
+      setPlay: async () => ({
+        projectId,
+        studioProcessRunning: true,
+        installation: {
+          installed: true,
+          versionDir: null,
+          studioExecutable: null,
+          mcpExecutable: null,
+          batchPath: null,
+          override: false
+        },
+        mcp: {
+          state: 'connected' as const,
+          protocolVersion: '2025-03-26',
+          serverName: 'StudioMCP',
+          serverVersion: '1.0',
+          toolCount: 5,
+          supported: true,
+          missingTools: [],
+          pid: 1,
+          message: null
+        },
+        studios: [],
+        message: null,
+        rojo: {
+          state: 'stopped' as const,
+          launcher: null,
+          version: null,
+          projectFile: null,
+          port: null,
+          url: null,
+          pid: null,
+          projectId: null,
+          startedAt: null,
+          message: null,
+          output: []
+        }
+      }),
+      getConsole: async () => ({
+        text: 'ServerScriptService.Main:9: attempt to index nil with "Value"',
+        capturedAt: new Date().toISOString()
+      }),
+      getScreenshot: async () => ({
+        dataUrl: samplePng,
+        mimeType: 'image/png',
+        width: 1,
+        height: 1,
+        capturedAt: new Date().toISOString(),
+        note: null
+      })
+    }
+
+    const qaEvents: ChatEvent[] = []
+    const qaService = createChatService(qaEvents, agents, {
+      studioService: mockStudio
+    })
+
+    const now = new Date().toISOString()
+    const session = repository.insertSession({
+      id: 'qa-sess-1',
+      projectId,
+      title: 'QA Test Session',
+      agentId: AGENT_IDS.deepseekHarness,
+      acpSessionId: null,
+      createdAt: now,
+      updatedAt: now,
+      pinned: false
+    })
+    const changePart: ChangesPart = {
+      id: 'qa-part-1',
+      sessionId: session.id,
+      seq: 1,
+      kind: 'changes',
+      turnId: 'qa-turn-99',
+      snapshotDir: null,
+      files: [
+        {
+          path: 'src/server/Main.luau',
+          status: 'modified',
+          decision: 'accepted',
+          diff: '@@ -1 +1 @@',
+          additions: 1,
+          deletions: 1,
+          binary: false,
+          beforeHash: 'aaa',
+          afterHash: 'bbb'
+        }
+      ],
+      createdAt: now,
+      updatedAt: now
+    }
+    repository.upsertPart(changePart)
+    expect(qaService.getSession(session.id).parts[0]).toMatchObject({ kind: 'changes' })
+
+    const updated = await qaService.runQaPlaytest({
+      sessionId: session.id,
+      turnId: 'qa-turn-99',
+      durationMs: 500
+    })
+    expect(updated.qaReport?.status).toBe('fail')
+    expect(updated.qaReport?.consoleErrorCount).toBe(1)
+    expect(updated.qaReport?.afterScreenshotPath).toBeTruthy()
+    expect(existsSync(updated.qaReport!.afterScreenshotPath!)).toBe(true)
+    expect(qaEvents.some((ev) => ev.type === 'part_updated')).toBe(true)
+    expect(repository.listActiveChangeTurnIds()).toContain('qa-turn-99')
+
+    const reqResult = await qaService.requestChanges({
+      sessionId: session.id,
+      turnId: 'qa-turn-99',
+      feedback: 'Guard against nil Value'
+    })
+    expect(reqResult.dispatched).toBe(false)
+    expect(reqResult.prompt).toContain('src/server/Main.luau')
+    expect(reqResult.prompt).toContain('attempt to index nil')
+
+    const shotPath = updated.qaReport!.afterScreenshotPath!
+    await qaService.deleteSession(session.id)
+    expect(existsSync(shotPath)).toBe(false)
+    await qaService.shutdown()
+  })
 })

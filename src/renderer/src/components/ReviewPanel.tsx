@@ -39,6 +39,7 @@ interface ReviewPanelProps {
   onGoChat: () => void
   onFilesChanged?: () => void
   onOpenInEditor?: (relativePath: string) => void
+  onOpenRequestedChat?: (sessionId: string, draftPrompt?: string) => void
 }
 
 function sortEntries(entries: ReviewEntry[]): ReviewEntry[] {
@@ -75,14 +76,21 @@ export function ReviewPanel({
   project,
   onGoChat,
   onFilesChanged,
-  onOpenInEditor
+  onOpenInEditor,
+  onOpenRequestedChat
 }: ReviewPanelProps): React.JSX.Element {
   const [entries, setEntries] = useState<ReviewEntry[]>([])
   const [selected, setSelected] = useState<SelectedFile | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
+  const [actionNotice, setActionNotice] = useState<string | null>(null)
   const [busyKey, setBusyKey] = useState<string | null>(null)
+  const [qaRunningKey, setQaRunningKey] = useState<string | null>(null)
+  const [qaImages, setQaImages] = useState<Record<string, string>>({})
+  const [lightboxImage, setLightboxImage] = useState<{ src: string; title: string } | null>(null)
+  const [feedbackByTurn, setFeedbackByTurn] = useState<Record<string, string>>({})
+  const [includeConsoleByTurn, setIncludeConsoleByTurn] = useState<Record<string, boolean>>({})
   const [refreshTick, setRefreshTick] = useState(0)
 
   const { confirm, dialog } = useConfirmDialog()
@@ -351,6 +359,136 @@ export function ReviewPanel({
 
   const busy = busyKey !== null
 
+  useEffect(() => {
+    const missingPaths = new Set<string>()
+    for (const entry of entries) {
+      const report = entry.part.qaReport
+      if (!report) continue
+      if (report.beforeScreenshotPath && !qaImages[report.beforeScreenshotPath]) {
+        missingPaths.add(report.beforeScreenshotPath)
+      }
+      if (report.afterScreenshotPath && !qaImages[report.afterScreenshotPath]) {
+        missingPaths.add(report.afterScreenshotPath)
+      }
+    }
+    if (missingPaths.size === 0) return
+    let cancelled = false
+    for (const imagePath of missingPaths) {
+      void window.roblue.chat
+        .readQaImage(imagePath)
+        .then((res) => {
+          if (!cancelled && res.ok) {
+            setQaImages((prev) => ({ ...prev, [imagePath]: res.value }))
+          }
+        })
+        .catch(() => undefined)
+    }
+    return () => {
+      cancelled = true
+    }
+  }, [entries, qaImages])
+
+  function patchPartInState(sessionId: string, updated: ChangesPart): void {
+    setEntries((previous) =>
+      previous.map((item) =>
+        item.sessionId === sessionId && item.part.id === updated.id
+          ? { ...item, part: updated }
+          : item
+      )
+    )
+  }
+
+  async function handleRunQa(entry: ReviewEntry): Promise<void> {
+    const key = `${entry.sessionId}:${entry.part.turnId}`
+    if (qaRunningKey !== null) return
+    setActionError(null)
+    setActionNotice(null)
+    setQaRunningKey(key)
+    try {
+      const res = await window.roblue.chat.runQaPlaytest({
+        sessionId: entry.sessionId,
+        turnId: entry.part.turnId
+      })
+      if (!res.ok) {
+        setActionError(res.error)
+        return
+      }
+      patchPartInState(entry.sessionId, res.value)
+      setActionNotice(
+        `QA playtest finished (${res.value.qaReport?.status ?? 'done'}) in ${res.value.qaReport?.studioName ?? 'Studio'}.`
+      )
+    } catch (caught) {
+      setActionError(caught instanceof Error ? caught.message : 'QA playtest failed.')
+    } finally {
+      setQaRunningKey(null)
+    }
+  }
+
+  async function handleAttachSnapshot(entry: ReviewEntry): Promise<void> {
+    const key = `${entry.sessionId}:${entry.part.turnId}:snap`
+    if (qaRunningKey !== null) return
+    setActionError(null)
+    setActionNotice(null)
+    setQaRunningKey(key)
+    try {
+      const res = await window.roblue.chat.attachQaSnapshot({
+        sessionId: entry.sessionId,
+        turnId: entry.part.turnId
+      })
+      if (!res.ok) {
+        setActionError(res.error)
+        return
+      }
+      patchPartInState(entry.sessionId, res.value)
+      setActionNotice('Attached current Studio screenshot and console snapshot.')
+    } catch (caught) {
+      setActionError(caught instanceof Error ? caught.message : 'Snapshot capture failed.')
+    } finally {
+      setQaRunningKey(null)
+    }
+  }
+
+  function handleCancelQa(entry: ReviewEntry): void {
+    void window.roblue.chat.cancelQaPlaytest(entry.sessionId, entry.part.turnId)
+  }
+
+  async function handleRequestChanges(entry: ReviewEntry): Promise<void> {
+    const key = `${entry.sessionId}:${entry.part.turnId}`
+    const feedback = (feedbackByTurn[key] ?? '').trim()
+    if (!feedback || busy) return
+    setActionError(null)
+    setActionNotice(null)
+    setBusyKey(`${entry.part.id}:request`)
+    try {
+      const res = await window.roblue.chat.requestChanges({
+        sessionId: entry.sessionId,
+        turnId: entry.part.turnId,
+        feedback,
+        includeConsole: includeConsoleByTurn[key] !== false
+      })
+      if (!res.ok) {
+        setActionError(res.error)
+        return
+      }
+      setFeedbackByTurn((prev) => ({ ...prev, [key]: '' }))
+      if (res.value.dispatched) {
+        setActionNotice('Sent change request to the originating chat session.')
+        onOpenRequestedChat?.(entry.sessionId)
+      } else {
+        setActionNotice(
+          res.value.reason ?? 'Copied change request draft to Chat.'
+        )
+        onOpenRequestedChat?.(entry.sessionId, res.value.prompt)
+      }
+    } catch (caught) {
+      setActionError(
+        caught instanceof Error ? caught.message : 'Could not send change request.'
+      )
+    } finally {
+      setBusyKey(null)
+    }
+  }
+
   return (
     <div className="review-panel" data-testid="review-panel">
       <div className="review-panel__head">
@@ -378,6 +516,20 @@ export function ReviewPanel({
             className="global-error__close"
             aria-label="Dismiss review error"
             onClick={() => setActionError(null)}
+          >
+            <Icon name="close" size={14} />
+          </button>
+        </div>
+      ) : null}
+      {actionNotice ? (
+        <div className="notice notice--info" role="status">
+          <Icon name="info" size={16} />
+          <span>{actionNotice}</span>
+          <button
+            type="button"
+            className="global-error__close"
+            aria-label="Dismiss review notice"
+            onClick={() => setActionNotice(null)}
           >
             <Icon name="close" size={14} />
           </button>
@@ -460,6 +612,166 @@ export function ReviewPanel({
                       This session is busy. Refresh after the current turn finishes to review.
                     </p>
                   ) : null}
+
+                  <div className="review-qa-strip" data-testid="review-qa-strip">
+                    {(() => {
+                      const turnKey = `${entry.sessionId}:${entry.part.turnId}`
+                      const isQaRunning = qaRunningKey === turnKey
+                      const isSnapRunning = qaRunningKey === `${turnKey}:snap`
+                      const qa = entry.part.qaReport
+                      const feedback = feedbackByTurn[turnKey] ?? ''
+                      const includeConsole = includeConsoleByTurn[turnKey] !== false
+                      return (
+                        <>
+                          <div className="review-qa-actions">
+                            {isQaRunning ? (
+                              <button
+                                type="button"
+                                className="btn btn--danger btn--small"
+                                onClick={() => handleCancelQa(entry)}
+                              >
+                                <Icon name="stop" size={12} />
+                                Cancel QA
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                className="btn btn--secondary btn--small"
+                                data-testid={`review-run-qa-${entry.part.turnId}`}
+                                disabled={qaRunningKey !== null}
+                                onClick={() => void handleRunQa(entry)}
+                              >
+                                <Icon name="play" size={12} />
+                                Run QA Playtest
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              className="btn btn--ghost btn--small"
+                              disabled={qaRunningKey !== null}
+                              onClick={() => void handleAttachSnapshot(entry)}
+                            >
+                              <Icon name="camera" size={12} />
+                              {isSnapRunning ? 'Capturing…' : 'Snapshot'}
+                            </button>
+                            {qa ? (
+                              <StatusPill
+                                tone={
+                                  qa.status === 'pass'
+                                    ? 'success'
+                                    : qa.status === 'warn'
+                                      ? 'warning'
+                                      : 'danger'
+                                }
+                              >
+                                {`QA ${qa.status.toUpperCase()} · ${qa.consoleErrorCount} err / ${qa.consoleWarningCount} warn`}
+                              </StatusPill>
+                            ) : null}
+                          </div>
+
+                          {qa ? (
+                            <div className="review-qa-report">
+                              <span className="review-qa-meta">
+                                {qa.studioName} · {(qa.durationMs / 1000).toFixed(1)}s ·{' '}
+                                {new Date(qa.ranAt).toLocaleTimeString()}
+                                {qa.note ? ` · ${qa.note}` : ''}
+                              </span>
+                              {qa.beforeScreenshotPath || qa.afterScreenshotPath ? (
+                                <div className="review-qa-thumbs">
+                                  {qa.beforeScreenshotPath && qaImages[qa.beforeScreenshotPath] ? (
+                                    <button
+                                      type="button"
+                                      className="review-qa-thumb"
+                                      onClick={() =>
+                                        setLightboxImage({
+                                          src: qaImages[qa.beforeScreenshotPath!],
+                                          title: `Before playtest — ${qa.studioName}`
+                                        })
+                                      }
+                                    >
+                                      <img
+                                        src={qaImages[qa.beforeScreenshotPath]}
+                                        alt="Before playtest"
+                                      />
+                                      <span>Before</span>
+                                    </button>
+                                  ) : null}
+                                  {qa.afterScreenshotPath && qaImages[qa.afterScreenshotPath] ? (
+                                    <button
+                                      type="button"
+                                      className="review-qa-thumb"
+                                      onClick={() =>
+                                        setLightboxImage({
+                                          src: qaImages[qa.afterScreenshotPath!],
+                                          title: `After playtest — ${qa.studioName}`
+                                        })
+                                      }
+                                    >
+                                      <img
+                                        src={qaImages[qa.afterScreenshotPath]}
+                                        alt="After playtest"
+                                      />
+                                      <span>After</span>
+                                    </button>
+                                  ) : null}
+                                </div>
+                              ) : null}
+                              {qa.consoleExcerpt ? (
+                                <details className="review-qa-console">
+                                  <summary>Console output excerpt</summary>
+                                  <pre>{qa.consoleExcerpt}</pre>
+                                </details>
+                              ) : null}
+                            </div>
+                          ) : null}
+
+                          <form
+                            className="review-request-form"
+                            onSubmit={(e) => {
+                              e.preventDefault()
+                              void handleRequestChanges(entry)
+                            }}
+                          >
+                            <input
+                              type="text"
+                              className="review-request-input"
+                              placeholder="Request changes (sent with files + console excerpt)…"
+                              value={feedback}
+                              onChange={(e) =>
+                                setFeedbackByTurn((prev) => ({
+                                  ...prev,
+                                  [turnKey]: e.target.value
+                                }))
+                              }
+                            />
+                            {qa?.consoleExcerpt ? (
+                              <label className="review-request-check">
+                                <input
+                                  type="checkbox"
+                                  checked={includeConsole}
+                                  onChange={(e) =>
+                                    setIncludeConsoleByTurn((prev) => ({
+                                      ...prev,
+                                      [turnKey]: e.target.checked
+                                    }))
+                                  }
+                                />
+                                Console
+                              </label>
+                            ) : null}
+                            <button
+                              type="submit"
+                              className="btn btn--secondary btn--small"
+                              disabled={!feedback.trim() || busy}
+                            >
+                              <Icon name="send" size={12} />
+                              Send
+                            </button>
+                          </form>
+                        </>
+                      )
+                    })()}
+                  </div>
 
                   <div className="review-files">
                     {entry.part.files.map((file) => {
@@ -576,6 +888,28 @@ export function ReviewPanel({
           </div>
         </div>
       )}
+      {lightboxImage ? (
+        <div
+          className="review-qa-lightbox"
+          role="dialog"
+          aria-label={lightboxImage.title}
+          onClick={() => setLightboxImage(null)}
+        >
+          <div className="review-qa-lightbox__inner" onClick={(e) => e.stopPropagation()}>
+            <div className="review-qa-lightbox__head">
+              <strong>{lightboxImage.title}</strong>
+              <button
+                type="button"
+                className="btn btn--ghost btn--small"
+                onClick={() => setLightboxImage(null)}
+              >
+                <Icon name="close" size={14} />
+              </button>
+            </div>
+            <img src={lightboxImage.src} alt={lightboxImage.title} />
+          </div>
+        </div>
+      ) : null}
       {dialog}
     </div>
   )

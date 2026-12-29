@@ -13,7 +13,6 @@ This roadmap captures high-value features inspired by the `rolab.gg` comparison,
 
 | # | Feature | Priority | Spec File | GitHub Issue | Worktree Slug | Dependencies |
 | --- | --- | --- | --- | --- | --- | --- |
-| 05 | Automated QA Playtest & Visual Review Reports | P1 | [05-visual-qa-review-loop.md](./05-visual-qa-review-loop.md) | [#6](https://github.com/artzeeker/roblue/issues/6) | `visual-qa-review` | Recommended after #2 (`01`), works standalone |
 | 06 | Expose Roblue as a Local MCP Server (`roblue mcp`) | P2 | [06-roblue-mcp-server.md](./06-roblue-mcp-server.md) | [#7](https://github.com/artzeeker/roblue/issues/7) | `roblue-mcp-server` | None (benefits from #3 and #4 when present) |
 | 07 | Roblox Know-how Auditor (Security, DataStore, Leaks & Mobile UI) | P2 | [07-roblox-knowhow-auditor.md](./07-roblox-knowhow-auditor.md) | [#8](https://github.com/artzeeker/roblue/issues/8) | `roblox-auditor` | Optional reuse of #2 (`01`) |
 | 08 | Local Roblox Market & Trend Explorer | P2 | [08-roblox-market-explorer.md](./08-roblox-market-explorer.md) | [#9](https://github.com/artzeeker/roblue/issues/9) | `market-explorer` | None |
@@ -70,6 +69,7 @@ Limit concurrent workers per wave to avoid excessive rebase churn across `src/sh
 
 ## Completed
 
+- `05` — Automated QA Playtest & Visual Review Reports ([#6](https://github.com/artzeeker/roblue/issues/6))
 - `04` — Creator Store Asset Browser & Script Safety Scanner ([#5](https://github.com/artzeeker/roblue/issues/5))
 - `03` — 3D Asset Forge: Visual Self-Critique, `.rbxmx` Export & Basic Rig/Animations ([#4](https://github.com/artzeeker/roblue/issues/4))
 - `02` — Drop-in Luau Game Kits Registry ([#3](https://github.com/artzeeker/roblue/issues/3))

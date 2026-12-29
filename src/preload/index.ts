@@ -21,6 +21,7 @@ import {
   type ChatPermissionMode,
   type ChatSendMessageOptions,
   type CreateChatSessionOptions,
+  type RequestChangesResult,
   type CustomAgentConfig,
   type FeatureAgentConfig,
   type AssetBinaryPayload,
@@ -509,6 +510,16 @@ const api: RoblueApi = {
       ),
     listChanges: (projectId) =>
       invoke<ProjectChangesEntry[]>(IPC_CHANNELS.chatListChanges, projectId),
+    runQaPlaytest: (request) =>
+      invoke<ChangesPart>(IPC_CHANNELS.chatRunQaPlaytest, request),
+    cancelQaPlaytest: (sessionId, turnId) =>
+      invoke<void>(IPC_CHANNELS.chatCancelQaPlaytest, sessionId, turnId),
+    attachQaSnapshot: (request) =>
+      invoke<ChangesPart>(IPC_CHANNELS.chatAttachQaSnapshot, request),
+    readQaImage: (imagePath) =>
+      invoke<string>(IPC_CHANNELS.chatReadQaImage, imagePath),
+    requestChanges: (input) =>
+      invoke<RequestChangesResult>(IPC_CHANNELS.chatRequestChanges, input),
     restartSession: (sessionId) =>
       invoke<ChatSessionDetail>(IPC_CHANNELS.chatRestartSession, sessionId),
     getGuidance: (projectId) =>

@@ -2334,5 +2334,46 @@ describe('registerIpcHandlers', () => {
         ).ok
       ).toBe(false)
     })
+
+    it('validates and forwards QA playtest and request-changes IPC channels', async () => {
+      const customServices = createServices()
+      Object.assign(customServices.chatService, {
+        runQaPlaytest: vi.fn(async () => ({ id: 'p1', kind: 'changes', files: [] })),
+        cancelQaPlaytest: vi.fn(),
+        attachQaSnapshot: vi.fn(async () => ({ id: 'p1', kind: 'changes', files: [] })),
+        readQaImage: vi.fn(async () => 'data:image/png;base64,AAAA'),
+        requestChanges: vi.fn(async () => ({
+          dispatched: false,
+          sessionId: 's1',
+          prompt: 'revise',
+          reason: 'detached'
+        }))
+      })
+      electronMock.handlers.clear()
+      registerIpcHandlers(customServices as unknown as IpcServices)
+
+      expect(
+        (await invoke(IPC_CHANNELS.chatRunQaPlaytest, { sessionId: 's1', turnId: 't1' })).ok
+      ).toBe(true)
+      expect((await invoke(IPC_CHANNELS.chatRunQaPlaytest, 'bad')).ok).toBe(false)
+      expect((await invoke(IPC_CHANNELS.chatCancelQaPlaytest, 's1', 't1')).ok).toBe(true)
+      expect(
+        (await invoke(IPC_CHANNELS.chatAttachQaSnapshot, { sessionId: 's1', turnId: 't1' })).ok
+      ).toBe(true)
+      expect((await invoke(IPC_CHANNELS.chatReadQaImage, 'C:/snap/qa-after.png')).ok).toBe(true)
+      expect(
+        (
+          await invoke(IPC_CHANNELS.chatRequestChanges, {
+            sessionId: 's1',
+            turnId: 't1',
+            feedback: 'Fix error'
+          })
+        ).ok
+      ).toBe(true)
+      expect(
+        (await invoke(IPC_CHANNELS.chatRequestChanges, { sessionId: 's1', turnId: 't1', feedback: '' }))
+          .ok
+      ).toBe(false)
+    })
   })
 })

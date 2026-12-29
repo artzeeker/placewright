@@ -633,6 +633,13 @@ export function WorkspaceCenterPane({
               onGoChat={onFocusChat}
               onFilesChanged={onReviewFilesChanged}
               onOpenInEditor={code.handleOpenInEditor}
+              onOpenRequestedChat={(sessionId, draftPrompt) => {
+                chat.handleSelectSession(sessionId)
+                if (draftPrompt) {
+                  chat.handleInsertPrompt(draftPrompt)
+                }
+                onFocusChat()
+              }}
             />
           ) : diffSource === 'commit' ? (
             <div className="workspace-commit-diff" data-testid="commit-detail">

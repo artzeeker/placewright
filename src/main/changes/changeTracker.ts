@@ -733,6 +733,93 @@ export class ChangeTracker {
     await this.removeSnapshotDir(baseline.snapshotDir)
   }
 
+  async saveQaImage(
+    turnId: string,
+    slot: 'qa-before' | 'qa-after',
+    dataUrl: string
+  ): Promise<string> {
+    const snapshotDir = this.resolveSnapshotDir(turnId)
+    const match = /^data:(image\/(?:png|jpeg|jpg|webp));base64,([A-Za-z0-9+/=\s]+)$/i.exec(
+      dataUrl
+    )
+    if (!match) {
+      throw new Error('QA screenshot must be a valid PNG, JPEG, or WebP base64 data URL.')
+    }
+    const declaredMime =
+      match[1].toLowerCase() === 'image/jpg' ? 'image/jpeg' : match[1].toLowerCase()
+    const compact = match[2].replace(/\s+/g, '')
+    const buffer = Buffer.from(compact, 'base64')
+    if (buffer.length < 16 || buffer.length > 15 * 1024 * 1024) {
+      throw new Error('QA screenshot size is out of range.')
+    }
+
+    const detectedMime =
+      buffer[0] === 0x89 && buffer[1] === 0x50 && buffer[2] === 0x4e && buffer[3] === 0x47
+        ? 'image/png'
+        : buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff
+          ? 'image/jpeg'
+          : buffer.toString('ascii', 0, 4) === 'RIFF' &&
+              buffer.toString('ascii', 8, 12) === 'WEBP'
+            ? 'image/webp'
+            : null
+    if (!detectedMime || detectedMime !== declaredMime) {
+      throw new Error('QA screenshot payload did not match its declared image format.')
+    }
+
+    const ext =
+      detectedMime === 'image/jpeg'
+        ? 'jpg'
+        : detectedMime === 'image/webp'
+          ? 'webp'
+          : 'png'
+    await mkdir(snapshotDir, { recursive: true })
+    const destination = path.join(snapshotDir, `${slot}.${ext}`)
+    await writeFile(destination, buffer)
+    return destination
+  }
+
+  async readQaImageDataUrl(imagePath: string): Promise<string> {
+    const resolved = path.resolve(imagePath)
+    const parentDir = path.dirname(resolved)
+    this.assertSnapshotDir(parentDir)
+    const baseName = path.basename(resolved)
+    if (!/^qa-(?:before|after)\.(?:png|jpg|webp)$/i.test(baseName)) {
+      throw new Error('Refusing to read a file that is not a QA screenshot.')
+    }
+    const buffer = await readFile(resolved)
+    if (buffer.length < 16 || buffer.length > 15 * 1024 * 1024) {
+      throw new Error('QA screenshot is empty or too large.')
+    }
+    const mime =
+      buffer[0] === 0x89 && buffer[1] === 0x50 && buffer[2] === 0x4e && buffer[3] === 0x47
+        ? 'image/png'
+        : buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff
+          ? 'image/jpeg'
+          : buffer.toString('ascii', 0, 4) === 'RIFF' &&
+              buffer.toString('ascii', 8, 12) === 'WEBP'
+            ? 'image/webp'
+            : null
+    if (!mime) {
+      throw new Error('QA screenshot file is not a valid image.')
+    }
+    return `data:${mime};base64,${buffer.toString('base64')}`
+  }
+
+  async removeBeforeBaseline(snapshotDir: string | null): Promise<void> {
+    if (!snapshotDir) {
+      return
+    }
+    try {
+      const safeDir = this.assertSnapshotDir(snapshotDir)
+      await rm(path.join(safeDir, 'before'), { recursive: true, force: true })
+    } catch (error) {
+      this.logger?.warn('Failed to remove change baseline directory', {
+        snapshotDir,
+        error: errorMessage(error)
+      })
+    }
+  }
+
   async removeSnapshotDir(snapshotDir: string | null): Promise<void> {
     if (!snapshotDir) {
       return

@@ -1183,11 +1183,56 @@ export interface ChangeFileEntry {
   afterHash: string | null
 }
 
+export type TurnQaStatus = 'pass' | 'warn' | 'fail'
+
+export interface TurnQaReport {
+  status: TurnQaStatus
+  studioId: string
+  studioName: string
+  beforeScreenshotPath: string | null
+  afterScreenshotPath: string | null
+  consoleErrorCount: number
+  consoleWarningCount: number
+  consoleExcerpt: string
+  durationMs: number
+  note: string | null
+  ranAt: string
+}
+
+export interface RunQaPlaytestRequest {
+  sessionId: string
+  turnId: string
+  studioId?: string
+  durationMs?: number
+  captureBefore?: boolean
+}
+
+export interface AttachQaSnapshotRequest {
+  sessionId: string
+  turnId: string
+  studioId?: string
+}
+
+export interface RequestChangesInput {
+  sessionId: string
+  turnId: string
+  feedback: string
+  includeConsole?: boolean
+}
+
+export interface RequestChangesResult {
+  dispatched: boolean
+  sessionId: string
+  prompt: string
+  reason: string | null
+}
+
 export interface ChangesPart extends TimelinePartBase {
   kind: 'changes'
   turnId: string
   snapshotDir: string | null
   files: ChangeFileEntry[]
+  qaReport?: TurnQaReport | null
 }
 
 export interface ProjectChangesEntry {
@@ -2471,6 +2516,11 @@ export interface RoblueApi {
       paths?: string[] | null
     ) => Promise<IpcResult<ChangesPart>>
     listChanges: (projectId: string) => Promise<IpcResult<ProjectChangesEntry[]>>
+    runQaPlaytest: (request: RunQaPlaytestRequest) => Promise<IpcResult<ChangesPart>>
+    cancelQaPlaytest: (sessionId: string, turnId: string) => Promise<IpcResult<void>>
+    attachQaSnapshot: (request: AttachQaSnapshotRequest) => Promise<IpcResult<ChangesPart>>
+    readQaImage: (imagePath: string) => Promise<IpcResult<string>>
+    requestChanges: (input: RequestChangesInput) => Promise<IpcResult<RequestChangesResult>>
     restartSession: (sessionId: string) => Promise<IpcResult<ChatSessionDetail>>
     getGuidance: (projectId: string) => Promise<IpcResult<string | null>>
     renameSession: (
@@ -2845,6 +2895,11 @@ export const IPC_CHANNELS = {
   chatDeleteSession: 'chat:delete-session',
   chatDecideChanges: 'chat:decide-changes',
   chatListChanges: 'chat:list-changes',
+  chatRunQaPlaytest: 'chat:run-qa-playtest',
+  chatCancelQaPlaytest: 'chat:cancel-qa-playtest',
+  chatAttachQaSnapshot: 'chat:attach-qa-snapshot',
+  chatReadQaImage: 'chat:read-qa-image',
+  chatRequestChanges: 'chat:request-changes',
   chatRestartSession: 'chat:restart-session',
   chatGetGuidance: 'chat:get-guidance',
   chatRenameSession: 'chat:rename-session',
