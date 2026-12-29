@@ -75,6 +75,8 @@ import {
   type CreatorStoreSearchResult,
   type RoblueMcpServerStatus,
   type RoblueMcpTokenResult,
+  type AuditAiPromptResult,
+  type AuditScanResult,
   type GitCloneInput,
   type GitCloneResult,
   type GitBranchesResult,
@@ -624,6 +626,11 @@ const api: RoblueApi = {
       invoke<string | null>(IPC_CHANNELS.roblueMcpRevealToken),
     dismissPlan: (planId) =>
       invoke<RoblueMcpServerStatus>(IPC_CHANNELS.roblueMcpDismissPlan, planId)
+  },
+  audit: {
+    scan: (request) => invoke<AuditScanResult>(IPC_CHANNELS.auditScan, request),
+    buildAiPrompt: (request) =>
+      invoke<AuditAiPromptResult>(IPC_CHANNELS.auditBuildAiPrompt, request)
   },
   scaffold: {
     preflight: () => invoke<ScaffoldPreflight>(IPC_CHANNELS.scaffoldPreflight),

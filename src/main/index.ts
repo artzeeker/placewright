@@ -67,6 +67,7 @@ import { runRoblueMcpBridgeCli } from './mcp/roblueMcpBridge'
 import { PlaybookService } from './playbook/playbookService'
 import { KitInstallerService } from './kits/kitInstallerService'
 import { CreatorStoreService } from './studio/creatorStoreService'
+import { RobloxAuditService } from './audit/robloxAuditService'
 
 interface Runtime {
   database: AppDatabase
@@ -343,6 +344,12 @@ function initializeRuntime(): Runtime {
     }
   })
   const filesService = new FilesService(projectService)
+  const robloxAuditService = new RobloxAuditService({
+    projectService,
+    filesService,
+    playbookService,
+    logger
+  })
   const gitService = new GitService({
     projectService,
     githubAuth: githubAuthService
@@ -529,6 +536,7 @@ function initializeRuntime(): Runtime {
     kitInstallerService,
     creatorStoreService,
     roblueMcpServer,
+    robloxAuditService,
     supervisor,
     logger,
     defaultProbeCwd: userDataPath,

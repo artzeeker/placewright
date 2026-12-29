@@ -11,6 +11,7 @@ import { useCodeWorkspace } from '../hooks/useCodeWorkspace'
 import { useGitWorkspace } from '../hooks/useGitWorkspace'
 import { ChatSessionsPane } from './ChatSessionsPane'
 import { CodeExplorerPane } from './CodeExplorerPane'
+import { AuditPanel } from './AuditPanel'
 import { GitRightPane } from './GitRightPane'
 import { Icon } from './Icon'
 import { KitsDialog } from './KitsDialog'
@@ -20,7 +21,7 @@ import {
   type DiffSource
 } from './WorkspaceCenterPane'
 
-export type RightPaneTab = 'explorer' | 'git'
+export type RightPaneTab = 'explorer' | 'git' | 'audit'
 
 const LEFT_WIDTH_KEY = 'roblue:ws-sessions-w'
 const RIGHT_WIDTH_KEY = 'roblue:ws-right-w'
@@ -137,6 +138,7 @@ export function WorkspaceView({
   )
   const [diffSource, setDiffSource] = useState<DiffSource>('review')
   const [rightTab, setRightTab] = useState<RightPaneTab>('explorer')
+  const [auditScopePaths, setAuditScopePaths] = useState<string[] | null>(null)
   const [kitsOpen, setKitsOpen] = useState(false)
   const [leftWidth, setLeftWidth] = useState(() =>
     readStoredNumber(LEFT_WIDTH_KEY, LEFT_DEFAULT, LEFT_MIN, LEFT_MAX)
@@ -447,6 +449,11 @@ export function WorkspaceView({
           onGoStarter={onGoStarter}
           onGoSettings={onGoSettings}
           onOpenCodeFile={handleOpenCodeFile}
+          onAuditPaths={(paths) => {
+            setAuditScopePaths(paths)
+            setRightTab('audit')
+            if (rightCollapsed) expandRight()
+          }}
         />
       </div>
 
@@ -491,6 +498,17 @@ export function WorkspaceView({
                     <span className="workspace-tab-count">{gitDirtyCount}</span>
                   ) : null}
                 </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={rightTab === 'audit'}
+                  data-testid="right-tab-audit"
+                  className={`workspace-right-tab ${rightTab === 'audit' ? 'is-active' : ''}`}
+                  onClick={() => setRightTab('audit')}
+                >
+                  <Icon name="shield" size={13} />
+                  Audit
+                </button>
               </div>
               <button
                 type="button"
@@ -515,6 +533,20 @@ export function WorkspaceView({
             <div className="workspace-pane__body">
               {rightTab === 'explorer' ? (
                 <CodeExplorerPane project={project} code={code} />
+              ) : rightTab === 'audit' ? (
+                <AuditPanel
+                  project={project}
+                  scopedPaths={auditScopePaths}
+                  onClearScope={() => setAuditScopePaths(null)}
+                  onOpenLocation={(filePath, line, column) => {
+                    code.openFileAtLocation(filePath, line, column)
+                    changeCenterMode('editor')
+                  }}
+                  onSendToChat={(prompt) => {
+                    chat.handleInsertPrompt(prompt)
+                    handleActivateChat()
+                  }}
+                />
               ) : (
                 <GitRightPane
                   project={project}

@@ -40,6 +40,7 @@ interface ReviewPanelProps {
   onFilesChanged?: () => void
   onOpenInEditor?: (relativePath: string) => void
   onOpenRequestedChat?: (sessionId: string, draftPrompt?: string) => void
+  onAuditPaths?: (paths: string[]) => void
 }
 
 function sortEntries(entries: ReviewEntry[]): ReviewEntry[] {
@@ -77,7 +78,8 @@ export function ReviewPanel({
   onGoChat,
   onFilesChanged,
   onOpenInEditor,
-  onOpenRequestedChat
+  onOpenRequestedChat,
+  onAuditPaths
 }: ReviewPanelProps): React.JSX.Element {
   const [entries, setEntries] = useState<ReviewEntry[]>([])
   const [selected, setSelected] = useState<SelectedFile | null>(null)
@@ -654,6 +656,22 @@ export function ReviewPanel({
                               <Icon name="camera" size={12} />
                               {isSnapRunning ? 'Capturing…' : 'Snapshot'}
                             </button>
+                            {onAuditPaths ? (
+                              <button
+                                type="button"
+                                className="btn btn--ghost btn--small"
+                                onClick={() =>
+                                  onAuditPaths(
+                                    entry.part.files
+                                      .filter((file) => file.status !== 'deleted')
+                                      .map((file) => file.path)
+                                  )
+                                }
+                              >
+                                <Icon name="shield" size={12} />
+                                Audit files
+                              </button>
+                            ) : null}
                             {qa ? (
                               <StatusPill
                                 tone={

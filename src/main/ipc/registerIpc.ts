@@ -80,6 +80,12 @@ import {
   type CreatorStoreSearchResult,
   type RoblueMcpServerStatus,
   type RoblueMcpTokenResult,
+  type AuditAiPromptRequest,
+  type AuditAiPromptResult,
+  type AuditFinding,
+  type AuditRuleId,
+  type AuditScanRequest,
+  type AuditScanResult,
   type ScriptSafetyBadge,
   type FileNode,
   type FileSearchResult,
@@ -187,6 +193,7 @@ import type { PlaybookService } from '../playbook/playbookService'
 import type { KitInstallerService } from '../kits/kitInstallerService'
 import type { CreatorStoreService } from '../studio/creatorStoreService'
 import type { RoblueMcpServer } from '../mcp/roblueMcpServer'
+import type { RobloxAuditService } from '../audit/robloxAuditService'
 import type { AssetsService } from '../assets/assetsService'
 import type { RobloxUploadService } from '../assets/robloxUploadService'
 import {
@@ -233,6 +240,7 @@ export interface IpcServices {
   kitInstallerService?: KitInstallerService
   creatorStoreService?: CreatorStoreService
   roblueMcpServer?: RoblueMcpServer
+  robloxAuditService?: RobloxAuditService
   assetsService?: AssetsService
   robloxUploadService?: RobloxUploadService
   toolchainService?: ToolchainService
@@ -2541,6 +2549,57 @@ export function registerIpcHandlers(services: IpcServices): void {
       return services.roblueMcpServer.dismissPlan(requireString(planId, 'Plan ID'))
     },
     { mutating: true }
+  )
+
+  handle<AuditScanResult>(
+    services,
+    IPC_CHANNELS.auditScan,
+    async (rawRequest) => {
+      if (!services.robloxAuditService) {
+        throw new Error('Roblox auditor service is unavailable.')
+      }
+      if (!rawRequest || typeof rawRequest !== 'object' || Array.isArray(rawRequest)) {
+        throw new Error('Audit scan request must be an object.')
+      }
+      const r = rawRequest as Record<string, unknown>
+      const project = requireActiveProject(r.projectId)
+      const request: AuditScanRequest = {
+        projectId: project.id,
+        ...(Array.isArray(r.paths)
+          ? { paths: r.paths.filter((p): p is string => typeof p === 'string') }
+          : {}),
+        ...(Array.isArray(r.rules)
+          ? { rules: r.rules.filter((rule): rule is AuditRuleId => typeof rule === 'string') }
+          : {})
+      }
+      return services.robloxAuditService.scanProject(request)
+    }
+  )
+
+  handle<AuditAiPromptResult>(
+    services,
+    IPC_CHANNELS.auditBuildAiPrompt,
+    async (rawRequest) => {
+      if (!services.robloxAuditService) {
+        throw new Error('Roblox auditor service is unavailable.')
+      }
+      if (!rawRequest || typeof rawRequest !== 'object' || Array.isArray(rawRequest)) {
+        throw new Error('Audit prompt request must be an object.')
+      }
+      const r = rawRequest as Record<string, unknown>
+      const project = requireActiveProject(r.projectId)
+      const request: AuditAiPromptRequest = {
+        projectId: project.id,
+        findings: Array.isArray(r.findings) ? (r.findings as AuditFinding[]) : [],
+        ...(Array.isArray(r.findingIds)
+          ? { findingIds: r.findingIds.filter((id): id is string => typeof id === 'string') }
+          : {}),
+        ...(typeof r.maxFiles === 'number' && Number.isFinite(r.maxFiles)
+          ? { maxFiles: r.maxFiles }
+          : {})
+      }
+      return services.robloxAuditService.buildAiReviewPrompt(request)
+    }
   )
 
   handle<void>(

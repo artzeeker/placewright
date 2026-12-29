@@ -2411,5 +2411,35 @@ describe('registerIpcHandlers', () => {
       expect((await invoke(IPC_CHANNELS.roblueMcpRevealToken)).ok).toBe(true)
       expect((await invoke(IPC_CHANNELS.roblueMcpDismissPlan, 'plan-1')).ok).toBe(true)
     })
+
+    it('validates and forwards audit:* IPC channels', async () => {
+      const robloxAuditService = {
+        scanProject: vi.fn(async () => ({
+          projectId: 'project-1',
+          scannedFiles: 1,
+          durationMs: 2,
+          counts: { critical: 0, warning: 0, info: 0, total: 0 },
+          findings: []
+        })),
+        buildAiReviewPrompt: vi.fn(async () => ({
+          prompt: 'Review',
+          includedFiles: [],
+          truncated: false
+        }))
+      }
+      const customServices = createServices()
+      Object.assign(customServices, {
+        robloxAuditService: robloxAuditService as unknown as IpcServices['robloxAuditService']
+      })
+      electronMock.handlers.clear()
+      registerIpcHandlers(customServices as unknown as IpcServices)
+
+      expect((await invoke(IPC_CHANNELS.auditScan, { projectId: 'project-1' })).ok).toBe(true)
+      expect((await invoke(IPC_CHANNELS.auditScan, 'bad')).ok).toBe(false)
+      expect(
+        (await invoke(IPC_CHANNELS.auditBuildAiPrompt, { projectId: 'project-1', findings: [] }))
+          .ok
+      ).toBe(true)
+    })
   })
 })

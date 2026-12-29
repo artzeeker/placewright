@@ -1512,6 +1512,21 @@ export function useCodeWorkspace({
     void openFileRef.current?.(path)
   }
 
+  const openFileAtLocation = useCallback(
+    (rawPath: string, line?: number, column = 1): void => {
+      const normalized = normalizeRelativePath(rawPath)
+      if (!normalized) {
+        return
+      }
+      if (typeof line === 'number' && Number.isFinite(line) && line >= 1) {
+        setPendingReveal({ path: normalized, line, column })
+      }
+      expandPath(normalized, false)
+      void openFileRef.current?.(normalized)
+    },
+    [expandPath]
+  )
+
   async function handleExternalReload(path: string): Promise<void> {
     if (savingRef.current) {
       return
@@ -2234,6 +2249,7 @@ export function useCodeWorkspace({
     submitSearchNow,
     handleOpenSearchMatch,
     handleOpenDiagnostic,
+    openFileAtLocation,
     focusSearch,
     confirmDialog,
     quickOpenModal

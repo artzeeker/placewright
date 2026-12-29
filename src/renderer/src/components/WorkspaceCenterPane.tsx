@@ -72,6 +72,7 @@ interface WorkspaceCenterPaneProps {
   onGoStarter: () => void
   onGoSettings: () => void
   onOpenCodeFile: (relativePath: string) => void
+  onAuditPaths?: (paths: string[]) => void
 }
 
 export function WorkspaceCenterPane({
@@ -97,7 +98,8 @@ export function WorkspaceCenterPane({
   onSetChatFeatureAgent,
   onGoStarter,
   onGoSettings,
-  onOpenCodeFile
+  onOpenCodeFile,
+  onAuditPaths
 }: WorkspaceCenterPaneProps): React.JSX.Element {
   const { activeTab, activePath, dirty, saving, fileLoading } = code
   const commitPatchLines = git.commitDetail?.patch?.trim()
@@ -633,6 +635,7 @@ export function WorkspaceCenterPane({
               onGoChat={onFocusChat}
               onFilesChanged={onReviewFilesChanged}
               onOpenInEditor={code.handleOpenInEditor}
+              onAuditPaths={onAuditPaths}
               onOpenRequestedChat={(sessionId, draftPrompt) => {
                 chat.handleSelectSession(sessionId)
                 if (draftPrompt) {

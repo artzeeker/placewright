@@ -1004,6 +1004,68 @@ export interface RoblueMcpTokenResult {
   status: RoblueMcpServerStatus
 }
 
+export type AuditRuleId =
+  | 'remote-no-validation'
+  | 'datastore-unsafe'
+  | 'connection-leak-risk'
+  | 'waitforchild-no-timeout'
+  | 'ui-offset-root'
+  | 'unsafe-dynamic-exec'
+
+export type AuditSeverity = 'critical' | 'warning' | 'info'
+
+export type AuditCategory =
+  | 'security'
+  | 'persistence'
+  | 'memory'
+  | 'ui'
+  | 'reliability'
+
+export interface AuditFinding {
+  id: string
+  ruleId: AuditRuleId
+  severity: AuditSeverity
+  category: AuditCategory
+  filePath: string
+  line: number
+  column: number
+  snippet: string
+  message: string
+  remediation: string
+}
+
+export interface AuditScanRequest {
+  projectId: string
+  paths?: string[]
+  rules?: AuditRuleId[]
+}
+
+export interface AuditScanResult {
+  projectId: string
+  scannedFiles: number
+  durationMs: number
+  counts: {
+    critical: number
+    warning: number
+    info: number
+    total: number
+  }
+  findings: AuditFinding[]
+}
+
+export interface AuditAiPromptRequest {
+  projectId: string
+  findingIds?: string[]
+  findings: AuditFinding[]
+  maxFiles?: number
+}
+
+export interface AuditAiPromptResult {
+  prompt: string
+  includedFiles: string[]
+  truncated: boolean
+}
+
 export type CreatorStoreCategory = 'models' | 'audio' | 'vfx'
 
 export type ScriptSafetyBadge =
@@ -2625,6 +2687,12 @@ export interface RoblueApi {
     revealToken: () => Promise<IpcResult<string | null>>
     dismissPlan: (planId: string) => Promise<IpcResult<RoblueMcpServerStatus>>
   }
+  audit: {
+    scan: (request: AuditScanRequest) => Promise<IpcResult<AuditScanResult>>
+    buildAiPrompt: (
+      request: AuditAiPromptRequest
+    ) => Promise<IpcResult<AuditAiPromptResult>>
+  }
   scaffold: {
     preflight: () => Promise<IpcResult<ScaffoldPreflight>>
     create: (request: ScaffoldCreateRequest) => Promise<IpcResult<ScaffoldCreateResult>>
@@ -2969,6 +3037,8 @@ export const IPC_CHANNELS = {
   roblueMcpRevokeToken: 'roblue-mcp:revoke-token',
   roblueMcpRevealToken: 'roblue-mcp:reveal-token',
   roblueMcpDismissPlan: 'roblue-mcp:dismiss-plan',
+  auditScan: 'audit:scan',
+  auditBuildAiPrompt: 'audit:build-ai-prompt',
   scaffoldPreflight: 'scaffold:preflight',
   scaffoldCreate: 'scaffold:create',
   environmentStatus: 'environment:status',

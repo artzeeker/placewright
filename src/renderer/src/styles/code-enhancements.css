@@ -2002,3 +2002,108 @@
   margin: 4px 0 0;
   padding-left: 18px;
 }
+
+/* ---------- Roblox Know-how Auditor Panel ---------- */
+
+.audit-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  height: 100%;
+  min-height: 0;
+  padding: 10px;
+  overflow-y: auto;
+}
+
+.audit-head {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.audit-actions,
+.audit-kpis,
+.audit-filters,
+.audit-card__actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.audit-select {
+  flex: 1;
+  min-width: 110px;
+  height: var(--control-height-sm);
+  font-size: var(--text-xs);
+}
+
+.audit-meta,
+.audit-empty {
+  margin: 0;
+  font-size: var(--text-xs);
+  color: var(--muted);
+  line-height: 1.45;
+}
+
+.audit-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.audit-card {
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-xs);
+  background: var(--panel);
+  padding: 6px 8px;
+  font-size: var(--text-xs);
+}
+
+.audit-card__head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  cursor: pointer;
+}
+
+.audit-card__rule {
+  font-weight: 600;
+  color: var(--text);
+}
+
+.audit-card__loc {
+  margin-left: auto;
+  font-family: var(--font-mono);
+  color: var(--muted);
+}
+
+.audit-card__body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.audit-card__body p {
+  margin: 0;
+  color: var(--text-soft);
+  line-height: 1.4;
+}
+
+.audit-card__snippet {
+  display: block;
+  padding: 4px 6px;
+  border-radius: var(--radius-2xs);
+  background: var(--surface-recessed);
+  font-family: var(--font-mono);
+  overflow-x: auto;
+  white-space: pre;
+}
+
+.audit-card__remediation {
+  color: var(--muted);
+}
