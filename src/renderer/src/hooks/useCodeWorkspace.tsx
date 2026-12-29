@@ -930,7 +930,7 @@ export function useCodeWorkspace({
     }
   }
 
-  function expandPath(path: string, includeSelf: boolean): void {
+  const expandPath = useCallback((path: string, includeSelf: boolean): void => {
     const directories = ancestorsOf(path, includeSelf)
     if (directories.length === 0) {
       return
@@ -946,7 +946,7 @@ export function useCodeWorkspace({
       }
       return changed ? next : previous
     })
-  }
+  }, [])
 
   function applyRenameSuccess(oldPath: string, newPath: string): void {
     const editor = editorRef.current

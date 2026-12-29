@@ -19,17 +19,7 @@ This roadmap captures high-value features inspired by the `rolab.gg` comparison,
 
 Each wave groups features with minimal file overlap. Note that `src/shared/contracts.ts`, `src/main/ipc/registerIpc.ts`, and `src/preload/index.ts` are touched by multiple specs; keep edits in those files strictly additive and localized to each feature's section to make merges trivial.
 
-- **Wave 1 (Core value, safe in parallel):**
-  - `04` — [Creator Store Browser & Scanner](./04-creator-store-safety-browser.md) ([#5](https://github.com/artzeeker/roblue/issues/5)) — Studio/Assets safety browser
-- **Wave 2 (Builds on Wave 1 or touches shared review/settings surfaces):**
-  - `05` — [Visual QA Review Loop](./05-visual-qa-review-loop.md) ([#6](https://github.com/artzeeker/roblue/issues/6)) — pairs well after `01`
-  - `07` — [Roblox Know-how Auditor](./07-roblox-knowhow-auditor.md) ([#8](https://github.com/artzeeker/roblue/issues/8)) — reuses playbook rules from `01`
-  - `06` — [Local Roblue MCP Server](./06-roblue-mcp-server.md) ([#7](https://github.com/artzeeker/roblue/issues/7)) — exposes Roblue services (benefits if `02`/`03` are merged first)
-  - `08` — [Local Roblox Market Explorer](./08-roblox-market-explorer.md) ([#9](https://github.com/artzeeker/roblue/issues/9))
-  - `09` — [Thumbnail & Icon Tester](./09-thumbnail-icon-tester.md) ([#10](https://github.com/artzeeker/roblue/issues/10)) — reuses cached Discover tiles if `08` lands first
-- **Wave 3 (Expansion / Optional):**
-  - `11` — [9:16 Promo Video Studio](./11-promo-video-studio.md) ([#12](https://github.com/artzeeker/roblue/issues/12))
-  - `12` — [Opt-in LAN Phone Companion](./12-lan-phone-companion.md) ([#13](https://github.com/artzeeker/roblue/issues/13))
+- All three waves (all 12 features, [#2](https://github.com/artzeeker/roblue/issues/2)–[#13](https://github.com/artzeeker/roblue/issues/13)) have been completed and merged to `main` (see [Completed](#completed) below).
 
 ## Recommended Orca Workflow
 
@@ -52,7 +42,7 @@ orca worktree set --worktree active --workspace-status in-progress --comment 'Im
 Every spec file under `docs/roadmap/` is self-contained and ready to pass straight to `--spec-file`:
 
 ```powershell
-orca orchestration worker-start --environment local --worktree new-child --name light-theme-toggle --spec-file docs/roadmap/10-light-theme-toggle.md --agent <agent>
+orca orchestration worker-start --environment local --worktree new-child --name <slug> --spec-file docs/roadmap/<NN>-<slug>.md --agent <agent>
 ```
 
 Limit concurrent workers per wave to avoid excessive rebase churn across `src/shared/contracts.ts` and `src/main/ipc/registerIpc.ts`.
