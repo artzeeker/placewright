@@ -27,6 +27,7 @@ import { ProjectRepository } from '../../src/main/database/projectRepository'
 import { SettingsRepository } from '../../src/main/database/settingsRepository'
 import { ProjectService } from '../../src/main/projects/projectService'
 import { SettingsService } from '../../src/main/settings/settingsService'
+import { PlaybookService } from '../../src/main/playbook/playbookService'
 import { DeepSeekHarnessDetector } from '../../src/main/agents/deepseekHarnessDetector'
 import { AgentService, type AgentDetectorLike } from '../../src/main/agents/agentService'
 import { ProcessSupervisor } from '../../src/main/process/processSupervisor'
@@ -119,6 +120,7 @@ describe('ChatService', () => {
       shutdownTimeoutMs?: number
       onNotify?: (notification: { title: string; body: string }) => void
       mcpService?: ChatServiceDeps['mcpService']
+      playbookService?: ChatServiceDeps['playbookService']
     } = {}
   ): ChatService {
     return new ChatService({
@@ -2033,4 +2035,50 @@ process.stdin.on('data', (chunk) => {
     expect(chatService.getSession(ompSession.id).permissionMode).toBe('auto-edit')
     expect(chatService.getSession(ompSession.id).effort).toBe('max')
   })
+
+  it('injects Playbook context into agent prompt while keeping userPart.text clean', async () => {
+    const playbookService = new PlaybookService({
+      settingsRepository: new SettingsRepository(database.connection),
+      projectService,
+      logger: new Logger()
+    })
+    const localEvents: ChatEvent[] = []
+    const serviceWithPlaybook = createChatService(localEvents, agents, { playbookService })
+    const session = serviceWithPlaybook.createSession(projectId)
+
+    await serviceWithPlaybook.sendMessage(session.id, 'Build a DataStore coin save', {
+      roleId: 'architect',
+      chapterIds: ['datastore-saves']
+    })
+
+    const deadline = Date.now() + 8000
+    while (Date.now() < deadline) {
+      const current = serviceWithPlaybook.getSession(session.id)
+      const pending = current.parts.find(
+        (p): p is PermissionPart => p.kind === 'permission' && p.status === 'pending'
+      )
+      if (pending) {
+        const allowOpt = pending.options.find((opt) => opt.kind.startsWith('allow'))
+        if (allowOpt) {
+          serviceWithPlaybook.respondPermission(pending.permissionId, allowOpt.optionId)
+        }
+      }
+      if (current.state === 'ready' && current.parts.some((p) => p.kind === 'agent_message')) {
+        break
+      }
+      await new Promise((resolve) => setTimeout(resolve, 40))
+    }
+
+    const detail = serviceWithPlaybook.getSession(session.id)
+    const userPart = detail.parts.find((p) => p.kind === 'user_message')
+    expect(userPart).toMatchObject({
+      kind: 'user_message',
+      text: 'Build a DataStore coin save',
+      roleId: 'architect',
+      roleLabel: 'Architect',
+      playbookChapters: ['DataStore Saves & Session Locking']
+    })
+
+    await serviceWithPlaybook.shutdown()
+  }, 15_000)
 })

@@ -13,7 +13,11 @@ import type {
   FeatureAgentConfig,
   McpServerView,
   PermissionAuditEntry,
-  Project
+  PlaybookChapterSummary,
+  Project,
+  ProjectMapPreview,
+  ProjectPlaybookConfig,
+  RolePresetSummary
 } from '@shared/contracts'
 import { agentDisplayName, BUILTIN_ROBLOX_MCP_ID } from '@shared/contracts'
 import { getChatDraft } from '../components/ChatComposer'
@@ -341,6 +345,15 @@ export function useChatWorkspace({
   const [guidanceLoaded, setGuidanceLoaded] = useState(false)
   const [guidanceOpen, setGuidanceOpen] = useState(false)
   const [guidanceError, setGuidanceError] = useState<string | null>(null)
+  const [playbookChapters, setPlaybookChapters] = useState<PlaybookChapterSummary[]>([])
+  const [rolePresets, setRolePresets] = useState<RolePresetSummary[]>([])
+  const [playbookConfig, setPlaybookConfig] = useState<ProjectPlaybookConfig | null>(null)
+  const [playbookOpen, setPlaybookOpen] = useState(false)
+  const [selectedRoleId, setSelectedRoleId] = useState<string | null>(null)
+  const [projectMapPreview, setProjectMapPreview] = useState<ProjectMapPreview | null>(null)
+  const [mappingProject, setMappingProject] = useState(false)
+  const [applyingMap, setApplyingMap] = useState(false)
+  const [playbookError, setPlaybookError] = useState<string | null>(null)
   const [sessionFilter, setSessionFilter] = useState('')
   const [renaming, setRenaming] = useState(false)
   const [renameValue, setRenameValue] = useState('')
@@ -1031,6 +1044,50 @@ export function useChatWorkspace({
     setSessionNotice(null)
   }, [])
 
+  const selectedRoleIdRef = useRef<string | null>(null)
+  selectedRoleIdRef.current = selectedRoleId
+
+  useEffect(() => {
+    if (!window.roblue.playbook?.list) return
+    let cancelled = false
+    void window.roblue.playbook
+      .list()
+      .then((res) => {
+        if (!cancelled && res.ok) {
+          setPlaybookChapters(res.value.chapters)
+          setRolePresets(res.value.roles)
+        }
+      })
+      .catch(() => undefined)
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  useEffect(() => {
+    setPlaybookConfig(null)
+    setPlaybookOpen(false)
+    setProjectMapPreview(null)
+    setPlaybookError(null)
+    setSelectedRoleId(null)
+    if (!projectId || !window.roblue.playbook?.getProjectConfig) {
+      return
+    }
+    let cancelled = false
+    void window.roblue.playbook
+      .getProjectConfig(projectId)
+      .then((res) => {
+        if (!cancelled && res.ok) {
+          setPlaybookConfig(res.value)
+          setSelectedRoleId(res.value.defaultRoleId)
+        }
+      })
+      .catch(() => undefined)
+    return () => {
+      cancelled = true
+    }
+  }, [projectId])
+
   const sendText = useCallback(async (text: string): Promise<boolean> => {
     const sessionId = selectedRef.current
     const projectIdAtStart = projectIdRef.current
@@ -1042,7 +1099,10 @@ export function useChatWorkspace({
     setSending(true)
     setComposerError(null)
     try {
-      const result = await window.roblue.chat.sendMessage(sessionId, content)
+      const roleId = selectedRoleIdRef.current
+      const result = roleId
+        ? await window.roblue.chat.sendMessage(sessionId, content, { roleId })
+        : await window.roblue.chat.sendMessage(sessionId, content)
       if (selectedRef.current !== sessionId || projectIdRef.current !== projectIdAtStart) {
         return false
       }
@@ -1757,6 +1817,130 @@ export function useChatWorkspace({
     setDraftOverride({ text: next, nonce: draftNonceRef.current })
   }
 
+  const handleSelectRole = useCallback(
+    async (roleId: string | null): Promise<void> => {
+      setSelectedRoleId(roleId)
+      if (!projectId || !window.roblue.playbook?.setProjectConfig) {
+        return
+      }
+      try {
+        const res = await window.roblue.playbook.setProjectConfig(projectId, {
+          defaultRoleId: roleId
+        })
+        if (res.ok && projectIdRef.current === projectId) {
+          setPlaybookConfig(res.value)
+        }
+      } catch {
+        // Keep transient selection even if persistence fails.
+      }
+    },
+    [projectId]
+  )
+
+  const handleTogglePlaybookChapter = useCallback(
+    async (chapterId: string): Promise<void> => {
+      if (!projectId || !window.roblue.playbook?.setProjectConfig) return
+      setPlaybookError(null)
+      const current = playbookConfig?.enabledChapterIds ?? []
+      const next = current.includes(chapterId)
+        ? current.filter((id) => id !== chapterId)
+        : [...current, chapterId]
+      try {
+        const res = await window.roblue.playbook.setProjectConfig(projectId, {
+          enabledChapterIds: next
+        })
+        if (res.ok) {
+          setPlaybookConfig(res.value)
+        } else {
+          setPlaybookError(res.error)
+        }
+      } catch (caught) {
+        setPlaybookError(errorMessage(caught))
+      }
+    },
+    [playbookConfig?.enabledChapterIds, projectId]
+  )
+
+  const handleToggleAutoMatch = useCallback(
+    async (enabled: boolean): Promise<void> => {
+      if (!projectId || !window.roblue.playbook?.setProjectConfig) return
+      setPlaybookError(null)
+      try {
+        const res = await window.roblue.playbook.setProjectConfig(projectId, {
+          autoMatch: enabled
+        })
+        if (res.ok) {
+          setPlaybookConfig(res.value)
+        } else {
+          setPlaybookError(res.error)
+        }
+      } catch (caught) {
+        setPlaybookError(errorMessage(caught))
+      }
+    },
+    [projectId]
+  )
+
+  const handleMapExistingGame = useCallback(async (): Promise<void> => {
+    if (!projectId || mappingProject || !window.roblue.playbook?.mapProject) return
+    setPlaybookError(null)
+    setMappingProject(true)
+    try {
+      const res = await window.roblue.playbook.mapProject(projectId)
+      if (!res.ok) {
+        setPlaybookError(res.error)
+        return
+      }
+      if (projectIdRef.current === projectId) {
+        setProjectMapPreview(res.value)
+      }
+    } catch (caught) {
+      setPlaybookError(errorMessage(caught))
+    } finally {
+      setMappingProject(false)
+    }
+  }, [mappingProject, projectId])
+
+  const handleApplyProjectMap = useCallback(async (): Promise<void> => {
+    if (
+      !projectId ||
+      !projectMapPreview ||
+      applyingMap ||
+      !window.roblue.playbook?.applyProjectMap
+    ) {
+      return
+    }
+    setPlaybookError(null)
+    setApplyingMap(true)
+    try {
+      const res = await window.roblue.playbook.applyProjectMap(
+        projectId,
+        projectMapPreview.mergedAgentsMd
+      )
+      if (!res.ok) {
+        setPlaybookError(res.error)
+        return
+      }
+      if (projectIdRef.current === projectId) {
+        setGuidance(projectMapPreview.mergedAgentsMd)
+        setGuidanceLoaded(true)
+        setProjectMapPreview(null)
+        setSessionNotice('Updated AGENTS.md with project architecture map.')
+      }
+    } catch (caught) {
+      setPlaybookError(errorMessage(caught))
+    } finally {
+      setApplyingMap(false)
+    }
+  }, [applyingMap, projectId, projectMapPreview])
+
+  const playbookBadgeText =
+    (playbookConfig?.enabledChapterIds.length ?? 0) > 0
+      ? `${playbookConfig?.enabledChapterIds.length} on`
+      : playbookConfig?.autoMatch === false
+        ? 'Off'
+        : 'Auto'
+
   return {
     projectId,
     sessions,
@@ -1780,6 +1964,19 @@ export function useChatWorkspace({
     guidanceOpen,
     setGuidanceOpen,
     guidanceError,
+    playbookChapters,
+    rolePresets,
+    playbookConfig,
+    playbookOpen,
+    setPlaybookOpen,
+    playbookBadgeText,
+    selectedRoleId,
+    projectMapPreview,
+    setProjectMapPreview,
+    mappingProject,
+    applyingMap,
+    playbookError,
+    setPlaybookError,
     sessionFilter,
     setSessionFilter,
     renaming,
@@ -1846,6 +2043,11 @@ export function useChatWorkspace({
     handleToggleAudit,
     handleInsertPrompt,
     handleInsertGuidance,
+    handleSelectRole,
+    handleTogglePlaybookChapter,
+    handleToggleAutoMatch,
+    handleMapExistingGame,
+    handleApplyProjectMap,
     confirmDialog
   }
 }

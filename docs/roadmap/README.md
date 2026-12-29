@@ -13,7 +13,6 @@ This roadmap captures high-value features inspired by the `rolab.gg` comparison,
 
 | # | Feature | Priority | Spec File | GitHub Issue | Worktree Slug | Dependencies |
 | --- | --- | --- | --- | --- | --- | --- |
-| 01 | Roblox Playbook, Specialist Agent Presets & Project Mapper | P1 | [01-playbook-and-roles.md](./01-playbook-and-roles.md) | [#2](https://github.com/artzeeker/roblue/issues/2) | `playbook-roles` | None |
 | 02 | Drop-in Luau Game Kits Registry | P1 | [02-luau-game-kits.md](./02-luau-game-kits.md) | [#3](https://github.com/artzeeker/roblue/issues/3) | `luau-game-kits` | None |
 | 03 | 3D Asset Forge: Visual Self-Critique, `.rbxmx` Export & Basic Rig/Animations | P1 | [03-3d-forge-visual-qa-rbxmx-rig.md](./03-3d-forge-visual-qa-rbxmx-rig.md) | [#4](https://github.com/artzeeker/roblue/issues/4) | `forge-visual-qa-rbxmx` | None |
 | 04 | Creator Store Asset Browser & Script Safety Scanner | P1 | [04-creator-store-safety-browser.md](./04-creator-store-safety-browser.md) | [#5](https://github.com/artzeeker/roblue/issues/5) | `creator-store-browser` | None |
@@ -30,7 +29,6 @@ This roadmap captures high-value features inspired by the `rolab.gg` comparison,
 Each wave groups features with minimal file overlap. Note that `src/shared/contracts.ts`, `src/main/ipc/registerIpc.ts`, and `src/preload/index.ts` are touched by multiple specs; keep edits in those files strictly additive and localized to each feature's section to make merges trivial.
 
 - **Wave 1 (Core value, safe in parallel):**
-  - `01` — [Playbook & Roles](./01-playbook-and-roles.md) ([#2](https://github.com/artzeeker/roblue/issues/2)) — chat & guidance
   - `02` — [Luau Game Kits](./02-luau-game-kits.md) ([#3](https://github.com/artzeeker/roblue/issues/3)) — scaffold & kit registry
   - `03` — [3D Forge: Visual QA, `.rbxmx`, Rig](./03-3d-forge-visual-qa-rbxmx-rig.md) ([#4](https://github.com/artzeeker/roblue/issues/4)) — 3D Asset Forge
   - `04` — [Creator Store Browser & Scanner](./04-creator-store-safety-browser.md) ([#5](https://github.com/artzeeker/roblue/issues/5)) — Studio/Assets safety browser
@@ -77,4 +75,5 @@ Limit concurrent workers per wave to avoid excessive rebase churn across `src/sh
 
 ## Completed
 
+- `01` — Roblox Playbook, Specialist Agent Presets & Project Mapper ([#2](https://github.com/artzeeker/roblue/issues/2))
 - `10` — Light / Dark Theme Switcher in Settings ([#11](https://github.com/artzeeker/roblue/issues/11))

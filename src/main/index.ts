@@ -62,6 +62,7 @@ import { AiCommitService } from './git/aiCommitService'
 import { SceneSyncService } from './studio/sceneSyncService'
 import { AutoUpdateService } from './updater/autoUpdateService'
 import { McpService } from './mcp/mcpService'
+import { PlaybookService } from './playbook/playbookService'
 
 interface Runtime {
   database: AppDatabase
@@ -267,6 +268,12 @@ function initializeRuntime(): Runtime {
     logger,
     appVersion: app.getVersion()
   })
+  const playbookService = new PlaybookService({
+    settingsRepository,
+    projectService,
+    studioService,
+    logger
+  })
   const chatService = new ChatService({
     repository: chatRepository,
     projectService,
@@ -274,6 +281,7 @@ function initializeRuntime(): Runtime {
     agents: agentService,
     getDirectApiAuth,
     mcpService,
+    playbookService,
     supervisor,
     logger,
     appVersion: app.getVersion(),
@@ -483,6 +491,7 @@ function initializeRuntime(): Runtime {
     githubAuthService,
     secretVault,
     mcpService,
+    playbookService,
     supervisor,
     logger,
     defaultProbeCwd: userDataPath,

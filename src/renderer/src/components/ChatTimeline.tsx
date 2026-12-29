@@ -88,9 +88,22 @@ const UserMessage = memo(function UserMessage({
   onEditMessage: (text: string) => void
   onRetryMessage: (text: string) => void
 }) {
+  const hasPlaybookMeta = Boolean(part.roleLabel || part.playbookChapters?.length)
   return (
     <div className="chat-msg chat-msg--user">
       <div className="chat-msg__stack">
+        {hasPlaybookMeta ? (
+          <div className="chat-turn-badges" data-testid="turn-playbook-badges">
+            {part.roleLabel ? (
+              <span className="chat-turn-badge chat-turn-badge--role">{part.roleLabel}</span>
+            ) : null}
+            {part.playbookChapters?.map((chapterTitle) => (
+              <span key={chapterTitle} className="chat-turn-badge">
+                {chapterTitle}
+              </span>
+            ))}
+          </div>
+        ) : null}
         <div className="chat-msg__bubble">
           <div className="chat-msg__text">{part.text}</div>
         </div>

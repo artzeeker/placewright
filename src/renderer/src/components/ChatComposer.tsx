@@ -3,7 +3,8 @@ import type { KeyboardEvent as ReactKeyboardEvent } from 'react'
 import type {
   ChatPermissionMode,
   ChatSessionState,
-  FileNode
+  FileNode,
+  RolePresetSummary
 } from '@shared/contracts'
 import { Icon } from './Icon'
 import { getStudioCache, patchStudioCache } from '../lib/studioCache'
@@ -136,6 +137,9 @@ interface ChatComposerProps {
   queued: string[]
   permissionMode: ChatPermissionMode
   permissionBusy?: boolean
+  roles?: RolePresetSummary[]
+  selectedRoleId?: string | null
+  onSelectRole?: (roleId: string | null) => void
   onChangePermissionMode: (mode: ChatPermissionMode) => void
   onSend: (text: string) => Promise<boolean>
   onQueue: (text: string) => void
@@ -178,6 +182,9 @@ export const ChatComposer = memo(function ChatComposer({
   queued,
   permissionMode,
   permissionBusy = false,
+  roles = [],
+  selectedRoleId = null,
+  onSelectRole,
   onChangePermissionMode,
   onSend,
   onQueue,
@@ -713,6 +720,29 @@ export const ChatComposer = memo(function ChatComposer({
           >
             AGENTS.md
           </button>
+        ) : null}
+        {roles.length > 0 && onSelectRole ? (
+          <label
+            className="chat-composer__permission"
+            title="Select a specialist Roblox role preset for this chat"
+          >
+            <Icon name="sparkles" size={12} />
+            <select
+              className="chat-composer__permission-select"
+              aria-label="Specialist role"
+              data-testid="chat-role-select"
+              value={selectedRoleId ?? ''}
+              disabled={state === 'detached'}
+              onChange={(event) => onSelectRole(event.target.value || null)}
+            >
+              <option value="">General</option>
+              {roles.map((role) => (
+                <option key={role.id} value={role.id} title={role.shortDescription}>
+                  {role.label}
+                </option>
+              ))}
+            </select>
+          </label>
         ) : null}
         <label
           className="chat-composer__permission"

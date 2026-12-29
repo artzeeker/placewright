@@ -914,9 +914,61 @@ interface TimelinePartBase {
   updatedAt: string
 }
 
+export interface PlaybookChapterSummary {
+  id: string
+  title: string
+  category: string
+  summary: string
+  tags: string[]
+  tokenEstimate: number
+}
+
+export interface PlaybookChapterDetail extends PlaybookChapterSummary {
+  content: string
+}
+
+export interface RolePresetSummary {
+  id: string
+  label: string
+  shortDescription: string
+  defaultChapters: string[]
+  recommendedEffort?: string | null
+}
+
+export interface ProjectPlaybookConfig {
+  projectId: string
+  enabledChapterIds: string[]
+  autoMatch: boolean
+  defaultRoleId: string | null
+}
+
+export interface ProjectPlaybookConfigUpdate {
+  enabledChapterIds?: string[]
+  autoMatch?: boolean
+  defaultRoleId?: string | null
+}
+
+export interface ProjectMapPreview {
+  projectId: string
+  markdown: string
+  existingAgentsMd: string | null
+  mergedAgentsMd: string
+  includedStudioSummary: boolean
+  scriptCount: number
+  moduleCount: number
+}
+
+export interface ChatSendMessageOptions {
+  roleId?: string | null
+  chapterIds?: string[]
+}
+
 export interface UserMessagePart extends TimelinePartBase {
   kind: 'user_message'
   text: string
+  roleId?: string | null
+  roleLabel?: string | null
+  playbookChapters?: string[]
 }
 
 export interface AgentMessagePart extends TimelinePartBase {
@@ -2242,7 +2294,11 @@ export interface RoblueApi {
       options?: CreateChatSessionOptions
     ) => Promise<IpcResult<ChatSessionDetail>>
     getSession: (sessionId: string) => Promise<IpcResult<ChatSessionDetail>>
-    sendMessage: (sessionId: string, text: string) => Promise<IpcResult<void>>
+    sendMessage: (
+      sessionId: string,
+      text: string,
+      options?: ChatSendMessageOptions
+    ) => Promise<IpcResult<void>>
     cancelTurn: (sessionId: string) => Promise<IpcResult<void>>
     respondPermission: (
       permissionId: string,
@@ -2282,6 +2338,22 @@ export interface RoblueApi {
       value: string
     ) => Promise<IpcResult<ChatSessionDetail>>
     onEvent: (listener: (event: ChatEvent) => void) => () => void
+  }
+  playbook: {
+    list: () => Promise<
+      IpcResult<{ chapters: PlaybookChapterSummary[]; roles: RolePresetSummary[] }>
+    >
+    getChapter: (chapterId: string) => Promise<IpcResult<PlaybookChapterDetail>>
+    getProjectConfig: (projectId: string) => Promise<IpcResult<ProjectPlaybookConfig>>
+    setProjectConfig: (
+      projectId: string,
+      update: ProjectPlaybookConfigUpdate
+    ) => Promise<IpcResult<ProjectPlaybookConfig>>
+    mapProject: (projectId: string) => Promise<IpcResult<ProjectMapPreview>>
+    applyProjectMap: (
+      projectId: string,
+      mergedAgentsMd: string
+    ) => Promise<IpcResult<{ saved: boolean; path: string }>>
   }
   scaffold: {
     preflight: () => Promise<IpcResult<ScaffoldPreflight>>
@@ -2597,6 +2669,12 @@ export const IPC_CHANNELS = {
   chatListPermissionAudit: 'chat:list-permission-audit',
   chatSetConfigOption: 'chat:set-config-option',
   chatEvent: 'chat:event',
+  playbookList: 'playbook:list',
+  playbookGetChapter: 'playbook:get-chapter',
+  playbookGetProjectConfig: 'playbook:get-project-config',
+  playbookSetProjectConfig: 'playbook:set-project-config',
+  playbookMapProject: 'playbook:map-project',
+  playbookApplyProjectMap: 'playbook:apply-project-map',
   scaffoldPreflight: 'scaffold:preflight',
   scaffoldCreate: 'scaffold:create',
   environmentStatus: 'environment:status',

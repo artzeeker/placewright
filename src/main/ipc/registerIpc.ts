@@ -36,6 +36,7 @@ import {
   type AppPreferencesUpdate,
   type AppUpdateStatus,
   type ChatPermissionMode,
+  type ChatSendMessageOptions,
   type CreateChatSessionOptions,
   type CustomAgentConfig,
   type FeatureAgentConfig,
@@ -89,7 +90,13 @@ import {
   type McpServerView,
   type OnboardingState,
   type PermissionAuditEntry,
+  type PlaybookChapterDetail,
+  type PlaybookChapterSummary,
   type ProjectChangesEntry,
+  type ProjectMapPreview,
+  type ProjectPlaybookConfig,
+  type ProjectPlaybookConfigUpdate,
+  type RolePresetSummary,
   type ProjectEnvironmentSetupResult,
   type ProjectEnvironmentStatus,
   type ProjectEnvironmentToolId,
@@ -157,6 +164,7 @@ import type { AiCommitService } from '../git/aiCommitService'
 import type { SceneSyncService } from '../studio/sceneSyncService'
 import type { AutoUpdateService } from '../updater/autoUpdateService'
 import type { McpService } from '../mcp/mcpService'
+import type { PlaybookService } from '../playbook/playbookService'
 import type { AssetsService } from '../assets/assetsService'
 import type { RobloxUploadService } from '../assets/robloxUploadService'
 import {
@@ -199,6 +207,7 @@ export interface IpcServices {
   sceneSyncService?: SceneSyncService
   autoUpdateService?: AutoUpdateService
   mcpService?: McpService
+  playbookService?: PlaybookService
   assetsService?: AssetsService
   robloxUploadService?: RobloxUploadService
   toolchainService?: ToolchainService
@@ -2172,12 +2181,118 @@ export function registerIpcHandlers(services: IpcServices): void {
   handle<void>(
     services,
     IPC_CHANNELS.chatSendMessage,
-    async (sessionId, text) => {
+    async (sessionId, text, rawOptions) => {
       const id = requireString(sessionId, 'Chat session id')
       if (typeof text !== 'string') {
         throw new Error('Message must be a string.')
       }
-      await services.chatService.sendMessage(id, text)
+      if (rawOptions === undefined) {
+        await services.chatService.sendMessage(id, text)
+        return
+      }
+      if (rawOptions === null || typeof rawOptions !== 'object' || Array.isArray(rawOptions)) {
+        throw new Error('Message options must be an object.')
+      }
+      const record = rawOptions as Record<string, unknown>
+      const options: ChatSendMessageOptions = {}
+      if (record.roleId !== undefined) {
+        if (record.roleId !== null && typeof record.roleId !== 'string') {
+          throw new Error('roleId must be a string or null.')
+        }
+        options.roleId = record.roleId
+      }
+      if (record.chapterIds !== undefined) {
+        if (!Array.isArray(record.chapterIds) || record.chapterIds.length > 12) {
+          throw new Error('chapterIds must be an array of at most 12 chapter IDs.')
+        }
+        options.chapterIds = record.chapterIds.map((entry) => {
+          if (typeof entry !== 'string' || !entry.trim()) {
+            throw new Error('Each chapterId must be a non-empty string.')
+          }
+          return entry.trim()
+        })
+      }
+      await services.chatService.sendMessage(id, text, options)
+    },
+    { mutating: true }
+  )
+
+  handle<{ chapters: PlaybookChapterSummary[]; roles: RolePresetSummary[] }>(
+    services,
+    IPC_CHANNELS.playbookList,
+    () => {
+      if (!services.playbookService) {
+        return { chapters: [], roles: [] }
+      }
+      return services.playbookService.list()
+    }
+  )
+
+  handle<PlaybookChapterDetail>(
+    services,
+    IPC_CHANNELS.playbookGetChapter,
+    (chapterId) => {
+      if (!services.playbookService) {
+        throw new Error('Playbook service is unavailable.')
+      }
+      return services.playbookService.getChapter(requireString(chapterId, 'Chapter id'))
+    }
+  )
+
+  handle<ProjectPlaybookConfig>(
+    services,
+    IPC_CHANNELS.playbookGetProjectConfig,
+    (projectId) => {
+      if (!services.playbookService) {
+        throw new Error('Playbook service is unavailable.')
+      }
+      return services.playbookService.getProjectConfig(requireString(projectId, 'Project id'))
+    }
+  )
+
+  handle<ProjectPlaybookConfig>(
+    services,
+    IPC_CHANNELS.playbookSetProjectConfig,
+    (projectId, rawUpdate) => {
+      if (!services.playbookService) {
+        throw new Error('Playbook service is unavailable.')
+      }
+      const id = requireString(projectId, 'Project id')
+      if (!rawUpdate || typeof rawUpdate !== 'object' || Array.isArray(rawUpdate)) {
+        throw new Error('Playbook config update must be an object.')
+      }
+      return services.playbookService.setProjectConfig(
+        id,
+        rawUpdate as ProjectPlaybookConfigUpdate
+      )
+    },
+    { mutating: true }
+  )
+
+  handle<ProjectMapPreview>(
+    services,
+    IPC_CHANNELS.playbookMapProject,
+    async (projectId) => {
+      if (!services.playbookService) {
+        throw new Error('Playbook service is unavailable.')
+      }
+      const project = requireActiveProject(projectId)
+      return services.playbookService.mapProject(project.id)
+    }
+  )
+
+  handle<{ saved: boolean; path: string }>(
+    services,
+    IPC_CHANNELS.playbookApplyProjectMap,
+    async (projectId, mergedAgentsMd) => {
+      if (!services.playbookService) {
+        throw new Error('Playbook service is unavailable.')
+      }
+      const project = requireActiveProject(projectId)
+      return services.playbookService.applyProjectMap(
+        project.id,
+        requireString(mergedAgentsMd, 'AGENTS.md content')
+      )
     },
     { mutating: true }
   )

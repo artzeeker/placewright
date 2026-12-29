@@ -23,6 +23,7 @@ import {
   type ChangesPart,
   type ChatConfigOptionView,
   type ChatPermissionMode,
+  type ChatSendMessageOptions,
   type ChatSessionDetail,
   type ChatSessionState,
   type ChatSessionSummary,
@@ -59,6 +60,7 @@ import { redactText } from '../logging/logger'
 import { AcpClient } from '../acp/acpClient'
 import { DirectApiClient } from '../agents/directApiClient'
 import type { ResolvedMcpBundle } from '../mcp/mcpService'
+import type { PlaybookService } from '../playbook/playbookService'
 import {
   ChangeTracker,
   type BaselineSnapshot,
@@ -81,6 +83,7 @@ export interface ChatServiceDeps {
       capabilities?: AgentCapabilities | null
     ): Promise<ResolvedMcpBundle>
   }
+  playbookService?: PlaybookService
   supervisor: ProcessSupervisor
   logger: Logger
   emitEvent: (event: ChatEvent) => void
@@ -888,7 +891,11 @@ export class ChatService {
     return `${lines.join('\n').trimEnd()}\n`
   }
 
-  async sendMessage(sessionId: string, text: string): Promise<void> {
+  async sendMessage(
+    sessionId: string,
+    text: string,
+    options?: ChatSendMessageOptions
+  ): Promise<void> {
     this.assertNotShuttingDown()
     const content = typeof text === 'string' ? text.trim() : ''
     if (!content) {
@@ -978,6 +985,19 @@ export class ChatService {
 
         runtime.currentTurn = { turnId, baseline }
 
+        const turnContext = this.deps.playbookService
+          ? this.deps.playbookService.buildTurnContext({
+              projectId: project.id,
+              roleId: options?.roleId,
+              explicitChapterIds: options?.chapterIds,
+              userMessage: content
+            })
+          : null
+
+        const promptForAgent = turnContext?.promptPrefix
+          ? `${turnContext.promptPrefix}\n\n---\n\nUser request:\n${content}`
+          : content
+
         const now = new Date().toISOString()
         const userPart: UserMessagePart = {
           id: randomUUID(),
@@ -985,6 +1005,15 @@ export class ChatService {
           seq: runtime.nextSeq++,
           kind: 'user_message',
           text: content,
+          ...(turnContext?.roleId ? { roleId: turnContext.roleId } : {}),
+          ...(turnContext?.roleLabel ? { roleLabel: turnContext.roleLabel } : {}),
+          ...(turnContext && turnContext.appliedChapters.length > 0
+            ? {
+                playbookChapters: turnContext.appliedChapters.map(
+                  (chapter) => chapter.title
+                )
+              }
+            : {}),
           createdAt: now,
           updatedAt: now
         }
@@ -1005,7 +1034,7 @@ export class ChatService {
         this.emitSession(runtime)
 
         void client
-          .prompt(acpSessionId, content)
+          .prompt(acpSessionId, promptForAgent)
           .then(
             (result) => this.handlePromptFinished(runtime, result),
             (error: unknown) => this.handlePromptError(runtime, error)

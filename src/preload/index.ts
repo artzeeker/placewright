@@ -19,6 +19,7 @@ import {
   type AppPreferencesUpdate,
   type AppUpdateStatus,
   type ChatPermissionMode,
+  type ChatSendMessageOptions,
   type CreateChatSessionOptions,
   type CustomAgentConfig,
   type FeatureAgentConfig,
@@ -94,9 +95,15 @@ import {
   type ChatSessionSummary,
   type IpcResult,
   type PermissionAuditEntry,
+  type PlaybookChapterDetail,
+  type PlaybookChapterSummary,
   type ProjectEnvironmentSetupResult,
   type ProjectEnvironmentStatus,
   type ProjectEnvironmentToolId,
+  type ProjectMapPreview,
+  type ProjectPlaybookConfig,
+  type ProjectPlaybookConfigUpdate,
+  type RolePresetSummary,
   type MachineEnvironmentStatus,
   type OnboardingState,
   type ProjectInitInspection,
@@ -475,8 +482,10 @@ const api: RoblueApi = {
       invoke<ChatSessionDetail>(IPC_CHANNELS.chatCreateSession, projectId, options),
     getSession: (sessionId) =>
       invoke<ChatSessionDetail>(IPC_CHANNELS.chatGetSession, sessionId),
-    sendMessage: (sessionId, text) =>
-      invoke<void>(IPC_CHANNELS.chatSendMessage, sessionId, text),
+    sendMessage: (sessionId, text, options?: ChatSendMessageOptions) =>
+      options !== undefined
+        ? invoke<void>(IPC_CHANNELS.chatSendMessage, sessionId, text, options)
+        : invoke<void>(IPC_CHANNELS.chatSendMessage, sessionId, text),
     cancelTurn: (sessionId) => invoke<void>(IPC_CHANNELS.chatCancelTurn, sessionId),
     respondPermission: (permissionId, optionId) =>
       invoke<void>(IPC_CHANNELS.chatRespondPermission, permissionId, optionId),
@@ -538,6 +547,30 @@ const api: RoblueApi = {
         ipcRenderer.removeListener(IPC_CHANNELS.chatEvent, wrapped)
       }
     }
+  },
+  playbook: {
+    list: () =>
+      invoke<{ chapters: PlaybookChapterSummary[]; roles: RolePresetSummary[] }>(
+        IPC_CHANNELS.playbookList
+      ),
+    getChapter: (chapterId) =>
+      invoke<PlaybookChapterDetail>(IPC_CHANNELS.playbookGetChapter, chapterId),
+    getProjectConfig: (projectId) =>
+      invoke<ProjectPlaybookConfig>(IPC_CHANNELS.playbookGetProjectConfig, projectId),
+    setProjectConfig: (projectId, update: ProjectPlaybookConfigUpdate) =>
+      invoke<ProjectPlaybookConfig>(
+        IPC_CHANNELS.playbookSetProjectConfig,
+        projectId,
+        update
+      ),
+    mapProject: (projectId) =>
+      invoke<ProjectMapPreview>(IPC_CHANNELS.playbookMapProject, projectId),
+    applyProjectMap: (projectId, mergedAgentsMd) =>
+      invoke<{ saved: boolean; path: string }>(
+        IPC_CHANNELS.playbookApplyProjectMap,
+        projectId,
+        mergedAgentsMd
+      )
   },
   scaffold: {
     preflight: () => invoke<ScaffoldPreflight>(IPC_CHANNELS.scaffoldPreflight),

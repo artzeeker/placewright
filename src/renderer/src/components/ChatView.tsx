@@ -123,6 +123,34 @@ export function ChatView({
             <button
               type="button"
               className={`btn btn--ghost btn--small chat-guidance-toggle chat-quiet-chip ${
+                chat.playbookOpen || (chat.playbookConfig?.enabledChapterIds.length ?? 0) > 0
+                  ? 'has-guidance'
+                  : ''
+              }`}
+              data-testid="chat-playbook-toggle"
+              aria-label="Playbook"
+              aria-expanded={chat.playbookOpen}
+              title="Roblox engineering Playbook & Project Mapper"
+              onClick={() => chat.setPlaybookOpen((open) => !open)}
+            >
+              <Icon name="sparkles" size={12} />
+              <span>Playbook</span>
+              <span
+                className={`chat-guidance-toggle__badge ${
+                  (chat.playbookConfig?.enabledChapterIds.length ?? 0) > 0 ||
+                  chat.playbookConfig?.autoMatch !== false
+                    ? 'is-present'
+                    : ''
+                }`}
+              >
+                {chat.playbookBadgeText}
+              </span>
+            </button>
+          ) : null}
+          {activeProject && activeProject.exists ? (
+            <button
+              type="button"
+              className={`btn btn--ghost btn--small chat-guidance-toggle chat-quiet-chip ${
                 chat.guidance ? 'has-guidance' : ''
               }`}
               aria-label="Guidance"
@@ -191,6 +219,16 @@ export function ChatView({
             <div className="chat-guidance-panel__actions">
               <button
                 type="button"
+                className="btn btn--secondary btn--small"
+                data-testid="map-existing-game-btn"
+                onClick={() => void chat.handleMapExistingGame()}
+                disabled={chat.mappingProject}
+              >
+                <Icon name="folder" size={14} />
+                {chat.mappingProject ? 'Mapping…' : 'Map existing game'}
+              </button>
+              <button
+                type="button"
                 className="btn btn--primary btn--small"
                 onClick={chat.handleInsertGuidance}
                 disabled={!chat.guidance || !chat.detail || !chat.canUseProject}
@@ -233,6 +271,118 @@ export function ChatView({
                 'No AGENTS.md found in this project. Add AGENTS.md to give the agent project-specific guidance.'}
             </p>
           )}
+        </section>
+      ) : null}
+
+      {chat.playbookOpen && activeProject && activeProject.exists ? (
+        <section
+          className="chat-guidance-panel card chat-playbook-panel"
+          aria-label="Roblox Playbook"
+          data-testid="chat-playbook-panel"
+        >
+          <div className="chat-guidance-panel__head">
+            <div className="chat-guidance-panel__titles">
+              <p className="eyebrow">Roblox Playbook</p>
+              <h2>Engineering &amp; Design Chapters</h2>
+            </div>
+            <div className="chat-guidance-panel__actions">
+              <label className="chat-playbook-automatch">
+                <input
+                  type="checkbox"
+                  checked={chat.playbookConfig?.autoMatch ?? true}
+                  onChange={(event) => void chat.handleToggleAutoMatch(event.target.checked)}
+                />
+                <span>Auto-match prompts</span>
+              </label>
+              <button
+                type="button"
+                className="btn btn--secondary btn--small"
+                onClick={() => void chat.handleMapExistingGame()}
+                disabled={chat.mappingProject}
+              >
+                <Icon name="folder" size={14} />
+                {chat.mappingProject ? 'Mapping…' : 'Map existing game'}
+              </button>
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label="Close Playbook"
+                onClick={() => chat.setPlaybookOpen(false)}
+              >
+                <Icon name="close" size={15} />
+              </button>
+            </div>
+          </div>
+          {chat.playbookError ? (
+            <p className="chat-guidance-panel__empty chat-audit-panel__empty--error" role="alert">
+              {chat.playbookError}
+            </p>
+          ) : null}
+          <div className="chat-playbook-grid">
+            {chat.playbookChapters.map((chapter) => {
+              const checked = chat.playbookConfig?.enabledChapterIds.includes(chapter.id) ?? false
+              return (
+                <label
+                  key={chapter.id}
+                  className={`chat-playbook-card ${checked ? 'is-enabled' : ''}`}
+                >
+                  <input
+                    type="checkbox"
+                    checked={checked}
+                    onChange={() => void chat.handleTogglePlaybookChapter(chapter.id)}
+                  />
+                  <div className="chat-playbook-card__body">
+                    <div className="chat-playbook-card__title-row">
+                      <strong>{chapter.title}</strong>
+                      <span className="chat-playbook-card__meta">
+                        {chapter.category} · ~{chapter.tokenEstimate}t
+                      </span>
+                    </div>
+                    <p>{chapter.summary}</p>
+                  </div>
+                </label>
+              )
+            })}
+          </div>
+        </section>
+      ) : null}
+
+      {chat.projectMapPreview && activeProject && activeProject.exists ? (
+        <section
+          className="chat-guidance-panel card chat-map-preview"
+          aria-label="Project architecture map preview"
+          data-testid="project-map-preview"
+        >
+          <div className="chat-guidance-panel__head">
+            <div className="chat-guidance-panel__titles">
+              <p className="eyebrow">AGENTS.md preview</p>
+              <h2>
+                Architecture map ({chat.projectMapPreview.scriptCount} scripts,{' '}
+                {chat.projectMapPreview.moduleCount} modules
+                {chat.projectMapPreview.includedStudioSummary ? ', + Studio' : ''})
+              </h2>
+            </div>
+            <div className="chat-guidance-panel__actions">
+              <button
+                type="button"
+                className="btn btn--primary btn--small"
+                data-testid="apply-project-map-btn"
+                onClick={() => void chat.handleApplyProjectMap()}
+                disabled={chat.applyingMap}
+              >
+                <Icon name="check" size={14} />
+                {chat.applyingMap ? 'Applying…' : 'Apply to AGENTS.md'}
+              </button>
+              <button
+                type="button"
+                className="btn btn--ghost btn--small"
+                onClick={() => chat.setProjectMapPreview(null)}
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+          <pre className="chat-guidance-panel__content">{chat.projectMapPreview.markdown}</pre>
         </section>
       ) : null}
 
@@ -694,6 +844,9 @@ export function ChatView({
                 queued={chat.activeQueue}
                 permissionMode={chat.detail.permissionMode ?? 'ask'}
                 permissionBusy={chat.permissionModeBusy}
+                roles={chat.rolePresets}
+                selectedRoleId={chat.selectedRoleId}
+                onSelectRole={(roleId) => void chat.handleSelectRole(roleId)}
                 onChangePermissionMode={(mode) => void chat.handlePermissionModeChange(mode)}
                 onSend={chat.sendText}
                 onQueue={chat.handleQueueMessage}

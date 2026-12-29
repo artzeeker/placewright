@@ -2134,5 +2134,74 @@ describe('registerIpcHandlers', () => {
       expect(blockedUpload).toEqual({ ok: false, error: SHUTTING_DOWN_ERROR })
       expect(assetsService.uploadToRoblox).not.toHaveBeenCalled()
     })
+
+    it('validates and forwards playbook IPC channels and chatSendMessage options', async () => {
+      const playbookService = {
+        list: vi.fn(() => ({ chapters: [], roles: [] })),
+        getChapter: vi.fn((id: string) => ({
+          id,
+          title: 'DataStore',
+          category: 'Persistence',
+          summary: 'Summary',
+          tags: [],
+          tokenEstimate: 100,
+          content: 'content'
+        })),
+        getProjectConfig: vi.fn((projectId: string) => ({
+          projectId,
+          enabledChapterIds: [],
+          autoMatch: true,
+          defaultRoleId: null
+        })),
+        setProjectConfig: vi.fn((projectId: string, update: Record<string, unknown>) => ({
+          projectId,
+          enabledChapterIds: [],
+          autoMatch: Boolean(update.autoMatch ?? true),
+          defaultRoleId: null
+        })),
+        mapProject: vi.fn(async (projectId: string) => ({
+          projectId,
+          markdown: 'map',
+          existingAgentsMd: null,
+          mergedAgentsMd: 'merged',
+          includedStudioSummary: false,
+          scriptCount: 1,
+          moduleCount: 0
+        })),
+        applyProjectMap: vi.fn(async () => ({ saved: true, path: 'AGENTS.md' }))
+      }
+      const customServices = createServices()
+      Object.assign(customServices, {
+        playbookService: playbookService as unknown as IpcServices['playbookService']
+      })
+      electronMock.handlers.clear()
+      registerIpcHandlers(customServices as unknown as IpcServices)
+
+      expect((await invoke(IPC_CHANNELS.playbookList)).ok).toBe(true)
+      expect((await invoke(IPC_CHANNELS.playbookGetChapter, 'datastore-saves')).ok).toBe(true)
+      expect((await invoke(IPC_CHANNELS.playbookGetProjectConfig, 'project-1')).ok).toBe(true)
+      expect(
+        (await invoke(IPC_CHANNELS.playbookSetProjectConfig, 'project-1', { autoMatch: false })).ok
+      ).toBe(true)
+      expect(
+        (await invoke(IPC_CHANNELS.playbookSetProjectConfig, 'project-1', 'bad')).ok
+      ).toBe(false)
+
+      const sendOk = await invoke(IPC_CHANNELS.chatSendMessage, 'session-1', 'hello', {
+        roleId: 'architect',
+        chapterIds: ['datastore-saves']
+      })
+      expect(sendOk.ok).toBe(true)
+      expect(customServices.chatService.sendMessage).toHaveBeenCalledWith(
+        'session-1',
+        'hello',
+        { roleId: 'architect', chapterIds: ['datastore-saves'] }
+      )
+
+      const sendBad = await invoke(IPC_CHANNELS.chatSendMessage, 'session-1', 'hello', {
+        chapterIds: ['']
+      })
+      expect(sendBad.ok).toBe(false)
+    })
   })
 })
