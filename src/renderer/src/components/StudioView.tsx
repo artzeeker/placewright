@@ -9,6 +9,7 @@ import type {
 import { Icon } from './Icon'
 import { InfoTip } from './InfoTip'
 import { StatusPill, type Tone } from './StatusPill'
+import { ThumbnailTesterModal } from './ThumbnailTesterModal'
 import {
   getStudioCache,
   patchStudioCache,
@@ -126,6 +127,7 @@ export function StudioView({ project, onGoProjects }: StudioViewProps): React.JS
   const [actionError, setActionError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [busyAction, setBusyAction] = useState<string | null>(null)
+  const [thumbTesterOpen, setThumbTesterOpen] = useState(false)
   const [selectedStudioId, setSelectedStudioId] = useState(
     initialCache?.selectedStudioId ?? ''
   )
@@ -1431,17 +1433,29 @@ export function StudioView({ project, onGoProjects }: StudioViewProps): React.JS
                 </div>
                 <div className="studio-card__head-actions">
                   {screenshot ? (
-                    <button
-                      type="button"
-                      className="btn btn--secondary btn--small studio-save-shot"
-                      onClick={() => void handleSaveScreenshot()}
-                      disabled={busy}
-                      title="Save the captured screenshot as a PNG file"
-                      data-testid="save-screenshot"
-                    >
-                      <Icon name="file" size={14} />
-                      {busyAction === 'save-screenshot' ? 'Saving…' : 'Save PNG'}
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        className="btn btn--secondary btn--small"
+                        onClick={() => setThumbTesterOpen(true)}
+                        disabled={busy}
+                        data-testid="studio-test-thumbnail-btn"
+                      >
+                        <Icon name="sparkles" size={14} />
+                        Test Thumbnail/Icon
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn--secondary btn--small studio-save-shot"
+                        onClick={() => void handleSaveScreenshot()}
+                        disabled={busy}
+                        title="Save the captured screenshot as a PNG file"
+                        data-testid="save-screenshot"
+                      >
+                        <Icon name="file" size={14} />
+                        {busyAction === 'save-screenshot' ? 'Saving…' : 'Save PNG'}
+                      </button>
+                    </>
                   ) : null}
                   <button
                     type="button"
@@ -1493,6 +1507,14 @@ export function StudioView({ project, onGoProjects }: StudioViewProps): React.JS
           </div>
         </>
       )}
+      {thumbTesterOpen && project ? (
+        <ThumbnailTesterModal
+          projectId={project.id}
+          projectName={project.name}
+          initialImageDataUrl={screenshot?.dataUrl ?? null}
+          onClose={() => setThumbTesterOpen(false)}
+        />
+      ) : null}
     </div>
   )
 }

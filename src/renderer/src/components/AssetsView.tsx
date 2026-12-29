@@ -41,6 +41,7 @@ import {
 } from './ThreeViewport'
 import { convertFbxBufferToGlb } from '../lib/fbxConverter'
 import { CreatorStoreTab } from './CreatorStoreTab'
+import { ThumbnailTesterModal } from './ThumbnailTesterModal'
 import '../styles/assets-workspace.css'
 
 interface AssetsViewProps {
@@ -191,6 +192,8 @@ export function AssetsView({
   // Templates & Code modal
   const [templates, setTemplates] = useState<AssetTemplateSummary[]>([])
   const [templatesOpen, setTemplatesOpen] = useState(false)
+  const [thumbTesterOpen, setThumbTesterOpen] = useState(false)
+  const [thumbTesterImage, setThumbTesterImage] = useState<string | null>(null)
   const [codeModalOpen, setCodeModalOpen] = useState(false)
   const [codeDraft, setCodeDraft] = useState('')
 
@@ -1520,15 +1523,30 @@ export function AssetsView({
               </button>
             ) : null}
             {detail ? (
-              <button
-                type="button"
-                className="btn btn--secondary btn--sm"
-                onClick={() => void handleCaptureThumbnail()}
-                title="Capture thumbnail from viewport"
-              >
-                <Icon name="camera" size={13} />
-                Thumb
-              </button>
+              <>
+                <button
+                  type="button"
+                  className="btn btn--secondary btn--sm"
+                  onClick={() => {
+                    setThumbTesterImage(viewportRef.current?.captureThumbnail() ?? null)
+                    setThumbTesterOpen(true)
+                  }}
+                  title="Preview in Desktop/Mobile Discover grid and export 512x512 or 1920x1080 PNG"
+                  data-testid="assets-thumb-tester-btn"
+                >
+                  <Icon name="sparkles" size={13} />
+                  Thumb Tester
+                </button>
+                <button
+                  type="button"
+                  className="btn btn--secondary btn--sm"
+                  onClick={() => void handleCaptureThumbnail()}
+                  title="Capture thumbnail from viewport"
+                >
+                  <Icon name="camera" size={13} />
+                  Thumb
+                </button>
+              </>
             ) : null}
           </div>
         </div>
@@ -2811,6 +2829,15 @@ export function AssetsView({
 
       {confirmDialog}
       </div>
+      {thumbTesterOpen ? (
+        <ThumbnailTesterModal
+          projectId={projectId}
+          projectName={project.name}
+          initialImageDataUrl={thumbTesterImage}
+          onCapture3d={() => viewportRef.current?.captureThumbnail() ?? null}
+          onClose={() => setThumbTesterOpen(false)}
+        />
+      ) : null}
     </div>
   )
 }
