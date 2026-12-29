@@ -26,7 +26,9 @@ describe('KitInstallerService', () => {
 
     database = new AppDatabase(path.join(tempRoot, 'app.db'))
     projectService = new ProjectService(new ProjectRepository(database.connection))
-    projectId = projectService.register(projectDir).id
+    const registered = projectService.register(projectDir)
+    projectId = registered.id
+    projectDir = registered.path
     service = new KitInstallerService({
       projectService,
       logger: new Logger(path.join(tempRoot, 'app.log'))
