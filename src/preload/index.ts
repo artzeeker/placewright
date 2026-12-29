@@ -70,6 +70,8 @@ import {
   type GameKitInstallRequest,
   type GameKitInstallResult,
   type GameKitSummary,
+  type CreatorStoreInspectResult,
+  type CreatorStoreSearchResult,
   type GitCloneInput,
   type GitCloneResult,
   type GitBranchesResult,
@@ -584,6 +586,18 @@ const api: RoblueApi = {
       invoke<GameKitInstallPreview>(IPC_CHANNELS.kitsPreview, projectId, kitIds),
     install: (request: GameKitInstallRequest) =>
       invoke<GameKitInstallResult>(IPC_CHANNELS.kitsInstall, request)
+  },
+  creatorStore: {
+    search: (request) =>
+      invoke<CreatorStoreSearchResult>(IPC_CHANNELS.creatorStoreSearch, request),
+    inspect: (assetId, knownItem) =>
+      invoke<CreatorStoreInspectResult>(
+        IPC_CHANNELS.creatorStoreInspect,
+        assetId,
+        knownItem
+      ),
+    insert: (request) =>
+      invoke<StudioInsertAssetResult>(IPC_CHANNELS.creatorStoreInsert, request)
   },
   scaffold: {
     preflight: () => invoke<ScaffoldPreflight>(IPC_CHANNELS.scaffoldPreflight),

@@ -68,6 +68,13 @@ import {
   type StudioInsertAssetRequest,
   type StudioInsertAssetResult,
   type StudioPermissionRequestResult,
+  type CreatorStoreCategory,
+  type CreatorStoreInsertRequest,
+  type CreatorStoreInspectResult,
+  type CreatorStoreItem,
+  type CreatorStoreSearchRequest,
+  type CreatorStoreSearchResult,
+  type ScriptSafetyBadge,
   type FileNode,
   type FileSearchResult,
   type FileWriteOptions,
@@ -172,6 +179,7 @@ import type { AutoUpdateService } from '../updater/autoUpdateService'
 import type { McpService } from '../mcp/mcpService'
 import type { PlaybookService } from '../playbook/playbookService'
 import type { KitInstallerService } from '../kits/kitInstallerService'
+import type { CreatorStoreService } from '../studio/creatorStoreService'
 import type { AssetsService } from '../assets/assetsService'
 import type { RobloxUploadService } from '../assets/robloxUploadService'
 import {
@@ -216,6 +224,7 @@ export interface IpcServices {
   mcpService?: McpService
   playbookService?: PlaybookService
   kitInstallerService?: KitInstallerService
+  creatorStoreService?: CreatorStoreService
   assetsService?: AssetsService
   robloxUploadService?: RobloxUploadService
   toolchainService?: ToolchainService
@@ -2360,6 +2369,95 @@ export function registerIpcHandlers(services: IpcServices): void {
         ...(record.runChecks !== undefined ? { runChecks: Boolean(record.runChecks) } : {})
       }
       return services.kitInstallerService.installKits(request)
+    },
+    { mutating: true }
+  )
+
+  const CREATOR_STORE_CATEGORIES = new Set<CreatorStoreCategory>([
+    'models',
+    'audio',
+    'vfx'
+  ])
+  const SAFETY_BADGES = new Set<ScriptSafetyBadge>([
+    'no-scripts',
+    'scripts-verified',
+    'scripts-inspect',
+    'risky'
+  ])
+
+  handle<CreatorStoreSearchResult>(
+    services,
+    IPC_CHANNELS.creatorStoreSearch,
+    async (rawRequest) => {
+      if (!services.creatorStoreService) {
+        throw new Error('Creator Store service is unavailable.')
+      }
+      if (!rawRequest || typeof rawRequest !== 'object' || Array.isArray(rawRequest)) {
+        throw new Error('Search request must be an object.')
+      }
+      const r = rawRequest as Record<string, unknown>
+      const category = r.category as CreatorStoreCategory
+      if (!CREATOR_STORE_CATEGORIES.has(category)) {
+        throw new Error('Invalid Creator Store category.')
+      }
+      const request: CreatorStoreSearchRequest = {
+        query: typeof r.query === 'string' ? r.query.slice(0, 160) : '',
+        category,
+        ...(typeof r.page === 'number' && Number.isFinite(r.page) ? { page: r.page } : {}),
+        ...(typeof r.limit === 'number' && Number.isFinite(r.limit) ? { limit: r.limit } : {}),
+        ...(typeof r.verifiedOnly === 'boolean' ? { verifiedOnly: r.verifiedOnly } : {})
+      }
+      return services.creatorStoreService.search(request)
+    }
+  )
+
+  handle<CreatorStoreInspectResult>(
+    services,
+    IPC_CHANNELS.creatorStoreInspect,
+    async (assetId, rawKnownItem) => {
+      if (!services.creatorStoreService) {
+        throw new Error('Creator Store service is unavailable.')
+      }
+      const id = requireString(assetId, 'Asset ID')
+      const knownItem =
+        rawKnownItem && typeof rawKnownItem === 'object' && !Array.isArray(rawKnownItem)
+          ? (rawKnownItem as CreatorStoreItem)
+          : undefined
+      return services.creatorStoreService.inspectAsset(id, knownItem)
+    }
+  )
+
+  handle<StudioInsertAssetResult>(
+    services,
+    IPC_CHANNELS.creatorStoreInsert,
+    async (rawRequest) => {
+      if (!services.creatorStoreService) {
+        throw new Error('Creator Store service is unavailable.')
+      }
+      if (!rawRequest || typeof rawRequest !== 'object' || Array.isArray(rawRequest)) {
+        throw new Error('Creator Store insert request must be an object.')
+      }
+      const r = rawRequest as Record<string, unknown>
+      const project = requireActiveProject(r.projectId)
+      const category = r.category as CreatorStoreCategory
+      if (!CREATOR_STORE_CATEGORIES.has(category)) {
+        throw new Error('Invalid Creator Store category.')
+      }
+      const safetyBadge = r.safetyBadge as ScriptSafetyBadge
+      if (!SAFETY_BADGES.has(safetyBadge)) {
+        throw new Error('Invalid script safety badge.')
+      }
+      const request: CreatorStoreInsertRequest = {
+        projectId: project.id,
+        studioId: requireString(r.studioId, 'Studio ID'),
+        assetId: requireString(r.assetId, 'Asset ID'),
+        assetName: requireString(r.assetName, 'Asset name'),
+        category,
+        ...(typeof r.parentPath === 'string' ? { parentPath: r.parentPath } : {}),
+        safetyAcknowledged: r.safetyAcknowledged === true,
+        safetyBadge
+      }
+      return services.creatorStoreService.insertIntoStudio(request)
     },
     { mutating: true }
   )

@@ -40,6 +40,7 @@ import {
   type ViewportMode
 } from './ThreeViewport'
 import { convertFbxBufferToGlb } from '../lib/fbxConverter'
+import { CreatorStoreTab } from './CreatorStoreTab'
 import '../styles/assets-workspace.css'
 
 interface AssetsViewProps {
@@ -167,6 +168,7 @@ export function AssetsView({
   }
 
   const [assets, setAssets] = useState<ProjectAssetSummary[]>([])
+  const [workspaceMode, setWorkspaceMode] = useState<'forge' | 'store'>('forge')
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [detail, setDetail] = useState<ProjectAssetDetail | null>(null)
   const [modelBytes, setModelBytes] = useState<Uint8Array | null>(null)
@@ -1172,21 +1174,49 @@ export function AssetsView({
   const isGenerating = busy === 'generate' || busy === 'refine'
 
   return (
-    <div
-      className={`assets-workspace ${dragOver ? 'is-drag-over' : ''}`}
-      data-testid="assets-view"
-      onDragOver={(e) => {
-        e.preventDefault()
-        setDragOver(true)
-      }}
-      onDragLeave={() => setDragOver(false)}
-      onDrop={(e) => {
-        e.preventDefault()
-        setDragOver(false)
-        const file = e.dataTransfer.files?.[0]
-        if (file) void handleDroppedFile(file)
-      }}
-    >
+    <div className="assets-shell" data-testid="assets-view">
+      <div className="assets-mode-bar" role="tablist" aria-label="Assets workspace mode">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={workspaceMode === 'forge'}
+          data-testid="assets-mode-forge"
+          className={`assets-chip ${workspaceMode === 'forge' ? 'is-active' : ''}`}
+          onClick={() => setWorkspaceMode('forge')}
+        >
+          <Icon name="cube" size={13} />
+          Project 3D Forge
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={workspaceMode === 'store'}
+          data-testid="assets-mode-store"
+          className={`assets-chip ${workspaceMode === 'store' ? 'is-active' : ''}`}
+          onClick={() => setWorkspaceMode('store')}
+        >
+          <Icon name="shield" size={13} />
+          Creator Store
+        </button>
+      </div>
+
+      {workspaceMode === 'store' ? <CreatorStoreTab projectId={projectId} /> : null}
+
+      <div
+        className={`assets-workspace ${dragOver ? 'is-drag-over' : ''}`}
+        hidden={workspaceMode !== 'forge'}
+        onDragOver={(e) => {
+          e.preventDefault()
+          setDragOver(true)
+        }}
+        onDragLeave={() => setDragOver(false)}
+        onDrop={(e) => {
+          e.preventDefault()
+          setDragOver(false)
+          const file = e.dataTransfer.files?.[0]
+          if (file) void handleDroppedFile(file)
+        }}
+      >
       {/* ---------- Left Column: Generator & Library ---------- */}
       <aside className="assets-sidebar">
         <section className="assets-panel-section">
@@ -2780,6 +2810,7 @@ export function AssetsView({
       ) : null}
 
       {confirmDialog}
+      </div>
     </div>
   )
 }

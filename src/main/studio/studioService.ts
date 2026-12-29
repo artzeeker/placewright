@@ -1538,6 +1538,7 @@ export class StudioService {
       parentPath: string
       applyPreset: boolean
       preset: RobloxAssetPreset
+      assetType?: 'Model' | 'Audio'
     }
   ): Promise<StudioInsertAssetResult> {
     if (!/^\d+$/.test(options.numericAssetId)) {
@@ -1579,7 +1580,7 @@ export class StudioService {
         datamodel_type: 'Edit',
         assetId: options.numericAssetId,
         assetName: safeName,
-        assetType: 'Model',
+        assetType: options.assetType ?? 'Model',
         parentPath
       },
       30_000

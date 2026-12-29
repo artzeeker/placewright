@@ -64,6 +64,7 @@ import { AutoUpdateService } from './updater/autoUpdateService'
 import { McpService } from './mcp/mcpService'
 import { PlaybookService } from './playbook/playbookService'
 import { KitInstallerService } from './kits/kitInstallerService'
+import { CreatorStoreService } from './studio/creatorStoreService'
 
 interface Runtime {
   database: AppDatabase
@@ -258,6 +259,10 @@ function initializeRuntime(): Runtime {
     projectService,
     supervisor,
     appVersion: app.getVersion(),
+    logger
+  })
+  const creatorStoreService = new CreatorStoreService({
+    studioService,
     logger
   })
   const mcpService = new McpService({
@@ -499,6 +504,7 @@ function initializeRuntime(): Runtime {
     mcpService,
     playbookService,
     kitInstallerService,
+    creatorStoreService,
     supervisor,
     logger,
     defaultProbeCwd: userDataPath,

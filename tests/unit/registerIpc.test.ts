@@ -2275,5 +2275,64 @@ describe('registerIpcHandlers', () => {
       expect(ok.ok).toBe(true)
       expect(assetsService.visualCritique).toHaveBeenCalledTimes(1)
     })
+
+    it('validates and forwards creator-store:* IPC channels', async () => {
+      const creatorStoreService = {
+        search: vi.fn(async () => ({ items: [], page: 0, totalResults: 0, hasMore: false })),
+        inspectAsset: vi.fn(async () => ({
+          item: { assetId: '123' },
+          safety: { badge: 'no-scripts', summary: '', scriptCount: 0, inspectedSource: false, isVerifiedCreator: false, findings: [], note: null }
+        })),
+        insertIntoStudio: vi.fn(async () => ({
+          inserted: true,
+          studioId: 's1',
+          studioName: 'Place',
+          parentPath: 'game.Workspace',
+          robloxAssetId: 'rbxassetid://123',
+          presetApplied: false,
+          message: 'Inserted.'
+        }))
+      }
+      const customServices = createServices()
+      Object.assign(customServices, {
+        creatorStoreService: creatorStoreService as unknown as IpcServices['creatorStoreService']
+      })
+      electronMock.handlers.clear()
+      registerIpcHandlers(customServices as unknown as IpcServices)
+
+      expect(
+        (await invoke(IPC_CHANNELS.creatorStoreSearch, { query: 'tree', category: 'models' })).ok
+      ).toBe(true)
+      expect(
+        (await invoke(IPC_CHANNELS.creatorStoreSearch, { query: 'tree', category: 'invalid' })).ok
+      ).toBe(false)
+      expect((await invoke(IPC_CHANNELS.creatorStoreInspect, '123')).ok).toBe(true)
+      expect(
+        (
+          await invoke(IPC_CHANNELS.creatorStoreInsert, {
+            projectId: 'project-1',
+            studioId: 's1',
+            assetId: '123',
+            assetName: 'Tree',
+            category: 'models',
+            safetyBadge: 'no-scripts',
+            safetyAcknowledged: false
+          })
+        ).ok
+      ).toBe(true)
+      expect(
+        (
+          await invoke(IPC_CHANNELS.creatorStoreInsert, {
+            projectId: 'project-1',
+            studioId: 's1',
+            assetId: '123',
+            assetName: 'Tree',
+            category: 'models',
+            safetyBadge: 'bad-badge',
+            safetyAcknowledged: false
+          })
+        ).ok
+      ).toBe(false)
+    })
   })
 })

@@ -970,6 +970,86 @@ export interface GameKitInstallResult {
   rojoBuildMessage: string | null
 }
 
+export type CreatorStoreCategory = 'models' | 'audio' | 'vfx'
+
+export type ScriptSafetyBadge =
+  | 'no-scripts'
+  | 'scripts-verified'
+  | 'scripts-inspect'
+  | 'risky'
+
+export type ScriptSafetySeverity = 'info' | 'warning' | 'high'
+
+export interface ScriptSafetyFinding {
+  ruleId: string
+  title: string
+  severity: ScriptSafetySeverity
+  scriptPath: string
+  line: number
+  snippet: string
+  explanation: string
+}
+
+export interface ScriptSafetyReport {
+  badge: ScriptSafetyBadge
+  summary: string
+  scriptCount: number
+  inspectedSource: boolean
+  isVerifiedCreator: boolean
+  findings: ScriptSafetyFinding[]
+  note: string | null
+}
+
+export interface CreatorStoreItem {
+  assetId: string
+  name: string
+  description: string
+  category: CreatorStoreCategory
+  assetTypeId: number
+  creatorName: string
+  creatorId: string | null
+  isVerifiedCreator: boolean
+  isEndorsed: boolean
+  hasScripts: boolean
+  upVotes: number
+  downVotes: number
+  thumbnailDataUrl: string | null
+  previewBadge: ScriptSafetyBadge
+}
+
+export interface CreatorStoreSearchRequest {
+  query: string
+  category: CreatorStoreCategory
+  page?: number
+  limit?: number
+  verifiedOnly?: boolean
+}
+
+export interface CreatorStoreSearchResult {
+  items: CreatorStoreItem[]
+  page: number
+  totalResults: number
+  hasMore: boolean
+  rateLimited?: boolean
+  warning?: string | null
+}
+
+export interface CreatorStoreInspectResult {
+  item: CreatorStoreItem
+  safety: ScriptSafetyReport
+}
+
+export interface CreatorStoreInsertRequest {
+  projectId: string
+  studioId: string
+  assetId: string
+  assetName: string
+  category: CreatorStoreCategory
+  parentPath?: string
+  safetyAcknowledged: boolean
+  safetyBadge: ScriptSafetyBadge
+}
+
 export interface PlaybookChapterSummary {
   id: string
   title: string
@@ -2441,6 +2521,18 @@ export interface RoblueApi {
     ) => Promise<IpcResult<GameKitInstallPreview>>
     install: (request: GameKitInstallRequest) => Promise<IpcResult<GameKitInstallResult>>
   }
+  creatorStore: {
+    search: (
+      request: CreatorStoreSearchRequest
+    ) => Promise<IpcResult<CreatorStoreSearchResult>>
+    inspect: (
+      assetId: string,
+      knownItem?: CreatorStoreItem
+    ) => Promise<IpcResult<CreatorStoreInspectResult>>
+    insert: (
+      request: CreatorStoreInsertRequest
+    ) => Promise<IpcResult<StudioInsertAssetResult>>
+  }
   scaffold: {
     preflight: () => Promise<IpcResult<ScaffoldPreflight>>
     create: (request: ScaffoldCreateRequest) => Promise<IpcResult<ScaffoldCreateResult>>
@@ -2771,6 +2863,9 @@ export const IPC_CHANNELS = {
   kitsList: 'kits:list',
   kitsPreview: 'kits:preview',
   kitsInstall: 'kits:install',
+  creatorStoreSearch: 'creator-store:search',
+  creatorStoreInspect: 'creator-store:inspect',
+  creatorStoreInsert: 'creator-store:insert',
   scaffoldPreflight: 'scaffold:preflight',
   scaffoldCreate: 'scaffold:create',
   environmentStatus: 'environment:status',
