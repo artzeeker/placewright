@@ -73,6 +73,8 @@ import {
   type GameKitSummary,
   type CreatorStoreInspectResult,
   type CreatorStoreSearchResult,
+  type RoblueMcpServerStatus,
+  type RoblueMcpTokenResult,
   type GitCloneInput,
   type GitCloneResult,
   type GitBranchesResult,
@@ -609,6 +611,19 @@ const api: RoblueApi = {
       ),
     insert: (request) =>
       invoke<StudioInsertAssetResult>(IPC_CHANNELS.creatorStoreInsert, request)
+  },
+  roblueMcp: {
+    getStatus: () => invoke<RoblueMcpServerStatus>(IPC_CHANNELS.roblueMcpStatus),
+    setEnabled: (enabled) =>
+      invoke<RoblueMcpServerStatus>(IPC_CHANNELS.roblueMcpSetEnabled, enabled),
+    rotateToken: () =>
+      invoke<RoblueMcpTokenResult>(IPC_CHANNELS.roblueMcpRotateToken),
+    revokeToken: () =>
+      invoke<RoblueMcpServerStatus>(IPC_CHANNELS.roblueMcpRevokeToken),
+    revealToken: () =>
+      invoke<string | null>(IPC_CHANNELS.roblueMcpRevealToken),
+    dismissPlan: (planId) =>
+      invoke<RoblueMcpServerStatus>(IPC_CHANNELS.roblueMcpDismissPlan, planId)
   },
   scaffold: {
     preflight: () => invoke<ScaffoldPreflight>(IPC_CHANNELS.scaffoldPreflight),

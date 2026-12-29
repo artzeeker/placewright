@@ -78,6 +78,8 @@ import {
   type CreatorStoreItem,
   type CreatorStoreSearchRequest,
   type CreatorStoreSearchResult,
+  type RoblueMcpServerStatus,
+  type RoblueMcpTokenResult,
   type ScriptSafetyBadge,
   type FileNode,
   type FileSearchResult,
@@ -184,6 +186,7 @@ import type { McpService } from '../mcp/mcpService'
 import type { PlaybookService } from '../playbook/playbookService'
 import type { KitInstallerService } from '../kits/kitInstallerService'
 import type { CreatorStoreService } from '../studio/creatorStoreService'
+import type { RoblueMcpServer } from '../mcp/roblueMcpServer'
 import type { AssetsService } from '../assets/assetsService'
 import type { RobloxUploadService } from '../assets/robloxUploadService'
 import {
@@ -229,6 +232,7 @@ export interface IpcServices {
   playbookService?: PlaybookService
   kitInstallerService?: KitInstallerService
   creatorStoreService?: CreatorStoreService
+  roblueMcpServer?: RoblueMcpServer
   assetsService?: AssetsService
   robloxUploadService?: RobloxUploadService
   toolchainService?: ToolchainService
@@ -2462,6 +2466,79 @@ export function registerIpcHandlers(services: IpcServices): void {
         safetyBadge
       }
       return services.creatorStoreService.insertIntoStudio(request)
+    },
+    { mutating: true }
+  )
+
+  handle<RoblueMcpServerStatus>(
+    services,
+    IPC_CHANNELS.roblueMcpStatus,
+    () => {
+      if (!services.roblueMcpServer) {
+        throw new Error('Local Roblue MCP server is unavailable.')
+      }
+      return services.roblueMcpServer.getStatus()
+    }
+  )
+
+  handle<RoblueMcpServerStatus>(
+    services,
+    IPC_CHANNELS.roblueMcpSetEnabled,
+    async (enabled) => {
+      if (!services.roblueMcpServer) {
+        throw new Error('Local Roblue MCP server is unavailable.')
+      }
+      if (typeof enabled !== 'boolean') {
+        throw new Error('enabled must be a boolean.')
+      }
+      return services.roblueMcpServer.setEnabled(enabled)
+    },
+    { mutating: true }
+  )
+
+  handle<RoblueMcpTokenResult>(
+    services,
+    IPC_CHANNELS.roblueMcpRotateToken,
+    () => {
+      if (!services.roblueMcpServer) {
+        throw new Error('Local Roblue MCP server is unavailable.')
+      }
+      return services.roblueMcpServer.rotateToken()
+    },
+    { mutating: true }
+  )
+
+  handle<RoblueMcpServerStatus>(
+    services,
+    IPC_CHANNELS.roblueMcpRevokeToken,
+    () => {
+      if (!services.roblueMcpServer) {
+        throw new Error('Local Roblue MCP server is unavailable.')
+      }
+      return services.roblueMcpServer.revokeToken()
+    },
+    { mutating: true }
+  )
+
+  handle<string | null>(
+    services,
+    IPC_CHANNELS.roblueMcpRevealToken,
+    () => {
+      if (!services.roblueMcpServer) {
+        throw new Error('Local Roblue MCP server is unavailable.')
+      }
+      return services.roblueMcpServer.revealToken()
+    }
+  )
+
+  handle<RoblueMcpServerStatus>(
+    services,
+    IPC_CHANNELS.roblueMcpDismissPlan,
+    (planId) => {
+      if (!services.roblueMcpServer) {
+        throw new Error('Local Roblue MCP server is unavailable.')
+      }
+      return services.roblueMcpServer.dismissPlan(requireString(planId, 'Plan ID'))
     },
     { mutating: true }
   )

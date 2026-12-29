@@ -2375,5 +2375,41 @@ describe('registerIpcHandlers', () => {
           .ok
       ).toBe(false)
     })
+
+    it('validates and forwards roblue-mcp:* IPC channels', async () => {
+      const roblueMcpServer = {
+        getStatus: vi.fn(() => ({
+          enabled: false,
+          listening: false,
+          endpoint: null,
+          executablePath: 'Roblue.exe',
+          hasToken: false,
+          maskedTokenHint: null,
+          encryptionAvailable: true,
+          lastCall: null,
+          submittedPlans: [],
+          error: null
+        })),
+        setEnabled: vi.fn(async () => ({ enabled: true, listening: true })),
+        rotateToken: vi.fn(() => ({ token: 'rbl_test', status: { hasToken: true } })),
+        revokeToken: vi.fn(() => ({ hasToken: false })),
+        revealToken: vi.fn(() => 'rbl_test'),
+        dismissPlan: vi.fn(() => ({ submittedPlans: [] }))
+      }
+      const customServices = createServices()
+      Object.assign(customServices, {
+        roblueMcpServer: roblueMcpServer as unknown as IpcServices['roblueMcpServer']
+      })
+      electronMock.handlers.clear()
+      registerIpcHandlers(customServices as unknown as IpcServices)
+
+      expect((await invoke(IPC_CHANNELS.roblueMcpStatus)).ok).toBe(true)
+      expect((await invoke(IPC_CHANNELS.roblueMcpSetEnabled, true)).ok).toBe(true)
+      expect((await invoke(IPC_CHANNELS.roblueMcpSetEnabled, 'bad')).ok).toBe(false)
+      expect((await invoke(IPC_CHANNELS.roblueMcpRotateToken)).ok).toBe(true)
+      expect((await invoke(IPC_CHANNELS.roblueMcpRevokeToken)).ok).toBe(true)
+      expect((await invoke(IPC_CHANNELS.roblueMcpRevealToken)).ok).toBe(true)
+      expect((await invoke(IPC_CHANNELS.roblueMcpDismissPlan, 'plan-1')).ok).toBe(true)
+    })
   })
 })

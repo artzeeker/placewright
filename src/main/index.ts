@@ -62,6 +62,8 @@ import { AiCommitService } from './git/aiCommitService'
 import { SceneSyncService } from './studio/sceneSyncService'
 import { AutoUpdateService } from './updater/autoUpdateService'
 import { McpService } from './mcp/mcpService'
+import { RoblueMcpServer } from './mcp/roblueMcpServer'
+import { runRoblueMcpBridgeCli } from './mcp/roblueMcpBridge'
 import { PlaybookService } from './playbook/playbookService'
 import { KitInstallerService } from './kits/kitInstallerService'
 import { CreatorStoreService } from './studio/creatorStoreService'
@@ -78,6 +80,7 @@ interface Runtime {
   sceneSyncService: SceneSyncService
   autoUpdateService: AutoUpdateService
   assetsService: AssetsService
+  roblueMcpServer: RoblueMcpServer
   fileWatcher: ProjectFileWatcher
   userDataPath: string
   databasePath: string
@@ -462,6 +465,25 @@ function initializeRuntime(): Runtime {
     }
   })
 
+  const roblueMcpServer = new RoblueMcpServer({
+    userDataPath,
+    executablePath: process.execPath,
+    secretVault,
+    settingsService,
+    projectService,
+    environmentService: projectEnvironmentService,
+    studioService,
+    assetsService,
+    logger
+  })
+  if (settingsService.getRoblueMcpEnabled()) {
+    void roblueMcpServer.start().catch((error: unknown) => {
+      logger.warn('Failed to start local Roblue MCP server', {
+        error: error instanceof Error ? error.message : String(error)
+      })
+    })
+  }
+
   const autoUpdateService = new AutoUpdateService({
     currentVersion: app.getVersion(),
     isPackaged: app.isPackaged,
@@ -506,6 +528,7 @@ function initializeRuntime(): Runtime {
     playbookService,
     kitInstallerService,
     creatorStoreService,
+    roblueMcpServer,
     supervisor,
     logger,
     defaultProbeCwd: userDataPath,
@@ -557,6 +580,7 @@ function initializeRuntime(): Runtime {
     sceneSyncService,
     autoUpdateService,
     assetsService,
+    roblueMcpServer,
     fileWatcher,
     userDataPath,
     databasePath,
@@ -697,10 +721,19 @@ function createWindow(): void {
   }
 }
 
+const isMcpBridgeMode = process.argv.slice(1).includes('mcp')
 const allowMultipleInstances = process.env.ROBLUE_ALLOW_MULTIPLE_INSTANCES === '1'
-const hasSingleInstanceLock = allowMultipleInstances || app.requestSingleInstanceLock()
+const hasSingleInstanceLock =
+  !isMcpBridgeMode && (allowMultipleInstances || app.requestSingleInstanceLock())
 
-if (!hasSingleInstanceLock) {
+if (isMcpBridgeMode) {
+  void runRoblueMcpBridgeCli({
+    userDataPath: app.getPath('userData'),
+    version: app.getVersion()
+  }).finally(() => {
+    app.exit(0)
+  })
+} else if (!hasSingleInstanceLock) {
   app.quit()
 } else {
   app.on('second-instance', () => {
@@ -814,6 +847,12 @@ function cleanupRuntime(): Promise<void> {
       await current.assetsService.shutdown()
     } catch (error) {
       current.logger.error('Failed to stop assets service', error)
+    }
+
+    try {
+      await current.roblueMcpServer.stop()
+    } catch (error) {
+      current.logger.error('Failed to stop local MCP server', error)
     }
 
     try {

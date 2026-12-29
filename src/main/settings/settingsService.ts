@@ -51,7 +51,8 @@ export const SETTING_KEYS = {
   githubOAuthClientId: 'github.oauthClientId',
   directApiProvider: 'directApi.provider',
   directApiBaseUrl: 'directApi.baseUrl',
-  directApiCustomModel: 'directApi.customModel'
+  directApiCustomModel: 'directApi.customModel',
+  roblueMcpEnabled: 'mcp.roblueServer.enabled'
 } as const
 
 function overrideKey(agentId: AgentId): string {
@@ -736,5 +737,14 @@ export class SettingsService {
       effort = defaultEffort || null
     }
     return { agentId, modelId, effort }
+  }
+
+  getRoblueMcpEnabled(): boolean {
+    return this.repository.get(SETTING_KEYS.roblueMcpEnabled) === 'true'
+  }
+
+  setRoblueMcpEnabled(enabled: boolean): boolean {
+    this.repository.set(SETTING_KEYS.roblueMcpEnabled, enabled ? 'true' : 'false')
+    return enabled
   }
 }

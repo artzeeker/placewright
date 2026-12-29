@@ -970,6 +970,40 @@ export interface GameKitInstallResult {
   rojoBuildMessage: string | null
 }
 
+export interface RoblueMcpLastCall {
+  toolName: string
+  timestamp: string
+  ok: boolean
+  errorCode: string | null
+}
+
+export interface RoblueMcpBuildPlan {
+  id: string
+  projectId: string | null
+  title: string
+  summary: string
+  steps: string[]
+  createdAt: string
+}
+
+export interface RoblueMcpServerStatus {
+  enabled: boolean
+  listening: boolean
+  endpoint: string | null
+  executablePath: string
+  hasToken: boolean
+  maskedTokenHint: string | null
+  encryptionAvailable: boolean
+  lastCall: RoblueMcpLastCall | null
+  submittedPlans: RoblueMcpBuildPlan[]
+  error: string | null
+}
+
+export interface RoblueMcpTokenResult {
+  token: string
+  status: RoblueMcpServerStatus
+}
+
 export type CreatorStoreCategory = 'models' | 'audio' | 'vfx'
 
 export type ScriptSafetyBadge =
@@ -2583,6 +2617,14 @@ export interface RoblueApi {
       request: CreatorStoreInsertRequest
     ) => Promise<IpcResult<StudioInsertAssetResult>>
   }
+  roblueMcp: {
+    getStatus: () => Promise<IpcResult<RoblueMcpServerStatus>>
+    setEnabled: (enabled: boolean) => Promise<IpcResult<RoblueMcpServerStatus>>
+    rotateToken: () => Promise<IpcResult<RoblueMcpTokenResult>>
+    revokeToken: () => Promise<IpcResult<RoblueMcpServerStatus>>
+    revealToken: () => Promise<IpcResult<string | null>>
+    dismissPlan: (planId: string) => Promise<IpcResult<RoblueMcpServerStatus>>
+  }
   scaffold: {
     preflight: () => Promise<IpcResult<ScaffoldPreflight>>
     create: (request: ScaffoldCreateRequest) => Promise<IpcResult<ScaffoldCreateResult>>
@@ -2921,6 +2963,12 @@ export const IPC_CHANNELS = {
   creatorStoreSearch: 'creator-store:search',
   creatorStoreInspect: 'creator-store:inspect',
   creatorStoreInsert: 'creator-store:insert',
+  roblueMcpStatus: 'roblue-mcp:status',
+  roblueMcpSetEnabled: 'roblue-mcp:set-enabled',
+  roblueMcpRotateToken: 'roblue-mcp:rotate-token',
+  roblueMcpRevokeToken: 'roblue-mcp:revoke-token',
+  roblueMcpRevealToken: 'roblue-mcp:reveal-token',
+  roblueMcpDismissPlan: 'roblue-mcp:dismiss-plan',
   scaffoldPreflight: 'scaffold:preflight',
   scaffoldCreate: 'scaffold:create',
   environmentStatus: 'environment:status',

@@ -12,6 +12,7 @@ import {
 import { useConfirmDialog } from './ConfirmDialog'
 import { Icon } from './Icon'
 import { InfoTip } from './InfoTip'
+import { LocalMcpServerCard } from './LocalMcpServerCard'
 import { StatusPill, type Tone } from './StatusPill'
 
 interface McpServersSectionProps {
@@ -916,6 +917,7 @@ export function McpServersSection({
       ) : null}
 
       {dialog}
+      <LocalMcpServerCard />
     </section>
   )
 }
