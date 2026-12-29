@@ -22,7 +22,6 @@ This roadmap captures high-value features inspired by the `rolab.gg` comparison,
 | 07 | Roblox Know-how Auditor (Security, DataStore, Leaks & Mobile UI) | P2 | [07-roblox-knowhow-auditor.md](./07-roblox-knowhow-auditor.md) | [#8](https://github.com/artzeeker/roblue/issues/8) | `roblox-auditor` | Optional reuse of #2 (`01`) |
 | 08 | Local Roblox Market & Trend Explorer | P2 | [08-roblox-market-explorer.md](./08-roblox-market-explorer.md) | [#9](https://github.com/artzeeker/roblue/issues/9) | `market-explorer` | None |
 | 09 | Thumbnail & Icon Competitor Grid Tester | P2 | [09-thumbnail-icon-tester.md](./09-thumbnail-icon-tester.md) | [#10](https://github.com/artzeeker/roblue/issues/10) | `thumbnail-tester` | Optional reuse of #9 (`08`) |
-| 10 | Light / Dark Theme Switcher in Settings | P3 | [10-light-theme-toggle.md](./10-light-theme-toggle.md) | [#11](https://github.com/artzeeker/roblue/issues/11) | `light-theme-toggle` | None |
 | 11 | 9:16 Promo Video Studio with Managed `ffmpeg` | P3 | [11-promo-video-studio.md](./11-promo-video-studio.md) | [#12](https://github.com/artzeeker/roblue/issues/12) | `promo-video-studio` | None |
 | 12 | Opt-in LAN Phone Companion via QR Code | P3 | [12-lan-phone-companion.md](./12-lan-phone-companion.md) | [#13](https://github.com/artzeeker/roblue/issues/13) | `lan-phone-companion` | None |
 
@@ -30,8 +29,7 @@ This roadmap captures high-value features inspired by the `rolab.gg` comparison,
 
 Each wave groups features with minimal file overlap. Note that `src/shared/contracts.ts`, `src/main/ipc/registerIpc.ts`, and `src/preload/index.ts` are touched by multiple specs; keep edits in those files strictly additive and localized to each feature's section to make merges trivial.
 
-- **Wave 1 (Core value + quick win, safe in parallel):**
-  - `10` — [Light / Dark Theme Switcher](./10-light-theme-toggle.md) ([#11](https://github.com/artzeeker/roblue/issues/11)) — isolated UI/theme wiring (quick win)
+- **Wave 1 (Core value, safe in parallel):**
   - `01` — [Playbook & Roles](./01-playbook-and-roles.md) ([#2](https://github.com/artzeeker/roblue/issues/2)) — chat & guidance
   - `02` — [Luau Game Kits](./02-luau-game-kits.md) ([#3](https://github.com/artzeeker/roblue/issues/3)) — scaffold & kit registry
   - `03` — [3D Forge: Visual QA, `.rbxmx`, Rig](./03-3d-forge-visual-qa-rbxmx-rig.md) ([#4](https://github.com/artzeeker/roblue/issues/4)) — 3D Asset Forge
@@ -76,3 +74,7 @@ Limit concurrent workers per wave to avoid excessive rebase churn across `src/sh
 
 1. When a feature PR merges into `main`, close its linked GitHub Issue (`Closes #<N>` in the PR description).
 2. Remove the completed spec file (`docs/roadmap/<NN>-<slug>.md`) in the same PR or a small cleanup commit so `docs/` stays focused on living documentation (like `docs/DESIGN-SYSTEM.md`).
+
+## Completed
+
+- `10` — Light / Dark Theme Switcher in Settings ([#11](https://github.com/artzeeker/roblue/issues/11))

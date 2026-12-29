@@ -10,9 +10,8 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
 import type { RobloxCollisionFidelity } from '@shared/contracts'
-import { DEFAULT_THEME_MODE, ROBLUE_THEME_TOKENS } from '@shared/themeTokens'
-
-const VIEWPORT_TOKENS = ROBLUE_THEME_TOKENS[DEFAULT_THEME_MODE].viewport
+import { ROBLUE_THEME_TOKENS, type ThemeMode } from '@shared/themeTokens'
+import { getDocumentThemeMode, useResolvedThemeMode } from '../lib/theme'
 
 export type ViewportMode = 'shaded' | 'wireframe' | 'clay' | 'normals' | 'uv'
 export type ViewportLighting = 'studio' | 'daylight' | 'sunset' | 'dark'
@@ -38,7 +37,8 @@ interface ThreeViewportProps {
 
 const STUD_METERS = 0.28
 
-function createUvCheckerTexture(): THREE.CanvasTexture {
+function createUvCheckerTexture(themeMode: ThemeMode): THREE.CanvasTexture {
+  const viewportTokens = ROBLUE_THEME_TOKENS[themeMode].viewport
   const size = 256
   const canvas = document.createElement('canvas')
   canvas.width = size
@@ -50,11 +50,11 @@ function createUvCheckerTexture(): THREE.CanvasTexture {
     for (let y = 0; y < cells; y += 1) {
       for (let x = 0; x < cells; x += 1) {
         const even = (x + y) % 2 === 0
-        ctx.fillStyle = even ? VIEWPORT_TOKENS.uvCheckerLight : VIEWPORT_TOKENS.uvCheckerDark
+        ctx.fillStyle = even ? viewportTokens.uvCheckerLight : viewportTokens.uvCheckerDark
         ctx.fillRect(x * step, y * step, step, step)
       }
     }
-    ctx.strokeStyle = VIEWPORT_TOKENS.uvCheckerBorder
+    ctx.strokeStyle = viewportTokens.uvCheckerBorder
     ctx.lineWidth = 4
     ctx.strokeRect(2, 2, size - 4, size - 4)
   }
@@ -145,6 +145,9 @@ export const ThreeViewport = forwardRef<ThreeViewportHandle, ThreeViewportProps>
     ref
   ): React.JSX.Element {
     const containerRef = useRef<HTMLDivElement>(null)
+    const resolvedTheme = useResolvedThemeMode()
+    const resolvedThemeRef = useRef<ThemeMode>(resolvedTheme)
+    resolvedThemeRef.current = resolvedTheme
     const [contextLost, setContextLost] = useState(false)
     const [webglUnavailable, setWebglUnavailable] = useState(false)
     const [loadError, setLoadError] = useState<string | null>(null)
@@ -222,7 +225,7 @@ export const ThreeViewport = forwardRef<ThreeViewportHandle, ThreeViewportProps>
           off.height = h
           const ctx = off.getContext('2d')
           if (!ctx) return null
-          ctx.fillStyle = VIEWPORT_TOKENS.thumbnailBg
+          ctx.fillStyle = ROBLUE_THEME_TOKENS[resolvedThemeRef.current].viewport.thumbnailBg
           ctx.fillRect(0, 0, w, h)
           const scale = Math.max(w / src.width, h / src.height)
           const sw = w / scale
@@ -272,8 +275,10 @@ export const ThreeViewport = forwardRef<ThreeViewportHandle, ThreeViewportProps>
       renderer.domElement.addEventListener('webglcontextlost', onLost)
       renderer.domElement.addEventListener('webglcontextrestored', onRestored)
 
+      const initialTheme = getDocumentThemeMode()
+      const initialTokens = ROBLUE_THEME_TOKENS[initialTheme].viewport
       const scene = new THREE.Scene()
-      scene.background = new THREE.Color(VIEWPORT_TOKENS.studioBg)
+      scene.background = new THREE.Color(initialTokens.studioBg)
 
       const pmrem = new THREE.PMREMGenerator(renderer)
       const envTarget = pmrem.fromScene(new RoomEnvironment(), 0.04)
@@ -333,7 +338,7 @@ export const ThreeViewport = forwardRef<ThreeViewportHandle, ThreeViewportProps>
       const wireframeGroup = new THREE.Group()
       scene.add(wireframeGroup)
 
-      const uvChecker = createUvCheckerTexture()
+      const uvChecker = createUvCheckerTexture(initialTheme)
       const clayMat = new THREE.MeshStandardMaterial({
         color: 0xc8ccd4,
         roughness: 0.78,
@@ -438,8 +443,9 @@ export const ThreeViewport = forwardRef<ThreeViewportHandle, ThreeViewportProps>
     useEffect(() => {
       const s = stateRef.current
       if (!s) return
+      const vt = ROBLUE_THEME_TOKENS[resolvedTheme].viewport
       if (lighting === 'daylight') {
-        s.scene.background = new THREE.Color(VIEWPORT_TOKENS.daylightBg)
+        s.scene.background = new THREE.Color(vt.daylightBg)
         s.hemiLight.color.set(0xffffff)
         s.hemiLight.groundColor.set(0x525a66)
         s.hemiLight.intensity = 1.25
@@ -450,7 +456,7 @@ export const ThreeViewport = forwardRef<ThreeViewportHandle, ThreeViewportProps>
         s.rimLight.intensity = 0.7
         s.renderer.toneMappingExposure = 1.15
       } else if (lighting === 'sunset') {
-        s.scene.background = new THREE.Color(VIEWPORT_TOKENS.sunsetBg)
+        s.scene.background = new THREE.Color(vt.sunsetBg)
         s.hemiLight.color.set(0xf5c39c)
         s.hemiLight.groundColor.set(0x282130)
         s.hemiLight.intensity = 0.85
@@ -461,18 +467,18 @@ export const ThreeViewport = forwardRef<ThreeViewportHandle, ThreeViewportProps>
         s.rimLight.intensity = 1.1
         s.renderer.toneMappingExposure = 1.1
       } else if (lighting === 'dark') {
-        s.scene.background = new THREE.Color(VIEWPORT_TOKENS.darkBg)
+        s.scene.background = new THREE.Color(vt.darkBg)
         s.hemiLight.color.set(0x9cb0cc)
         s.hemiLight.groundColor.set(0x111318)
         s.hemiLight.intensity = 0.45
         s.keyLight.color.set(0xf0f4ff)
         s.keyLight.intensity = 1.65
         s.keyLight.position.set(4, 5, 4)
-        s.rimLight.color.set(VIEWPORT_TOKENS.rimDarkHex)
+        s.rimLight.color.set(vt.rimDarkHex)
         s.rimLight.intensity = 1.4
         s.renderer.toneMappingExposure = 1.0
       } else {
-        s.scene.background = new THREE.Color(VIEWPORT_TOKENS.studioBg)
+        s.scene.background = new THREE.Color(vt.studioBg)
         s.hemiLight.color.set(0xdce6f5)
         s.hemiLight.groundColor.set(0x262930)
         s.hemiLight.intensity = 0.9
@@ -483,7 +489,29 @@ export const ThreeViewport = forwardRef<ThreeViewportHandle, ThreeViewportProps>
         s.rimLight.intensity = 0.75
         s.renderer.toneMappingExposure = 1.08
       }
-    }, [lighting])
+    }, [lighting, resolvedTheme])
+
+    // Sync wireframe, bounds helper, and UV checker colors on theme switch
+    useEffect(() => {
+      const s = stateRef.current
+      if (!s) return
+      const vt = ROBLUE_THEME_TOKENS[resolvedTheme].viewport
+      s.wireframeGroup.traverse((child) => {
+        if (child instanceof THREE.LineSegments && child.material instanceof THREE.LineBasicMaterial) {
+          child.material.color.setHex(vt.wireframeHex)
+        }
+      })
+      s.boundsGroup.traverse((child) => {
+        if (child instanceof THREE.Box3Helper && child.material instanceof THREE.LineBasicMaterial) {
+          child.material.color.setHex(vt.boundsHex)
+        }
+      })
+      const nextUv = createUvCheckerTexture(resolvedTheme)
+      s.uvChecker.dispose()
+      s.uvChecker = nextUv
+      s.uvMat.map = nextUv
+      s.uvMat.needsUpdate = true
+    }, [resolvedTheme])
 
     // Helper to apply view mode materials & wireframe overlay
     const applyMode = (nextMode: ViewportMode): void => {
@@ -519,12 +547,13 @@ export const ThreeViewport = forwardRef<ThreeViewportHandle, ThreeViewportProps>
       const center = new THREE.Vector3()
       s.modelBox.getSize(size)
       s.modelBox.getCenter(center)
+      const vt = ROBLUE_THEME_TOKENS[resolvedTheme].viewport
       const color =
         collisionFidelity === 'Box'
-          ? VIEWPORT_TOKENS.collisionBoxHex
+          ? vt.collisionBoxHex
           : collisionFidelity === 'Hull'
-            ? VIEWPORT_TOKENS.collisionHullHex
-            : VIEWPORT_TOKENS.collisionDefaultHex
+            ? vt.collisionHullHex
+            : vt.collisionDefaultHex
       const boxGeo = new THREE.BoxGeometry(
         Math.max(0.02, size.x),
         Math.max(0.02, size.y),
@@ -538,7 +567,7 @@ export const ThreeViewport = forwardRef<ThreeViewportHandle, ThreeViewportProps>
       boxGeo.dispose()
       s.collisionGroup.add(edges)
       s.collisionGroup.visible = showCollision
-    }, [collisionFidelity, showCollision, glbBytes])
+    }, [collisionFidelity, showCollision, glbBytes, resolvedTheme])
 
     // Parse and display GLB binary payload
     useEffect(() => {
@@ -578,8 +607,9 @@ export const ThreeViewport = forwardRef<ThreeViewportHandle, ThreeViewportProps>
           st.modelRoot.add(gltf.scene)
 
           gltf.scene.updateMatrixWorld(true)
+          const vt = ROBLUE_THEME_TOKENS[resolvedThemeRef.current].viewport
           const wireMat = new THREE.LineBasicMaterial({
-            color: VIEWPORT_TOKENS.wireframeHex,
+            color: vt.wireframeHex,
             transparent: true,
             opacity: 0.48
           })
@@ -601,7 +631,7 @@ export const ThreeViewport = forwardRef<ThreeViewportHandle, ThreeViewportProps>
           if (!st.modelBox.isEmpty()) {
             const boxHelper = new THREE.Box3Helper(
               st.modelBox,
-              new THREE.Color(VIEWPORT_TOKENS.boundsHex)
+              new THREE.Color(vt.boundsHex)
             )
             st.boundsGroup.add(boxHelper)
             const size = new THREE.Vector3()

@@ -1593,7 +1593,7 @@
 
 .chat-view .chat-sessions__filter:focus-within {
   border-color: var(--border-strong);
-  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.04);
+  box-shadow: 0 0 0 2px var(--surface-subtle-2);
 }
 
 .chat-view .chat-sessions__filter svg {

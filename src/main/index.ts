@@ -5,6 +5,7 @@ import {
   BrowserWindow,
   dialog,
   Menu,
+  nativeTheme,
   Notification,
   session,
   shell
@@ -20,7 +21,12 @@ import {
   type DirectApiProviderId,
   type FileChangedEvent
 } from '@shared/contracts'
-import { DEFAULT_THEME_MODE, ROBLUE_THEME_TOKENS } from '@shared/themeTokens'
+import {
+  DEFAULT_THEME_PREFERENCE,
+  ROBLUE_THEME_TOKENS,
+  resolveThemeMode,
+  type ThemePreference
+} from '@shared/themeTokens'
 import { AppDatabase } from './database/database'
 import { ProjectRepository } from './database/projectRepository'
 import { SettingsRepository } from './database/settingsRepository'
@@ -61,6 +67,7 @@ interface Runtime {
   database: AppDatabase
   logger: Logger
   supervisor: ProcessSupervisor
+  settingsService: SettingsService
   chatService: ChatService
   studioService: StudioService
   gitService: GitService
@@ -501,6 +508,9 @@ function initializeRuntime(): Runtime {
     setUnsavedChanges: (dirty) => {
       hasUnsavedChanges = dirty
     },
+    onThemePreferenceChanged: (preference) => {
+      applyWindowTheme(mainWindow, preference)
+    },
     isShuttingDown: () => shuttingDown || cleanupStarted
   })
 
@@ -516,6 +526,7 @@ function initializeRuntime(): Runtime {
     database,
     logger,
     supervisor,
+    settingsService,
     chatService,
     studioService,
     gitService,
@@ -531,9 +542,48 @@ function initializeRuntime(): Runtime {
   }
 }
 
+function applyWindowTheme(
+  window: BrowserWindow | null,
+  preference: ThemePreference
+): void {
+  if (nativeTheme.themeSource !== preference) {
+    nativeTheme.themeSource = preference
+  }
+  const mode = resolveThemeMode(preference, nativeTheme.shouldUseDarkColors)
+  const windowTheme = ROBLUE_THEME_TOKENS[mode].window
+  if (!window || window.isDestroyed()) {
+    return
+  }
+  try {
+    window.setBackgroundColor(windowTheme.background)
+  } catch {
+    // Platform or window teardown may reject background updates.
+  }
+  if (process.platform === 'win32') {
+    try {
+      window.setTitleBarOverlay({
+        color: windowTheme.titleBarOverlayColor,
+        symbolColor: windowTheme.titleBarSymbolColor,
+        height: windowTheme.titleBarHeight
+      })
+    } catch {
+      // Older or headless environments may not support titleBarOverlay updates.
+    }
+  }
+}
+
 function createWindow(): void {
   const iconPath = resolveAppIconPath()
-  const windowTheme = ROBLUE_THEME_TOKENS[DEFAULT_THEME_MODE].window
+  const initialPreference =
+    runtime?.settingsService.getThemeMode() ?? DEFAULT_THEME_PREFERENCE
+  if (nativeTheme.themeSource !== initialPreference) {
+    nativeTheme.themeSource = initialPreference
+  }
+  const initialMode = resolveThemeMode(
+    initialPreference,
+    nativeTheme.shouldUseDarkColors
+  )
+  const windowTheme = ROBLUE_THEME_TOKENS[initialMode].window
   const window = new BrowserWindow({
     width: 1240,
     height: 820,
@@ -676,6 +726,16 @@ if (!hasSingleInstanceLock) {
 
     runtime = initializeRuntime()
     createWindow()
+    nativeTheme.on('updated', () => {
+      if (
+        runtime &&
+        runtime.settingsService.getThemeMode() === 'system' &&
+        mainWindow &&
+        !mainWindow.isDestroyed()
+      ) {
+        applyWindowTheme(mainWindow, 'system')
+      }
+    })
     void runtime.autoUpdateService.start()
 
     app.on('activate', () => {

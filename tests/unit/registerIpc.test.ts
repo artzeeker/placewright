@@ -150,6 +150,7 @@ function createServices() {
     uiDensity: 'comfortable',
     editorFontSize: 13,
     startupView: 'projects',
+    themeMode: 'dark',
     customAgents: [],
     defaultModelByAgent: {},
     defaultEffortByAgent: {},
@@ -195,7 +196,8 @@ function createServices() {
       setActiveAgentId: vi.fn(),
       setActiveProjectId: vi.fn(),
       setDesktopNotifications: vi.fn(),
-      setAutoCheckUpdates: vi.fn()
+      setAutoCheckUpdates: vi.fn(),
+      setAppPreferences: vi.fn()
     },
     agentService: {
       detect: vi.fn(),
@@ -322,6 +324,7 @@ function createServices() {
       setAutoCheckEnabled: vi.fn()
     },
     setUnsavedChanges: vi.fn(),
+    onThemePreferenceChanged: vi.fn(),
     isShuttingDown: vi.fn(() => false)
   }
 
@@ -967,6 +970,7 @@ describe('registerIpcHandlers', () => {
         uiDensity: 'comfortable',
         editorFontSize: 13,
         startupView: 'projects',
+        themeMode: 'dark',
         customAgents: [],
         defaultModelByAgent: {},
         defaultEffortByAgent: {},
@@ -996,6 +1000,51 @@ describe('registerIpcHandlers', () => {
       )
     })
 
+    it('validates and forwards themeMode in settings:set-app-preferences', async () => {
+      const updated: Settings = {
+        activeAgentId: AGENT_IDS.deepseekHarness,
+        agentOverridePaths: {
+          [AGENT_IDS.deepseekHarness]: '',
+          [AGENT_IDS.omp]: ''
+        },
+        activeProjectId: '',
+        desktopNotifications: true,
+        autoCheckUpdates: true,
+        defaultPermissionMode: 'ask',
+        uiDensity: 'comfortable',
+        editorFontSize: 13,
+        startupView: 'projects',
+        themeMode: 'light',
+        customAgents: [],
+        defaultModelByAgent: {},
+        defaultEffortByAgent: {},
+        defaultPermissionByAgent: {},
+        featureAgents: {
+          chat: { agentId: null, modelId: null },
+          assets: { agentId: null, modelId: null },
+          git: { agentId: null, modelId: null }
+        }
+      }
+      services.settingsService.setAppPreferences.mockReturnValue(updated)
+
+      const rejected = await invoke(IPC_CHANNELS.settingsSetAppPreferences, {
+        themeMode: 'sepia'
+      })
+      expect(rejected.ok).toBe(false)
+      expect(services.settingsService.setAppPreferences).not.toHaveBeenCalled()
+      expect(services.onThemePreferenceChanged).not.toHaveBeenCalled()
+
+      const result = await invoke<Settings>(
+        IPC_CHANNELS.settingsSetAppPreferences,
+        { themeMode: 'light' }
+      )
+      expect(result).toEqual({ ok: true, value: updated })
+      expect(services.settingsService.setAppPreferences).toHaveBeenCalledWith({
+        themeMode: 'light'
+      })
+      expect(services.onThemePreferenceChanged).toHaveBeenCalledWith('light')
+    })
+
     it('validates and forwards settings:set-auto-check-updates and updater IPC channels', async () => {
       const updated: Settings = {
         activeAgentId: AGENT_IDS.deepseekHarness,
@@ -1010,6 +1059,7 @@ describe('registerIpcHandlers', () => {
         uiDensity: 'comfortable',
         editorFontSize: 13,
         startupView: 'projects',
+        themeMode: 'dark',
         customAgents: [],
         defaultModelByAgent: {},
         defaultEffortByAgent: {},
@@ -1725,6 +1775,7 @@ describe('registerIpcHandlers', () => {
         uiDensity: 'comfortable',
         editorFontSize: 13,
         startupView: 'projects',
+        themeMode: 'dark',
         customAgents: [],
         defaultModelByAgent: {},
         defaultEffortByAgent: {},

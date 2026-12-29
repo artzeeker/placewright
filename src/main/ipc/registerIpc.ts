@@ -14,6 +14,7 @@ import {
   isRobloxAssetProfile,
   isSetupInstallableToolId,
   isSetupRokitToolId,
+  isThemePreference,
   type AcpProbeResult,
   type AddCustomAgentInput,
   type AgentFeature,
@@ -119,6 +120,7 @@ import {
   type StudioScreenshotResult,
   type StyLuaFormatResult,
   type TextFileContent,
+  type ThemePreference,
   type ChangesPart,
   type ChatSessionDetail,
   type ChatSessionSummary,
@@ -202,6 +204,7 @@ export interface IpcServices {
   toolchainService?: ToolchainService
   fileWatcher?: ProjectFileWatcher
   setUnsavedChanges?: (dirty: boolean) => void
+  onThemePreferenceChanged?: (preference: ThemePreference) => void
   isShuttingDown?: () => boolean
 }
 
@@ -736,7 +739,17 @@ export function registerIpcHandlers(services: IpcServices): void {
       if (record.startupView !== undefined) {
         update.startupView = record.startupView as AppPreferencesUpdate['startupView']
       }
-      return services.settingsService.setAppPreferences(update)
+      if (record.themeMode !== undefined) {
+        if (!isThemePreference(record.themeMode)) {
+          throw new Error('Invalid theme mode.')
+        }
+        update.themeMode = record.themeMode
+      }
+      const saved = services.settingsService.setAppPreferences(update)
+      if (update.themeMode !== undefined) {
+        services.onThemePreferenceChanged?.(saved.themeMode)
+      }
+      return saved
     },
     { mutating: true }
   )

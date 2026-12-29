@@ -4,6 +4,28 @@ export type ThemeMode = (typeof THEME_MODES)[number]
 
 export const DEFAULT_THEME_MODE: ThemeMode = 'dark'
 
+export const THEME_PREFERENCES = ['dark', 'light', 'system'] as const
+
+export type ThemePreference = (typeof THEME_PREFERENCES)[number]
+
+export const DEFAULT_THEME_PREFERENCE: ThemePreference = DEFAULT_THEME_MODE
+
+export function isThemePreference(value: unknown): value is ThemePreference {
+  return (
+    typeof value === 'string' &&
+    (THEME_PREFERENCES as readonly string[]).includes(value)
+  )
+}
+
+export function resolveThemeMode(
+  preference: ThemePreference,
+  systemPrefersDark: boolean
+): ThemeMode {
+  if (preference === 'dark') return 'dark'
+  if (preference === 'light') return 'light'
+  return systemPrefersDark ? 'dark' : 'light'
+}
+
 export interface MonacoTokenRule {
   token: string
   foreground: string

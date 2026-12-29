@@ -44,6 +44,7 @@ import {
   type StudioProjectCache
 } from './lib/studioCache'
 import { refreshEnvironment } from './lib/environment'
+import { applyDocumentTheme } from './lib/theme'
 
 // WorkspaceView pulls in Monaco (~7 MB), so load it lazily.
 const WorkspaceView = lazy(() =>
@@ -763,6 +764,24 @@ export default function App() {
       setError(toMessage(caught))
     }
   }
+
+  useEffect(() => {
+    const preference = settings?.themeMode ?? 'dark'
+    applyDocumentTheme(preference)
+    if (preference !== 'system' || typeof window.matchMedia !== 'function') {
+      return
+    }
+    const media = window.matchMedia('(prefers-color-scheme: dark)')
+    const handleChange = (): void => {
+      applyDocumentTheme('system')
+    }
+    if (typeof media.addEventListener === 'function') {
+      media.addEventListener('change', handleChange)
+      return () => media.removeEventListener('change', handleChange)
+    }
+    media.addListener(handleChange)
+    return () => media.removeListener(handleChange)
+  }, [settings?.themeMode])
 
   useEffect(() => {
     const density = settings?.uiDensity ?? 'comfortable'

@@ -1,6 +1,8 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react'
 import type { SeleneDiagnostic } from '@shared/contracts'
+import { ROBLUE_THEME_TOKENS } from '@shared/themeTokens'
 import { monaco } from '../lib/monaco'
+import { getDocumentThemeMode, useResolvedThemeMode } from '../lib/theme'
 
 export interface MonacoCodeEditorHandle {
   /** Read the current full document text. Called on save/tab switch, never per keystroke. */
@@ -100,6 +102,7 @@ export const MonacoCodeEditor = forwardRef<MonacoCodeEditorHandle, MonacoCodeEdi
   ): React.JSX.Element {
     const containerRef = useRef<HTMLDivElement | null>(null)
     const editorRef = useRef<monaco.editor.IStandaloneCodeEditor | null>(null)
+    const resolvedTheme = useResolvedThemeMode()
     const savedVersionIdRef = useRef<number>(0)
     const dirtyRef = useRef(false)
     const defaultValueRef = useRef(defaultValue)
@@ -236,7 +239,7 @@ export const MonacoCodeEditor = forwardRef<MonacoCodeEditorHandle, MonacoCodeEdi
       const editor = monaco.editor.create(container, {
         value: baseline,
         language: languageId,
-        theme: 'roblue-dark',
+        theme: ROBLUE_THEME_TOKENS[getDocumentThemeMode()].monaco.id,
         ariaLabel: `Code editor: ${filePath}`,
         automaticLayout: true,
         minimap: { enabled: false },
@@ -388,6 +391,10 @@ export const MonacoCodeEditor = forwardRef<MonacoCodeEditorHandle, MonacoCodeEdi
       // Monaco on saves or parent re-renders.
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [])
+
+    useEffect(() => {
+      monaco.editor.setTheme(ROBLUE_THEME_TOKENS[resolvedTheme].monaco.id)
+    }, [resolvedTheme])
 
     return <div className="monaco-host" ref={containerRef} data-testid="monaco-editor" />
   }

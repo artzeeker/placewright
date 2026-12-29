@@ -1,7 +1,15 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { DEFAULT_THEME_MODE, ROBLUE_THEME_TOKENS, THEME_MODES } from '@shared/themeTokens'
+import {
+  DEFAULT_THEME_MODE,
+  DEFAULT_THEME_PREFERENCE,
+  ROBLUE_THEME_TOKENS,
+  THEME_MODES,
+  THEME_PREFERENCES,
+  isThemePreference,
+  resolveThemeMode
+} from '@shared/themeTokens'
 
 const ROOT_DIR = path.resolve(import.meta.dirname, '../..')
 const STYLES_DIR = path.join(ROOT_DIR, 'src/renderer/src')
@@ -42,6 +50,16 @@ function extractDeclaredVars(source: string): Set<string> {
 describe('Roblue design tokens', () => {
   it('defines complete dark and light token sets without legacy amber accent', () => {
     expect(DEFAULT_THEME_MODE).toBe('dark')
+    expect(DEFAULT_THEME_PREFERENCE).toBe('dark')
+    expect(THEME_PREFERENCES).toEqual(['dark', 'light', 'system'])
+    expect(isThemePreference('dark')).toBe(true)
+    expect(isThemePreference('light')).toBe(true)
+    expect(isThemePreference('system')).toBe(true)
+    expect(isThemePreference('sepia')).toBe(false)
+    expect(resolveThemeMode('dark', false)).toBe('dark')
+    expect(resolveThemeMode('light', true)).toBe('light')
+    expect(resolveThemeMode('system', true)).toBe('dark')
+    expect(resolveThemeMode('system', false)).toBe('light')
     for (const mode of THEME_MODES) {
       const tokens = ROBLUE_THEME_TOKENS[mode]
       expect(tokens.window.background).toMatch(/^#[0-9a-f]{6}$/i)
@@ -50,6 +68,26 @@ describe('Roblue design tokens', () => {
       expect(tokens.gitLaneColors.length).toBeGreaterThanOrEqual(6)
       expect(JSON.stringify(tokens)).not.toMatch(LEGACY_AMBER_HEX_RE)
     }
+
+    const darkTokens = ROBLUE_THEME_TOKENS.dark
+    const lightTokens = ROBLUE_THEME_TOKENS.light
+    expect(Object.keys(lightTokens.window).sort()).toEqual(
+      Object.keys(darkTokens.window).sort()
+    )
+    expect(Object.keys(lightTokens.brand).sort()).toEqual(
+      Object.keys(darkTokens.brand).sort()
+    )
+    expect(Object.keys(lightTokens.semantic).sort()).toEqual(
+      Object.keys(darkTokens.semantic).sort()
+    )
+    expect(Object.keys(lightTokens.monaco.colors).sort()).toEqual(
+      Object.keys(darkTokens.monaco.colors).sort()
+    )
+    expect(Object.keys(lightTokens.viewport).sort()).toEqual(
+      Object.keys(darkTokens.viewport).sort()
+    )
+    const tokensCss = readFileSync(TOKENS_CSS_PATH, 'utf8')
+    expect(tokensCss).toContain(":root[data-theme='light']")
   })
 
   it('forbids raw hex and colored rgba() values in CSS outside tokens.css', () => {

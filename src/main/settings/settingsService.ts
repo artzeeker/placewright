@@ -2,11 +2,13 @@ import path from 'node:path'
 import {
   AGENT_FEATURES,
   AGENT_IDS,
+  DEFAULT_THEME_PREFERENCE,
   DIRECT_API_PROVIDERS,
   isAgentFeature,
   isAgentId,
   isChatPermissionMode,
   isStartupView,
+  isThemePreference,
   isUiDensity,
   type AddCustomAgentInput,
   type AgentFeature,
@@ -19,6 +21,7 @@ import {
   type RobloxCreatorType,
   type Settings,
   type StartupView,
+  type ThemePreference,
   type UiDensity
 } from '@shared/contracts'
 import type { SettingsRepository } from '../database/settingsRepository'
@@ -39,6 +42,7 @@ export const SETTING_KEYS = {
   uiDensity: 'app.uiDensity',
   editorFontSize: 'app.editorFontSize',
   startupView: 'app.startupView',
+  themeMode: 'app.themeMode',
   onboardingCompletedVersion: 'onboarding.completedVersion',
   defaultProjectsDir: 'onboarding.defaultProjectsDir',
   robloxOpenCloudCreatorType: 'roblox.openCloud.creatorType',
@@ -127,6 +131,7 @@ export class SettingsService {
       uiDensity: this.getUiDensity(),
       editorFontSize: this.getEditorFontSize(),
       startupView: this.getStartupView(),
+      themeMode: this.getThemeMode(),
       customAgents: this.getCustomAgents(),
       defaultModelByAgent,
       defaultEffortByAgent,
@@ -389,6 +394,11 @@ export class SettingsService {
     return isStartupView(raw) ? raw : 'projects'
   }
 
+  getThemeMode(): ThemePreference {
+    const raw = this.repository.get(SETTING_KEYS.themeMode)
+    return isThemePreference(raw) ? raw : DEFAULT_THEME_PREFERENCE
+  }
+
   setAppPreferences(update: AppPreferencesUpdate): Settings {
     if (!update || typeof update !== 'object') {
       throw new Error('App preferences update must be an object.')
@@ -420,6 +430,12 @@ export class SettingsService {
         throw new Error('Invalid startup view.')
       }
       this.repository.set(SETTING_KEYS.startupView, update.startupView)
+    }
+    if (update.themeMode !== undefined) {
+      if (!isThemePreference(update.themeMode)) {
+        throw new Error('Invalid theme mode.')
+      }
+      this.repository.set(SETTING_KEYS.themeMode, update.themeMode)
     }
     return this.getSettings()
   }

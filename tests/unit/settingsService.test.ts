@@ -43,6 +43,7 @@ describe('SettingsService', () => {
       uiDensity: 'comfortable',
       editorFontSize: 13,
       startupView: 'projects',
+      themeMode: 'dark',
       customAgents: []
     })
   })
@@ -169,6 +170,18 @@ describe('SettingsService', () => {
     expect(service.setAppPreferences({ startupView: 'workspace' }).startupView).toBe('workspace')
     const reloadedStartup = new SettingsService(new SettingsRepository(database.connection))
     expect(reloadedStartup.getSettings().startupView).toBe('workspace')
+    expect(service.setAppPreferences({ themeMode: 'light' }).themeMode).toBe('light')
+    expect(
+      new SettingsService(new SettingsRepository(database.connection)).getSettings().themeMode
+    ).toBe('light')
+    expect(service.setAppPreferences({ themeMode: 'system' }).themeMode).toBe('system')
+    expect(
+      new SettingsService(new SettingsRepository(database.connection)).getSettings().themeMode
+    ).toBe('system')
+    expect(service.setAppPreferences({ themeMode: 'dark' }).themeMode).toBe('dark')
+    expect(() =>
+      service.setAppPreferences({ themeMode: 'sepia' as never })
+    ).toThrow(/invalid theme mode/i)
     expect(() =>
       service.setAppPreferences({ editorFontSize: 9 })
     ).toThrow(/between 11 and 20/i)

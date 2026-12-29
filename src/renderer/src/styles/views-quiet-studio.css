@@ -811,7 +811,7 @@
   max-height: 330px;
   border: 1px solid var(--border);
   border-radius: var(--radius-xs);
-  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.32);
+  box-shadow: var(--shadow-capsule);
 }
 
 .studio-view .studio-shot__meta {

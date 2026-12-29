@@ -22,6 +22,7 @@ import {
   type RobloxOpenCloudStatus,
   type Settings,
   type StartupView,
+  type ThemePreference,
   type UiDensity
 } from '@shared/contracts'
 import { AgentModelPicker, EffortSelect, ModelSelect } from './AgentModelPicker'
@@ -163,6 +164,7 @@ export function SettingsView({
   const isOmp = activeAgentId === AGENT_IDS.omp
   const activeAgentName = activeAgent?.name ?? activeProviderInfo.name
   const defaultPermissionMode: ChatPermissionMode = settings?.defaultPermissionMode ?? 'ask'
+  const themeMode: ThemePreference = settings?.themeMode ?? 'dark'
   const uiDensity: UiDensity = settings?.uiDensity ?? 'comfortable'
   const editorFontSize = settings?.editorFontSize ?? 13
   const rawStartupView: StartupView = settings?.startupView ?? 'projects'
@@ -738,7 +740,7 @@ export function SettingsView({
               </div>
               <div className="settings-card__titles">
                 <h2>Interface &amp; Preferences</h2>
-                <p>Spacing, editor font size, permissions, and notifications.</p>
+                <p>Theme, spacing, editor font size, permissions, and notifications.</p>
               </div>
             </div>
 
@@ -767,6 +769,24 @@ export function SettingsView({
                   <option value="auto-read">Auto-approve reads</option>
                   <option value="auto-edit">Auto-approve edits</option>
                   <option value="full-auto">Allow all (Autonomous)</option>
+                </select>
+              </div>
+
+              <div className="override-form">
+                <label htmlFor="app-theme-mode">Theme</label>
+                <select
+                  id="app-theme-mode"
+                  data-testid="app-theme-mode-select"
+                  value={themeMode}
+                  disabled={!settings || busy}
+                  onChange={(event) =>
+                    onUpdatePreferences({ themeMode: event.target.value as ThemePreference })
+                  }
+                  className="u-field-control--lg"
+                >
+                  <option value="dark">Dark</option>
+                  <option value="light">Light</option>
+                  <option value="system">System</option>
                 </select>
               </div>
 

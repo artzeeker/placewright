@@ -29,6 +29,7 @@ function createFakeSettings(activeAgentId = AGENT_IDS.omp): SettingsService {
       uiDensity: 'comfortable',
       editorFontSize: 13,
       startupView: 'projects',
+      themeMode: 'dark',
       customAgents: [],
       defaultModelByAgent: {},
       defaultEffortByAgent: {},

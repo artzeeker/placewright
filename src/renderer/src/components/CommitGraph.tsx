@@ -1,17 +1,14 @@
 import {
-  GIT_LANE_COLORS,
+  getGitLaneColors,
   type GitGraphRow
 } from '../lib/gitGraph'
+import { useResolvedThemeMode } from '../lib/theme'
 
 const LANE_WIDTH = 12
 const PADDING_X = 6
 const ROW_HEIGHT = 44
 const MAX_VISIBLE_LANES = 10
 const MAX_GRAPH_WIDTH = MAX_VISIBLE_LANES * LANE_WIDTH + PADDING_X * 2
-
-function colorForLane(index: number): string {
-  return GIT_LANE_COLORS[index % GIT_LANE_COLORS.length]
-}
 
 export function CommitGraph({
   row,
@@ -20,6 +17,9 @@ export function CommitGraph({
   row: GitGraphRow
   maxLanes: number
 }): React.JSX.Element {
+  const resolvedTheme = useResolvedThemeMode()
+  const laneColors = getGitLaneColors(resolvedTheme)
+  const colorForLane = (index: number): string => laneColors[index % laneColors.length]
   const width = Math.max(1, maxLanes) * LANE_WIDTH + PADDING_X * 2
   const visibleWidth = Math.min(width, MAX_GRAPH_WIDTH)
   const scrollable = width > visibleWidth

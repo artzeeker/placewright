@@ -1,3 +1,25 @@
+import {
+  DEFAULT_THEME_MODE,
+  DEFAULT_THEME_PREFERENCE,
+  THEME_MODES,
+  THEME_PREFERENCES,
+  isThemePreference,
+  resolveThemeMode,
+  type ThemeMode,
+  type ThemePreference
+} from './themeTokens'
+
+export {
+  DEFAULT_THEME_MODE,
+  DEFAULT_THEME_PREFERENCE,
+  THEME_MODES,
+  THEME_PREFERENCES,
+  isThemePreference,
+  resolveThemeMode,
+  type ThemeMode,
+  type ThemePreference
+}
+
 export const AGENT_IDS = {
   deepseekHarness: 'deepseek-harness',
   omp: 'omp',
@@ -253,6 +275,7 @@ export interface AppPreferencesUpdate {
   uiDensity?: UiDensity
   editorFontSize?: number
   startupView?: StartupView
+  themeMode?: ThemePreference
 }
 
 export const BUILTIN_ROBLOX_MCP_ID = 'roblox-studio' as const
@@ -351,6 +374,7 @@ export interface Settings {
   uiDensity: UiDensity
   editorFontSize: number
   startupView: StartupView
+  themeMode: ThemePreference
   customAgents: CustomAgentConfig[]
   defaultModelByAgent: Record<string, string>
   defaultEffortByAgent: Record<string, string>
