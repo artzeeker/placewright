@@ -63,9 +63,24 @@ function GitChangeRow({
   const untracked = entry.status === 'untracked' || entry.workTreeStatus === '?'
   return (
     <div
-      className={`git-file git-file--${statusClass} ${diffOpen ? 'git-file--diff-open' : ''}`}
+      className={`git-file git-file--clickable git-file--${statusClass} ${
+        diffOpen ? 'git-file--diff-open' : ''
+      }`}
       data-testid={`git-file-${section}-${entry.path}`}
       data-path={entry.path}
+      tabIndex={0}
+      aria-label={`Show diff for ${entry.path}`}
+      title="Click to view diff in center pane"
+      onClick={() => onToggleDiff(entry, section)}
+      onKeyDown={(event) => {
+        if (
+          event.target === event.currentTarget &&
+          (event.key === 'Enter' || event.key === ' ')
+        ) {
+          event.preventDefault()
+          onToggleDiff(entry, section)
+        }
+      }}
     >
       <span className={`git-file__badge git-file__badge--${statusClass}`}>
         {FILE_STATUS_LABELS[displayStatus]}
@@ -79,21 +94,18 @@ function GitChangeRow({
           <span className="git-file__orig">from {entry.originalPath}</span>
         ) : null}
       </div>
-      <div className="git-file__actions">
-        <button
-          type="button"
-          className={`btn btn--ghost btn--small git-file__action ${diffOpen ? 'is-active' : ''}`}
-          onClick={() => onToggleDiff(entry, section)}
-          aria-label={`${diffOpen ? 'Hide' : 'Show'} diff for ${entry.path}`}
-          title="View diff in center pane"
-        >
-          Diff
-        </button>
+      <div
+        className="git-file__actions"
+        onClick={(event) => event.stopPropagation()}
+      >
         {canOpenCode && onOpenCode ? (
           <button
             type="button"
             className="btn btn--ghost btn--small git-file__action git-file__action--icon"
-            onClick={() => onOpenCode(entry.path)}
+            onClick={(event) => {
+              event.stopPropagation()
+              onOpenCode(entry.path)
+            }}
             aria-label={`Open in Code: ${entry.path}`}
             title="Open in Editor"
           >
@@ -104,7 +116,10 @@ function GitChangeRow({
           <button
             type="button"
             className="btn btn--ghost btn--small git-file__action git-file__action--danger"
-            onClick={() => onDiscard(entry)}
+            onClick={(event) => {
+              event.stopPropagation()
+              onDiscard(entry)
+            }}
             disabled={busy}
             aria-label={`Discard ${entry.path}`}
             title={untracked ? 'Delete untracked file' : 'Discard changes'}
@@ -115,7 +130,10 @@ function GitChangeRow({
         <button
           type="button"
           className="btn btn--ghost btn--small git-file__action"
-          onClick={() => onAction(entry.path)}
+          onClick={(event) => {
+            event.stopPropagation()
+            onAction(entry.path)
+          }}
           disabled={busy}
           aria-label={`${actionLabel} ${entry.path}`}
         >

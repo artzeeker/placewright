@@ -230,7 +230,7 @@ test('reviews per-turn changes with diffs, accept/revert actions, and persistenc
     // Relaunch: decisions and diffs are persisted in detached history.
     await app.close()
     ;({ app, page } = await launchApp(fixture.userDataDir))
-    await page.getByTestId('project-card').first().getByRole('button', { name: 'Open' }).click()
+    await page.getByTestId('project-card').first().click()
     await expect(page.getByTestId('workspace-view')).toBeVisible()
     await expect(page.getByTestId('chat-timeline').getByText('Files updated.')).toBeVisible()
 

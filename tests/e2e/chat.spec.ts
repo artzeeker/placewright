@@ -89,7 +89,7 @@ async function openChatView(page: Page): Promise<void> {
 }
 
 async function reopenFirstProjectFromStarter(page: Page): Promise<void> {
-  await page.getByTestId('project-card').first().getByRole('button', { name: 'Open' }).click()
+  await page.getByTestId('project-card').first().click()
   await expect(page.getByTestId('workspace-view')).toBeVisible()
 }
 

@@ -465,10 +465,25 @@ export function ProjectsView({
             return (
               <article
                 key={project.id}
-                className={`project-card ${isActive ? 'is-active' : ''}`}
+                className={`project-card ${isActive ? 'is-active' : ''} ${
+                  project.exists ? 'project-card--clickable' : 'project-card--missing'
+                } ${opening ? 'is-opening' : ''}`}
                 data-testid="project-card"
-                onDoubleClick={() => {
+                tabIndex={project.exists ? 0 : undefined}
+                aria-busy={opening || undefined}
+                onClick={() => {
                   if (project.exists && busyAction === null) {
+                    onOpen(project)
+                  }
+                }}
+                onKeyDown={(event) => {
+                  if (
+                    event.target === event.currentTarget &&
+                    project.exists &&
+                    busyAction === null &&
+                    (event.key === 'Enter' || event.key === ' ')
+                  ) {
+                    event.preventDefault()
                     onOpen(project)
                   }
                 }}
@@ -516,22 +531,21 @@ export function ProjectsView({
                   </p>
                 </div>
 
-                <div className="project-card__actions">
-                  <button
-                    type="button"
-                    className="btn btn--small project-card__open"
-                    onClick={() => onOpen(project)}
-                    disabled={!project.exists || busyAction !== null}
-                  >
-                    {opening ? 'Opening…' : 'Open'}
-                  </button>
+                <div
+                  className="project-card__actions"
+                  onClick={(event) => event.stopPropagation()}
+                >
+                  {opening ? <StatusPill tone="accent">Opening…</StatusPill> : null}
                   <div className="project-card__secondary-actions">
                   <button
                     type="button"
                     className="icon-btn project-card__relocate-icon"
                     title="Show folder in Explorer"
                     aria-label={`Reveal ${project.name}`}
-                    onClick={() => onReveal(project)}
+                    onClick={(event) => {
+                      event.stopPropagation()
+                      onReveal(project)
+                    }}
                     disabled={!project.exists || busyAction !== null}
                   >
                     <Icon name={revealing ? 'refresh' : 'external'} size={14} />
@@ -540,7 +554,10 @@ export function ProjectsView({
                     <button
                       type="button"
                       className="btn btn--small btn--secondary project-card__relocate"
-                      onClick={() => onRelocateProject(project)}
+                      onClick={(event) => {
+                        event.stopPropagation()
+                        onRelocateProject(project)
+                      }}
                       disabled={busyAction !== null}
                       title="Choose the folder's new location"
                     >
@@ -554,7 +571,10 @@ export function ProjectsView({
                       className="icon-btn project-card__relocate-icon"
                       title="Relocate folder…"
                       aria-label={`Relocate folder for ${project.name}`}
-                      onClick={() => onRelocateProject(project)}
+                      onClick={(event) => {
+                        event.stopPropagation()
+                        onRelocateProject(project)
+                      }}
                       disabled={busyAction !== null}
                     >
                       <Icon name={relocating ? 'refresh' : 'folder'} size={14} />
@@ -564,7 +584,10 @@ export function ProjectsView({
                     type="button"
                     className="btn btn--ghost btn--small project-card__remove"
                     title="Remove from workspace (files stay on disk)"
-                    onClick={() => onRemove(project)}
+                    onClick={(event) => {
+                      event.stopPropagation()
+                      onRemove(project)
+                    }}
                     disabled={busyAction !== null}
                   >
                     <Icon name={removing ? 'refresh' : 'trash'} size={14} />

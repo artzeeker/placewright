@@ -5,7 +5,6 @@ import type { AppView } from './TopTabBar'
 import {
   getStudioCache,
   patchStudioCache,
-  saveProjectThumbnailFromScreenshot,
   subscribeStudioCache,
   type StudioProjectCache
 } from '../lib/studioCache'
@@ -126,54 +125,23 @@ export function CommandPalette({
   }, [])
 
   const status = cache?.status ?? null
-  const activeStudio = status
-    ? (status.studios.find((studio) => studio.id === cache?.selectedStudioId) ??
-      status.studios[0] ??
-      null)
-    : null
-  const activeStudioId = activeStudio?.id ?? null
-  const studioReady = Boolean(
-    status && status.mcp.state === 'connected' && status.mcp.supported && activeStudio
-  )
-  const isPlaying = Boolean(activeStudio?.isPlaying)
   const rojo = status?.rojo ?? null
   const rojoRunning = rojo?.state === 'running' || rojo?.state === 'starting'
   const rojoActive = Boolean(activeProject && rojoRunning && rojo?.projectId === activeProject.id)
 
-  async function runPlayToggle(): Promise<void> {
-    if (!activeProject || !activeStudioId || !studioReady) {
+  async function runOpenStudio(): Promise<void> {
+    if (!activeProject || !rojoEnabled) {
       return
     }
     const targetProjectId = activeProject.id
-    const targetStudioId = activeStudioId
     try {
-      const result = await window.roblue.studio.setPlay(
-        targetProjectId,
-        targetStudioId,
-        !isPlaying
-      )
-      if (result.ok) {
-        mergeStudioStatus(targetProjectId, result.value)
+      const result = await window.roblue.scene.openInStudio(targetProjectId)
+      if (!result.ok) {
+        return
       }
-    } catch {
-      // The Studio cockpit reports action failures.
-    }
-  }
-
-  async function runCapture(): Promise<void> {
-    if (!activeProject || !activeStudioId || !studioReady) {
-      return
-    }
-    const targetProjectId = activeProject.id
-    const targetStudioId = activeStudioId
-    try {
-      const result = await window.roblue.studio.screenshot(
-        targetProjectId,
-        targetStudioId
-      )
-      if (result.ok) {
-        patchStudioCache(targetProjectId, { screenshot: result.value })
-        saveProjectThumbnailFromScreenshot(targetProjectId, result.value.dataUrl)
+      const studioRes = await window.roblue.studio.status(targetProjectId, true)
+      if (studioRes.ok) {
+        mergeStudioStatus(targetProjectId, studioRes.value)
       }
     } catch {
       // The Studio cockpit reports action failures.
@@ -329,27 +297,7 @@ export function CommandPalette({
     })
   }
 
-  if (activeProject && studioReady) {
-    commands.push(
-      {
-        id: 'studio-play',
-        group: 'Studio',
-        title: isPlaying ? 'Stop Playtest' : 'Start Playtest',
-        keywords: 'studio playtest play stop start roblox',
-        icon: isPlaying ? 'stop' : 'play',
-        run: () => void runPlayToggle()
-      },
-      {
-        id: 'studio-capture',
-        group: 'Studio',
-        title: 'Capture Studio screenshot',
-        keywords: 'studio screenshot capture screen camera viewport',
-        icon: 'camera',
-        run: () => void runCapture()
-      }
-    )
-  }
-  if (activeProject && (rojoActive || (studioReady && rojoEnabled))) {
+  if (activeProject && (rojoActive || rojoEnabled)) {
     commands.push({
       id: 'studio-rojo',
       group: 'Studio',
@@ -357,6 +305,16 @@ export function CommandPalette({
       keywords: 'studio rojo server terminal sync start stop',
       icon: 'terminal',
       run: () => void runRojoToggle()
+    })
+  }
+  if (activeProject && rojoEnabled) {
+    commands.push({
+      id: 'studio-open-place',
+      group: 'Studio',
+      title: 'Open place in Roblox Studio',
+      keywords: 'studio open place rbxlx launch roblox',
+      icon: 'studio',
+      run: () => void runOpenStudio()
     })
   }
 

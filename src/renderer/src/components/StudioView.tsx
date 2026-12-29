@@ -3,8 +3,7 @@ import type {
   Project,
   RojoServerStatus,
   SceneSyncStatus,
-  StudioCockpitStatus,
-  StudioScreenshotResult
+  StudioCockpitStatus
 } from '@shared/contracts'
 import { Icon } from './Icon'
 import { InfoTip } from './InfoTip'
@@ -14,7 +13,6 @@ import { PromoStudioModal } from './PromoStudioModal'
 import {
   getStudioCache,
   patchStudioCache,
-  saveProjectThumbnailFromScreenshot,
   subscribeStudioCache
 } from '../lib/studioCache'
 import {
@@ -139,9 +137,6 @@ export function StudioView({ project, onGoProjects }: StudioViewProps): React.JS
   )
   const [consoleError, setConsoleError] = useState<string | null>(null)
   const [consoleRefreshing, setConsoleRefreshing] = useState(false)
-  const [screenshot, setScreenshot] = useState<StudioScreenshotResult | null>(
-    initialCache?.screenshot ?? null
-  )
   const [sceneStatus, setSceneStatus] = useState<SceneSyncStatus | null>(null)
   const [sceneBusy, setSceneBusy] = useState<string | null>(null)
 
@@ -281,9 +276,8 @@ export function StudioView({ project, onGoProjects }: StudioViewProps): React.JS
         selectedStudioIdRef.current = nextSelected
         setSelectedStudioId(nextSelected)
         resetConsoleView()
-        setScreenshot(null)
         studioConsoleAux.set(id, { rawConsole: '', consoleUpdatedAt: null })
-        patchStudioCache(id, { consoleText: '', clearedBaseline: null, screenshot: null })
+        patchStudioCache(id, { consoleText: '', clearedBaseline: null })
       }
       if (cache.consoleText !== consoleTextRef.current) {
         consoleTextRef.current = cache.consoleText
@@ -293,9 +287,6 @@ export function StudioView({ project, onGoProjects }: StudioViewProps): React.JS
       if (cache.clearedBaseline !== clearedBaselineRef.current) {
         clearedBaselineRef.current = cache.clearedBaseline
       }
-      setScreenshot((previous) =>
-        previous === cache.screenshot ? previous : cache.screenshot
-      )
     })
   }, [projectId])
 
@@ -376,12 +367,10 @@ export function StudioView({ project, onGoProjects }: StudioViewProps): React.JS
       selectedStudioIdRef.current = nextSelected
       setSelectedStudioId(nextSelected)
       resetConsoleView()
-      setScreenshot(null)
       resetConsole = true
     }
     if (next.studios.length === 0) {
       resetConsoleView()
-      setScreenshot(null)
       resetConsole = true
     }
     const id = projectIdRef.current
@@ -391,7 +380,6 @@ export function StudioView({ project, onGoProjects }: StudioViewProps): React.JS
         selectedStudioId: string | null
         consoleText?: string
         clearedBaseline?: string | null
-        screenshot?: StudioScreenshotResult | null
       } = {
         status: next,
         selectedStudioId: nextSelected || null
@@ -400,7 +388,6 @@ export function StudioView({ project, onGoProjects }: StudioViewProps): React.JS
         studioConsoleAux.set(id, { rawConsole: '', consoleUpdatedAt: null })
         patch.consoleText = ''
         patch.clearedBaseline = null
-        patch.screenshot = null
       }
       patchStudioCache(id, patch)
     }
@@ -484,7 +471,6 @@ export function StudioView({ project, onGoProjects }: StudioViewProps): React.JS
     rawConsoleRef.current = aux?.rawConsole ?? ''
     clearedBaselineRef.current = cached?.clearedBaseline ?? null
     setConsoleUpdatedAt(aux?.consoleUpdatedAt ?? null)
-    setScreenshot(cached?.screenshot ?? null)
     setStatus(cached?.status ?? null)
     if (!projectId || !projectExists) {
       return
@@ -673,72 +659,6 @@ export function StudioView({ project, onGoProjects }: StudioViewProps): React.JS
     }
   }
 
-  async function handlePlay(isStart: boolean): Promise<void> {
-    if (!projectId || !activeStudio) return
-    const targetProjectId = projectId
-    const targetStudioId = activeStudio.id
-    const value = await perform(
-      isStart ? 'play-start' : 'play-stop',
-      targetProjectId,
-      targetStudioId,
-      () => window.roblue.studio.setPlay(targetProjectId, targetStudioId, isStart)
-    )
-    if (
-      !mountedRef.current ||
-      projectIdRef.current !== targetProjectId ||
-      selectedStudioIdRef.current !== targetStudioId
-    ) {
-      return
-    }
-    if (value) {
-      applyStatus(value)
-      setNotice(isStart ? 'Playtest started.' : 'Playtest stopped.')
-    } else {
-      void fetchStatus('poll')
-    }
-  }
-
-  async function handleCapture(): Promise<void> {
-    if (!projectId || !activeStudio) return
-    const targetProjectId = projectId
-    const targetStudioId = activeStudio.id
-    const value = await perform('screenshot', targetProjectId, targetStudioId, () =>
-      window.roblue.studio.screenshot(targetProjectId, targetStudioId)
-    )
-    if (
-      !mountedRef.current ||
-      projectIdRef.current !== targetProjectId ||
-      selectedStudioIdRef.current !== targetStudioId
-    ) {
-      return
-    }
-    if (value) {
-      setScreenshot(value)
-      saveProjectThumbnailFromScreenshot(targetProjectId, value.dataUrl)
-      patchStudioCache(targetProjectId, { screenshot: value })
-      setNotice('Screenshot captured.')
-    }
-  }
-
-  async function handleSaveScreenshot(): Promise<void> {
-    if (!projectId || !project || !screenshot) return
-    const targetProjectId = projectId
-    const screenshotDataUrl = screenshot.dataUrl
-    const suggestedName = `${project.name}-studio`
-    const value = await perform('save-screenshot', targetProjectId, null, () =>
-      window.roblue.studio.saveScreenshot(targetProjectId, screenshotDataUrl, suggestedName)
-    )
-    if (!mountedRef.current || projectIdRef.current !== targetProjectId) return
-    if (!value) return
-    if (value.saved && value.path) {
-      setNotice(`Screenshot saved to ${value.path}`)
-    } else if (value.saved) {
-      setNotice('Screenshot saved.')
-    } else {
-      setNotice('Screenshot save canceled.')
-    }
-  }
-
   function handleRefreshConsole(): void {
     if (!projectId || !activeStudio) return
     const targetProjectId = projectId
@@ -778,15 +698,13 @@ export function StudioView({ project, onGoProjects }: StudioViewProps): React.JS
     selectedStudioIdRef.current = studioId
     setSelectedStudioId(studioId)
     resetConsoleView()
-    setScreenshot(null)
     const id = projectIdRef.current
     if (id) {
       studioConsoleAux.set(id, { rawConsole: '', consoleUpdatedAt: null })
       patchStudioCache(id, {
         selectedStudioId: studioId,
         consoleText: '',
-        clearedBaseline: null,
-        screenshot: null
+        clearedBaseline: null
       })
     }
   }
@@ -824,6 +742,15 @@ export function StudioView({ project, onGoProjects }: StudioViewProps): React.JS
         <div className="studio-header__actions">
           {project && project.exists ? (
             <>
+              <button
+                type="button"
+                className="btn btn--secondary btn--small"
+                onClick={() => setThumbTesterOpen(true)}
+                data-testid="studio-open-thumbnail-btn"
+              >
+                <Icon name="sparkles" size={14} />
+                Thumbnail Tester
+              </button>
               <button
                 type="button"
                 className="btn btn--secondary btn--small"
@@ -1187,7 +1114,7 @@ export function StudioView({ project, onGoProjects }: StudioViewProps): React.JS
                   </div>
                   <div>
                     <h2>Roblox Studio</h2>
-                    <p>MCP connection &amp; playtest controls</p>
+                    <p>MCP connection &amp; live status</p>
                   </div>
                 </div>
                 <StatusPill tone={studioPillTone} dot>
@@ -1327,41 +1254,13 @@ export function StudioView({ project, onGoProjects }: StudioViewProps): React.JS
                       <code>{activeStudio.file}</code>
                     </p>
                   ) : null}
-                  <div className="studio-playtest">
-                    <button
-                      type="button"
-                      className="btn btn--primary btn--small"
-                      onClick={() => void handlePlay(true)}
-                      disabled={busy || !studioReady || activeStudio.isPlaying}
-                      data-testid="start-play"
-                    >
-                      <Icon name="play" size={14} />
-                      {busyAction === 'play-start' ? 'Starting…' : 'Start Playtest'}
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn--secondary btn--small"
-                      onClick={() => void handlePlay(false)}
-                      disabled={busy || !studioReady || !activeStudio.isPlaying}
-                      data-testid="stop-play"
-                    >
-                      <Icon name="stop" size={14} />
-                      {busyAction === 'play-stop' ? 'Stopping…' : 'Stop Playtest'}
-                    </button>
-                    <span className="studio-card__hint">
-                      {activeStudio.isPlaying
-                        ? 'Playtest is running in Studio. Stop returns to edit mode.'
-                        : 'Start Playtest launches the play solo session in Studio.'}
-                    </span>
-                  </div>
                 </div>
               ) : (
                 <div className="studio-instance studio-instance--empty">
-                  <Icon name="play" size={18} />
+                  <Icon name="plug" size={18} />
                   <p>
-                    {status.mcp.state === 'connected' && status.mcp.supported
-                      ? 'Playtest controls become available when an active Studio instance is connected.'
-                      : 'Playtest controls are disabled until Studio MCP reports a supported, active Studio instance.'}
+                    Open a place in Roblox Studio to connect Studio MCP and stream Console
+                    output.
                   </p>
                 </div>
               )}
@@ -1429,94 +1328,6 @@ export function StudioView({ project, onGoProjects }: StudioViewProps): React.JS
                 ) : null}
               </div>
             </section>
-
-            <section
-              className="card studio-card studio-screenshot-card"
-              data-testid="studio-screenshot-card"
-            >
-              <div className="studio-card__head">
-                <div className="studio-card__title">
-                  <div className="studio-card__icon" aria-hidden="true">
-                    <Icon name="camera" size={20} />
-                  </div>
-                  <div>
-                    <h2>Screenshot</h2>
-                    <p>Studio viewport capture</p>
-                  </div>
-                </div>
-                <div className="studio-card__head-actions">
-                  {screenshot ? (
-                    <>
-                      <button
-                        type="button"
-                        className="btn btn--secondary btn--small"
-                        onClick={() => setThumbTesterOpen(true)}
-                        disabled={busy}
-                        data-testid="studio-test-thumbnail-btn"
-                      >
-                        <Icon name="sparkles" size={14} />
-                        Test Thumbnail/Icon
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn--secondary btn--small studio-save-shot"
-                        onClick={() => void handleSaveScreenshot()}
-                        disabled={busy}
-                        title="Save the captured screenshot as a PNG file"
-                        data-testid="save-screenshot"
-                      >
-                        <Icon name="file" size={14} />
-                        {busyAction === 'save-screenshot' ? 'Saving…' : 'Save PNG'}
-                      </button>
-                    </>
-                  ) : null}
-                  <button
-                    type="button"
-                    className="btn btn--primary btn--small"
-                    onClick={() => void handleCapture()}
-                    disabled={busy || !studioReady}
-                    data-testid="capture-screenshot"
-                  >
-                    <Icon name="camera" size={14} />
-                    {busyAction === 'screenshot' ? 'Capturing…' : 'Capture screenshot'}
-                  </button>
-                </div>
-              </div>
-              {screenshot ? (
-                <div className="studio-shot">
-                  <div className="studio-shot__frame">
-                    <img
-                      src={screenshot.dataUrl}
-                      alt="Studio screenshot"
-                      data-testid="studio-screenshot"
-                    />
-                  </div>
-                  <div className="studio-shot__meta">
-                    <span>
-                      Captured {new Date(screenshot.capturedAt).toLocaleTimeString()}
-                    </span>
-                    {screenshot.width && screenshot.height ? (
-                      <span>
-                        {screenshot.width} × {screenshot.height}
-                      </span>
-                    ) : null}
-                    <span>{screenshot.mimeType}</span>
-                  </div>
-                  {screenshot.note ? (
-                    <p className="studio-card__hint">{screenshot.note}</p>
-                  ) : null}
-                </div>
-              ) : (
-                <div className="studio-shot studio-shot--empty">
-                  <Icon name="camera" size={26} />
-                  <h3>No screenshot yet</h3>
-                  <p>
-                    Capture a screenshot while Studio is open to inspect the current viewport
-                    here.
-                  </p>
-                </div>
-              )}
-            </section>
           </div>
         </>
       )}
@@ -1524,7 +1335,7 @@ export function StudioView({ project, onGoProjects }: StudioViewProps): React.JS
         <ThumbnailTesterModal
           projectId={project.id}
           projectName={project.name}
-          initialImageDataUrl={screenshot?.dataUrl ?? null}
+          initialImageDataUrl={null}
           onClose={() => setThumbTesterOpen(false)}
         />
       ) : null}

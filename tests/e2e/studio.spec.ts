@@ -120,13 +120,24 @@ test('operates the Studio cockpit: Rojo lifecycle, closed/open states, playtest,
     await expect(page.getByTestId('studio-rojo-card')).toBeVisible({ timeout: 20_000 })
     await expect(page.getByTestId('studio-connection-card')).toBeVisible()
 
-    // Studio is closed at first: accurate state, no false-ready play/capture controls.
+    // Top bar promotes Rojo and Open Studio and omits manual Playtest/Capture controls.
+    await expect(page.getByTestId('topbar-rojo')).toBeVisible()
+    await expect(page.getByTestId('topbar-open-studio')).toBeVisible()
+    await expect(page.getByTestId('topbar-playtest')).toHaveCount(0)
+    await expect(page.getByTestId('topbar-capture')).toHaveCount(0)
+    await expect(page.getByTestId('studio-open-promo-btn')).toBeVisible()
+    await expect(page.getByTestId('studio-open-thumbnail-btn')).toBeVisible()
+
+    // Studio is closed at first: accurate state, no manual play/capture UI.
     await expect(page.getByTestId('studio-state-message')).toContainText(
       /Studio is closed|No active Roblox Studio/i,
       { timeout: 20_000 }
     )
     await expect(page.getByTestId('studio-instance')).toHaveCount(0)
-    await expect(page.getByTestId('capture-screenshot')).toBeDisabled()
+    await expect(page.getByTestId('start-play')).toHaveCount(0)
+    await expect(page.getByTestId('stop-play')).toHaveCount(0)
+    await expect(page.getByTestId('capture-screenshot')).toHaveCount(0)
+    await expect(page.getByTestId('studio-screenshot-card')).toHaveCount(0)
     await expect(page.getByTestId('refresh-console')).toBeDisabled()
     await expect(page.getByTestId('studio-rojo-card')).toContainText('Stopped')
 
@@ -162,27 +173,23 @@ test('operates the Studio cockpit: Rojo lifecycle, closed/open states, playtest,
     await expect(page.getByTestId('studio-state-message')).toContainText(
       'active Studio instance is ready'
     )
-    await expect(page.getByTestId('start-play')).toBeEnabled()
-    await expect(page.getByTestId('stop-play')).toBeDisabled()
+    await expect(instance).toContainText('Editing')
     await expect(page.getByTestId('studio-console')).toContainText(
       'Booted from fixture',
       { timeout: 15_000 }
     )
 
-    // Start playtest; state file and UI both transition to playing.
-    await page.getByTestId('start-play').click()
-    await expect.poll(() => readState(fixture.stateFile).playing).toBe(true)
-    await expect(page.getByTestId('stop-play')).toBeEnabled({ timeout: 15_000 })
-    await expect(page.getByTestId('start-play')).toBeDisabled()
-    await expect(instance).toContainText('Playing')
+    // External play state in Studio is reflected accurately in the cockpit.
+    writeState(fixture.stateFile, {
+      studioOpen: true,
+      playing: true,
+      consoleText: '[Server] Booted from fixture\n[Server] Playtest started\n'
+    })
+    await page.getByTestId('studio-refresh').click()
+    await expect(instance).toContainText('Playing', { timeout: 15_000 })
     await expect(instance).toContainText('Mode: Play')
 
     // Console stream picks up new lines from the fixture.
-    const playingState = readState(fixture.stateFile)
-    writeState(fixture.stateFile, {
-      ...playingState,
-      consoleText: `${String(playingState.consoleText ?? '')}[Server] Playtest started\n`
-    })
     await expect(page.getByTestId('studio-console')).toContainText(
       'Playtest started',
       { timeout: 15_000 }
@@ -214,36 +221,15 @@ test('operates the Studio cockpit: Rojo lifecycle, closed/open states, playtest,
     await expect(page.getByTestId('studio-console')).not.toContainText('Booted from fixture')
     await expect(page.getByTestId('studio-console')).not.toContainText('Playtest started')
 
-    // Capture and view a screenshot.
-    await page.getByTestId('capture-screenshot').click()
-    const screenshot = page.getByTestId('studio-screenshot')
-    await expect(screenshot).toBeVisible({ timeout: 20_000 })
-    await expect(screenshot).toHaveAttribute('src', /^data:image\/png;base64,/)
-    await expect
-      .poll(
-        () =>
-          screenshot.evaluate((image) => {
-            const element = image as unknown as {
-              complete: boolean
-              naturalWidth: number
-            }
-            return element.complete && element.naturalWidth > 0
-          }),
-        { timeout: 10_000 }
-      )
-      .toBe(true)
-    await expect(page.getByTestId('studio-screenshot-card')).toContainText(
-      'Captured screenshot'
-    )
+    // Returning to edit mode in Studio is reflected accurately.
+    writeState(fixture.stateFile, {
+      ...readState(fixture.stateFile),
+      playing: false
+    })
+    await page.getByTestId('studio-refresh').click()
+    await expect(instance).toContainText('Editing', { timeout: 15_000 })
 
-    // Stop playtest.
-    await page.getByTestId('stop-play').click()
-    await expect.poll(() => readState(fixture.stateFile).playing).toBe(false)
-    await expect(page.getByTestId('start-play')).toBeEnabled({ timeout: 15_000 })
-    await expect(page.getByTestId('stop-play')).toBeDisabled()
-    await expect(instance).toContainText('Editing')
-
-    // Close Studio: return to accurate closed state and disable controls.
+    // Close Studio: return to accurate closed state and disable console refresh.
     writeState(fixture.stateFile, { studioOpen: false })
     await page.getByTestId('studio-refresh').click()
     await expect(page.getByTestId('studio-state-message')).toContainText(
@@ -251,9 +237,7 @@ test('operates the Studio cockpit: Rojo lifecycle, closed/open states, playtest,
       { timeout: 20_000 }
     )
     await expect(page.getByTestId('studio-instance')).toHaveCount(0)
-    await expect(page.getByTestId('capture-screenshot')).toBeDisabled()
     await expect(page.getByTestId('refresh-console')).toBeDisabled()
-    await expect(page.getByTestId('studio-screenshot')).toHaveCount(0)
     await expect(page.getByTestId('studio-console')).toContainText('Console is unavailable')
   } finally {
     if (app) {

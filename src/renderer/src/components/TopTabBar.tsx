@@ -83,14 +83,16 @@ export function TopTabBar({
   }, [menuOpen])
 
   const {
-    studioReady,
-    isPlaying,
     rojoEnabled,
     rojoBlockedMessage,
+    rojoForThisProject,
+    rojoForOtherProject,
+    rojoState,
+    rojoLabel,
+    rojoTitle,
+    sceneStatus,
     busy,
-    feedback,
-    playTitle,
-    captureTitle
+    feedback
   } = studioChrome
 
   const showStarterChrome = view === 'starter' || (view === 'settings' && !inProject)
@@ -284,51 +286,62 @@ export function TopTabBar({
             ) : null}
             <button
               type="button"
-              className={`top-tabbar__play ${
-                isPlaying ? 'is-playing' : studioReady ? 'is-ready' : ''
-              }`}
-              aria-label={isPlaying ? 'Stop playtest' : 'Start playtest'}
-              title={playTitle}
-              disabled={!studioReady || busy !== null}
-              onClick={() => void studioChrome.handleTogglePlay()}
-              data-testid="topbar-playtest"
+              className={`top-tabbar__action ${rojoForThisProject ? 'is-live' : ''}`}
+              aria-label={rojoForThisProject ? 'Stop Rojo server' : 'Start Rojo server'}
+              title={rojoTitle}
+              disabled={busy !== null || rojoForOtherProject || (!rojoForThisProject && !rojoEnabled)}
+              onClick={() => void studioChrome.handleToggleRojo()}
+              data-testid="topbar-rojo"
             >
-              <Icon name={isPlaying ? 'stop' : 'play'} size={12} />
+              {rojoForThisProject ? (
+                <span
+                  className={`status-dot status-dot--${
+                    rojoState === 'running' ? 'success' : 'warning'
+                  }`}
+                  aria-hidden="true"
+                />
+              ) : (
+                <Icon name="terminal" size={12} />
+              )}
               <span>
-                {busy === 'play'
-                  ? isPlaying
+                {busy === 'rojo'
+                  ? rojoForThisProject
                     ? 'Stopping…'
                     : 'Starting…'
-                  : isPlaying
-                    ? 'Stop'
-                    : 'Playtest'}
+                  : rojoForThisProject
+                    ? rojoLabel
+                    : 'Start Rojo'}
               </span>
             </button>
             <button
               type="button"
-              className="top-tabbar__icon-action"
-              aria-label="Open place in Roblox Studio"
+              className={`top-tabbar__action top-tabbar__action--studio ${
+                sceneStatus?.needsStudioReload ? 'is-warning' : ''
+              }`}
+              aria-label={
+                sceneStatus?.needsStudioReload
+                  ? 'Reopen place in Roblox Studio'
+                  : 'Open place in Roblox Studio'
+              }
               title={
                 !rojoEnabled
                   ? (rojoBlockedMessage ?? 'Install Rojo and the Rojo Studio plugin first.')
-                  : 'Open place/*.rbxlx in Roblox Studio'
+                  : sceneStatus?.needsStudioReload
+                    ? 'Git updated place/*.rbxlx. Click to reopen in Roblox Studio.'
+                    : 'Open place/*.rbxlx in Roblox Studio'
               }
               disabled={busy !== null || !rojoEnabled}
               onClick={() => void studioChrome.handleOpenStudio()}
               data-testid="topbar-open-studio"
             >
-              <Icon name="studio" size={14} />
-            </button>
-            <button
-              type="button"
-              className="top-tabbar__icon-action"
-              aria-label="Capture Studio screenshot"
-              title={captureTitle}
-              disabled={!studioReady || busy !== null}
-              onClick={() => void studioChrome.handleCapture()}
-              data-testid="topbar-capture"
-            >
-              <Icon name="camera" size={14} />
+              <Icon name="studio" size={13} />
+              <span>
+                {busy === 'open-studio'
+                  ? 'Opening…'
+                  : sceneStatus?.needsStudioReload
+                    ? 'Reload Studio'
+                    : 'Open Studio'}
+              </span>
             </button>
             <span className="top-tabbar__sep" aria-hidden="true" />
           </>

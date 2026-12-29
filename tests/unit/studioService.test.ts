@@ -839,6 +839,104 @@ describe('StudioService', () => {
     expect(clientShot.note).toContain('Captured (Client)')
   })
 
+  it('infers Client datamodel from plain-text get_studio_state responses', async () => {
+    const plainTextMcp = createScriptLauncher(
+      tempRoot,
+      'plaintext-state-mcp',
+      buildFakeMcpSource({
+        toolCallBody: `
+    if (name === 'list_roblox_studios') {
+      toolText(id, JSON.stringify({ studios: [{ id: 'studio-1', name: 'Text Place', mode: 'Play' }] }))
+      return
+    }
+    if (name === 'get_studio_state') {
+      toolText(id, 'Studio is currently playing (Client datamodel active)')
+      return
+    }
+    if (name === 'screen_capture') {
+      reply(id, {
+        content: [
+          { type: 'text', text: 'Captured (' + args.datamodel_type + ')' },
+          { type: 'image', mimeType: 'image/png', data: '${TINY_PNG_B64}' }
+        ]
+      })
+      return
+    }
+    toolError(id, 'Unhandled tool: ' + name)
+        `
+      })
+    )
+    const service = makeService({ ROBLUE_STUDIO_MCP_PATH: plainTextMcp })
+    const shot = await service.getScreenshot(projectId, 'studio-1')
+    expect(shot.mimeType).toBe('image/png')
+    expect(shot.note).toContain('Captured (Client)')
+  })
+
+  it('retries screen_capture with alternate datamodel_type when the first attempt fails', async () => {
+    const retryMcp = createScriptLauncher(
+      tempRoot,
+      'retry-capture-mcp',
+      buildFakeMcpSource({
+        toolCallBody: `
+    if (name === 'list_roblox_studios') {
+      toolText(id, JSON.stringify({ studios: [{ id: 'studio-1', name: 'Retry Place', mode: 'Edit' }] }))
+      return
+    }
+    if (name === 'get_studio_state') {
+      toolText(id, JSON.stringify({ studioId: 'studio-1', mode: 'Edit', isPlaying: false }))
+      return
+    }
+    if (name === 'screen_capture') {
+      if (args.datamodel_type === 'Edit') {
+        toolError(id, 'Edit datamodel is not currently visible')
+        return
+      }
+      reply(id, {
+        content: [
+          { type: 'text', text: 'Captured on retry (' + args.datamodel_type + ')' },
+          { type: 'image', mimeType: 'image/png', data: '${TINY_PNG_B64}' }
+        ]
+      })
+      return
+    }
+    toolError(id, 'Unhandled tool: ' + name)
+        `
+      })
+    )
+    const service = makeService({ ROBLUE_STUDIO_MCP_PATH: retryMcp })
+    const shot = await service.getScreenshot(projectId, 'studio-1')
+    expect(shot.mimeType).toBe('image/png')
+    expect(shot.note).toContain('Captured on retry (Client)')
+  })
+
+  it('returns actionable viewport guidance when both screen_capture attempts return no image', async () => {
+    const emptyMcp = createScriptLauncher(
+      tempRoot,
+      'empty-capture-mcp',
+      buildFakeMcpSource({
+        toolCallBody: `
+    if (name === 'list_roblox_studios') {
+      toolText(id, JSON.stringify({ studios: [{ id: 'studio-1', name: 'Hidden Place', mode: 'Edit' }] }))
+      return
+    }
+    if (name === 'get_studio_state') {
+      toolText(id, JSON.stringify({ studioId: 'studio-1', mode: 'Edit', isPlaying: false }))
+      return
+    }
+    if (name === 'screen_capture') {
+      toolText(id, 'Viewport unavailable')
+      return
+    }
+    toolError(id, 'Unhandled tool: ' + name)
+        `
+      })
+    )
+    const service = makeService({ ROBLUE_STUDIO_MCP_PATH: emptyMcp })
+    await expect(service.getScreenshot(projectId, 'studio-1')).rejects.toThrow(
+      /not minimized.*3D viewport/i
+    )
+  })
+
   it('retries empty list_roblox_studios during MCP warm-up, coalesces concurrent callers, and stops retrying after completion', async () => {
     const countFile = path.join(tempRoot, 'list-calls.txt')
     const warmupMcp = createScriptLauncher(

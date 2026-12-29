@@ -153,11 +153,10 @@ test('initializes, stages, commits, inspects history graph, and manages branches
     await expect(page.getByTestId('git-file-unstaged-README.md')).toBeVisible()
     await expect(page.getByTestId('git-file-unstaged-src/init.luau')).toBeVisible()
 
-    // Previewing a file diff opens inside the center pane.
-    await page
-      .getByTestId('git-file-unstaged-README.md')
-      .getByRole('button', { name: 'Show diff for README.md' })
-      .click()
+    // Previewing a file diff opens inside the center pane by clicking the row directly.
+    const readmeRow = page.getByTestId('git-file-unstaged-README.md')
+    await expect(readmeRow.getByRole('button', { name: 'Diff', exact: true })).toHaveCount(0)
+    await readmeRow.click()
     await expect(page.getByTestId('git-diff-preview')).toBeVisible({ timeout: 15_000 })
     await expect(page.getByTestId('git-diff-preview')).toContainText('README.md')
 

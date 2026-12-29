@@ -82,8 +82,9 @@ test('registers a project, persists it after relaunch, and exposes agent setting
     await expect(card.getByText('Last opened')).toBeVisible()
     await expect(card.getByText(canonicalProjectDir, { exact: true })).toBeVisible()
 
-    // Re-enter the project directly by clicking Open.
-    await card.getByRole('button', { name: 'Open' }).click()
+    // Re-enter the project directly by clicking the card (no Open button).
+    await expect(card.getByRole('button', { name: 'Open' })).toHaveCount(0)
+    await card.click()
     await expect(page.getByTestId('workspace-view')).toBeVisible()
 
     // Unified Settings opens from the subtle gear icon with tabbed sections.

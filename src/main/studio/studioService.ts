@@ -301,7 +301,27 @@ function inferScreenshotDatamodelType(result: McpCallToolResult): 'Edit' | 'Clie
   if (parsed === null) parsed = result.structuredContent
   if (typeof parsed === 'string') parsed = parseJsonLoose(parsed)
   const record = asRecord(parsed)
-  if (!record) return 'Edit'
+  if (!record) {
+    if (text) {
+      if (/\bclient\b/i.test(text) && !/\bedit\b/i.test(text)) return 'Client'
+      if (/\bedit\b/i.test(text) && !/\bclient\b/i.test(text)) return 'Edit'
+      return inferPlayState(text) === true ? 'Client' : 'Edit'
+    }
+    return 'Edit'
+  }
+
+  const explicitType = stringField(record, [
+    'currentDataModel',
+    'current_datamodel',
+    'activeDatamodel',
+    'active_datamodel',
+    'datamodelType',
+    'datamodel_type'
+  ])
+  if (explicitType) {
+    if (/client/i.test(explicitType)) return 'Client'
+    if (/edit/i.test(explicitType)) return 'Edit'
+  }
 
   const datamodelTypes = findArrayField(record, [
     'datamodelTypes',
@@ -325,6 +345,19 @@ function inferScreenshotDatamodelType(result: McpCallToolResult): 'Edit' | 'Clie
     'studioState'
   ])
   return inferPlayState(record, mode, state) === true ? 'Client' : 'Edit'
+}
+
+const SCREENSHOT_GUIDANCE =
+  'Make sure Roblox Studio is not minimized and is currently displaying a 3D viewport (not a Script tab or Start Page).'
+
+function formatScreenshotError(detail: string): string {
+  const trimmed = detail.trim()
+  if (trimmed.includes('3D viewport')) {
+    return trimmed
+  }
+  const base = trimmed || 'Studio returned no image data.'
+  const punctuated = /[.!?]$/.test(base) ? base : `${base}.`
+  return `${punctuated} ${SCREENSHOT_GUIDANCE}`
 }
 
 function parseConsoleText(result: McpCallToolResult): string {
@@ -882,7 +915,7 @@ export class StudioService {
     studioId: string
   ): Promise<StudioScreenshotResult> {
     const client = await this.requireStudioClient(projectId)
-    let datamodelType: 'Edit' | 'Client' = 'Edit'
+    let primaryType: 'Edit' | 'Client' = 'Edit'
     try {
       const stateResult = await this.callStudioTool(
         client,
@@ -890,37 +923,63 @@ export class StudioService {
         { studio_id: studioId },
         8_000
       )
-      datamodelType = inferScreenshotDatamodelType(stateResult)
+      primaryType = inferScreenshotDatamodelType(stateResult)
     } catch (error) {
       if (isStudioMcpTransportError(error)) {
         throw error
       }
-      datamodelType = 'Edit'
+      primaryType = 'Edit'
     }
-    const result = await this.callStudioTool(
-      client,
-      'screen_capture',
-      {
-        studio_id: studioId,
-        datamodel_type: datamodelType,
-        capture_id: `RoblueCapture_${Date.now()}`
-      },
-      25_000
-    )
-    const image = extractImageFromMcp(result)
-    if (!image) {
-      const fallbackText = extractMcpText(result).trim().slice(0, 400)
-      throw new Error(
-        `Studio returned no image data${fallbackText ? `: ${fallbackText}` : '.'}`
+    const fallbackType: 'Edit' | 'Client' = primaryType === 'Edit' ? 'Client' : 'Edit'
+
+    const attemptCapture = async (
+      datamodelType: 'Edit' | 'Client'
+    ): Promise<StudioScreenshotResult> => {
+      const result = await this.callStudioTool(
+        client,
+        'screen_capture',
+        {
+          studio_id: studioId,
+          datamodel_type: datamodelType,
+          capture_id: `RoblueCapture_${Date.now()}`
+        },
+        25_000
       )
+      const image = extractImageFromMcp(result)
+      if (!image) {
+        const fallbackText = extractMcpText(result).trim().slice(0, 400)
+        throw new Error(
+          `Studio returned no image data${fallbackText ? `: ${fallbackText}` : '.'}`
+        )
+      }
+      return {
+        dataUrl: image.dataUrl,
+        mimeType: image.mimeType,
+        width: image.width,
+        height: image.height,
+        capturedAt: new Date().toISOString(),
+        note: image.note
+      }
     }
-    return {
-      dataUrl: image.dataUrl,
-      mimeType: image.mimeType,
-      width: image.width,
-      height: image.height,
-      capturedAt: new Date().toISOString(),
-      note: image.note
+
+    let primaryError: string
+    try {
+      return await attemptCapture(primaryType)
+    } catch (error) {
+      if (isStudioMcpTransportError(error)) {
+        throw error
+      }
+      primaryError = error instanceof Error ? error.message : String(error)
+    }
+
+    try {
+      return await attemptCapture(fallbackType)
+    } catch (error) {
+      if (isStudioMcpTransportError(error)) {
+        throw error
+      }
+      const retryError = error instanceof Error ? error.message : String(error)
+      throw new Error(formatScreenshotError(retryError || primaryError))
     }
   }
 

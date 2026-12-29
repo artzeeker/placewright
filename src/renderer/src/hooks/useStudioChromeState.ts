@@ -8,7 +8,6 @@ import type {
 import {
   getStudioCache,
   patchStudioCache,
-  saveProjectThumbnailFromScreenshot,
   subscribeStudioCache,
   type StudioProjectCache
 } from '../lib/studioCache'
@@ -49,11 +48,7 @@ export interface StudioChromeState {
   sceneStatus: SceneSyncStatus | null
   busy: string | null
   feedback: string | null
-  playTitle: string
-  captureTitle: string
   rojoTitle: string
-  handleTogglePlay: () => Promise<void>
-  handleCapture: () => Promise<void>
   handleToggleRojo: () => Promise<void>
   handleOpenStudio: () => Promise<void>
 }
@@ -162,7 +157,6 @@ export function useStudioChromeState(project: Project | null): StudioChromeState
       status.studios[0] ??
       null)
     : null
-  const activeStudioId = activeStudio?.id ?? null
   const studioReady = Boolean(
     status && status.mcp.state === 'connected' && status.mcp.supported && activeStudio
   )
@@ -186,65 +180,6 @@ export function useStudioChromeState(project: Project | null): StudioChromeState
         setFeedback(null)
       }
     }, 2000)
-  }
-
-  async function handleTogglePlay(): Promise<void> {
-    if (!project || !activeStudioId || !studioReady || busyRef.current !== null) {
-      return
-    }
-    const targetProjectId = project.id
-    const targetStudioId = activeStudioId
-    const isStart = !isPlaying
-    const token = actionTokenRef.current + 1
-    actionTokenRef.current = token
-    busyRef.current = 'play'
-    setBusy('play')
-    try {
-      const result = await window.roblue.studio.setPlay(targetProjectId, targetStudioId, isStart)
-      if (result.ok) {
-        mergeStudioStatus(targetProjectId, result.value)
-      }
-    } catch {
-      // Studio cockpit reports action failures.
-    } finally {
-      if (actionTokenRef.current === token) {
-        busyRef.current = null
-        if (mountedRef.current) {
-          setBusy(null)
-        }
-      }
-    }
-  }
-
-  async function handleCapture(): Promise<void> {
-    if (!project || !activeStudioId || !studioReady || busyRef.current !== null) {
-      return
-    }
-    const targetProjectId = project.id
-    const targetStudioId = activeStudioId
-    const token = actionTokenRef.current + 1
-    actionTokenRef.current = token
-    busyRef.current = 'capture'
-    setBusy('capture')
-    try {
-      const result = await window.roblue.studio.screenshot(targetProjectId, targetStudioId)
-      if (result.ok) {
-        patchStudioCache(targetProjectId, { screenshot: result.value })
-        saveProjectThumbnailFromScreenshot(targetProjectId, result.value.dataUrl)
-        if (projectIdRef.current === targetProjectId && mountedRef.current) {
-          showFeedback('Captured')
-        }
-      }
-    } catch {
-      // Studio cockpit reports screenshot failures.
-    } finally {
-      if (actionTokenRef.current === token) {
-        busyRef.current = null
-        if (mountedRef.current) {
-          setBusy(null)
-        }
-      }
-    }
   }
 
   async function handleToggleRojo(): Promise<void> {
@@ -325,14 +260,6 @@ export function useStudioChromeState(project: Project | null): StudioChromeState
   const environmentTitle = environmentStatus
     ? environmentStatus.summary
     : (environment.error ?? 'Project environment checklist')
-  const playTitle = !studioReady
-    ? 'Open a place in Roblox Studio to playtest'
-    : isPlaying
-      ? 'Stop playtest'
-      : 'Start playtest'
-  const captureTitle = !studioReady
-    ? 'Open a place in Roblox Studio to capture'
-    : 'Capture Studio viewport'
   const rojoTitle = rojoForOtherProject
     ? 'Rojo is running for another project.'
     : rojoForThisProject
@@ -357,11 +284,7 @@ export function useStudioChromeState(project: Project | null): StudioChromeState
     sceneStatus,
     busy,
     feedback,
-    playTitle,
-    captureTitle,
     rojoTitle,
-    handleTogglePlay,
-    handleCapture,
     handleToggleRojo,
     handleOpenStudio
   }

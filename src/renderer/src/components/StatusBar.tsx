@@ -55,15 +55,7 @@ export function StatusBar({
     environmentLabel,
     environmentTitle,
     studioReady,
-    isPlaying,
-    rojoEnabled,
-    rojoForThisProject,
-    rojoForOtherProject,
-    rojoState,
-    rojoLabel,
-    rojoTitle,
-    sceneStatus,
-    busy
+    isPlaying
   } = studioChrome
 
   const showUpdateItem =
@@ -110,32 +102,6 @@ export function StatusBar({
         {inProject ? (
           <button
             type="button"
-            className={`statusbar__item ${rojoForThisProject ? 'statusbar__item--live' : ''}`}
-            aria-label={rojoForThisProject ? 'Stop Rojo server' : 'Start Rojo server'}
-            title={rojoTitle}
-            disabled={busy !== null || rojoForOtherProject || (!rojoForThisProject && !rojoEnabled)}
-            onClick={() => void studioChrome.handleToggleRojo()}
-            data-testid="topbar-rojo"
-          >
-            {rojoForThisProject ? (
-              <span
-                className={`status-dot status-dot--${
-                  rojoState === 'running' ? 'success' : 'warning'
-                }`}
-                aria-hidden="true"
-              />
-            ) : (
-              <Icon name="terminal" size={11} />
-            )}
-            <span>
-              {busy === 'rojo' ? (rojoForThisProject ? 'Stopping…' : 'Starting…') : rojoLabel}
-            </span>
-          </button>
-        ) : null}
-
-        {inProject ? (
-          <button
-            type="button"
             className={`statusbar__item ${studioReady ? 'statusbar__item--live' : ''}`}
             data-testid="statusbar-studio"
             title={
@@ -154,20 +120,6 @@ export function StatusBar({
               aria-hidden="true"
             />
             <span>{isPlaying ? 'Playing' : studioReady ? 'Studio' : 'Studio offline'}</span>
-          </button>
-        ) : null}
-
-        {inProject && sceneStatus?.needsStudioReload ? (
-          <button
-            type="button"
-            className="statusbar__item statusbar__item--warning"
-            onClick={() => void studioChrome.handleOpenStudio()}
-            disabled={busy !== null || !rojoEnabled}
-            title="Git updated place/*.rbxlx. Click to reopen in Roblox Studio."
-            data-testid="topbar-reload-studio"
-          >
-            <span className="status-dot status-dot--warning" aria-hidden="true" />
-            <span>Reload Studio</span>
           </button>
         ) : null}
 
