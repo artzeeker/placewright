@@ -218,4 +218,57 @@ describe('DirectApiClient & Built-in API Agent', () => {
     expect(all.some((a) => a.id === AGENT_IDS.directApi && a.status === 'ready')).toBe(true)
     expect(service.listProviders().some((p) => p.id === AGENT_IDS.directApi)).toBe(true)
   })
+
+  it('sends multimodal image_url blocks to OpenAI-compatible providers when images are supplied', async () => {
+    let capturedBody: { messages?: Array<{ role: string; content: unknown }> } = {}
+    const mockFetch: typeof fetch = vi.fn(async (_url, init) => {
+      capturedBody = JSON.parse(String(init?.body ?? '{}')) as {
+        messages?: Array<{ role: string; content: unknown }>
+      }
+      return new Response(
+        sseStream([
+          'data: {"choices":[{"delta":{"content":"LOOKS_GOOD"}}]}',
+          'data: [DONE]'
+        ]),
+        { status: 200, headers: { 'Content-Type': 'text/event-stream' } }
+      )
+    })
+
+    const chunks: string[] = []
+    const client = new DirectApiClient({
+      processId: 'test-vision',
+      provider: 'openai',
+      apiKey: 'sk-test-key',
+      cwd: tempRoot,
+      fetchFn: mockFetch,
+      allowTools: false,
+      onSessionUpdate: (n) => {
+        const update = n.update as unknown as {
+          sessionUpdate?: string
+          content?: { text?: string }
+        }
+        if (update.sessionUpdate === 'agent_message_chunk' && update.content?.text) {
+          chunks.push(update.content.text)
+        }
+      }
+    })
+
+    await client.initialize()
+    const session = await client.createSession(tempRoot, [])
+    await client.prompt(session.sessionId, 'Inspect this asset', {
+      images: [{ angle: 'iso', dataUrl: 'data:image/png;base64,AAAA' } as never]
+    })
+
+    expect(chunks.join('')).toBe('LOOKS_GOOD')
+    const messages = (capturedBody?.messages ?? []) as Array<{
+      role: string
+      content: unknown
+    }>
+    const userMsg = messages.find((m) => m.role === 'user')
+    expect(Array.isArray(userMsg?.content)).toBe(true)
+    expect(userMsg?.content).toEqual([
+      { type: 'text', text: 'Inspect this asset' },
+      { type: 'image_url', image_url: { url: 'data:image/png;base64,AAAA' } }
+    ])
+  })
 })

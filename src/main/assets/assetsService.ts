@@ -15,6 +15,7 @@ import type {
   AssetMetaUpdateInput,
   AssetRefineRequest,
   AssetRevisionSummary,
+  AssetRigPreset,
   AssetSessionMessage,
   AssetSourceFormat,
   AssetSplitResult,
@@ -23,6 +24,8 @@ import type {
   AssetUploadEvent,
   AssetUploadResult,
   AssetUploadRouteStatus,
+  AssetVisualCritiqueRequest,
+  AssetVisualCritiqueResult,
   AgentId,
   DirectApiProviderId,
   ProceduralParamDef,
@@ -67,6 +70,7 @@ import { findAssetTemplate, listAssetTemplates } from './proceduralTemplates'
 import { validateGlbBuffer } from './robloxValidator'
 import { generateAssetLods } from './assetLodService'
 import { extractAllPartsGlb, extractPartGlb } from './assetSplitter'
+import { glbBufferToRbxmx } from './rbxmxExporter'
 import type { RobloxUploadService } from './robloxUploadService'
 import type { StudioService } from '../studio/studioService'
 
@@ -95,6 +99,7 @@ interface StoredAssetMetaFile {
   paramValues: ProceduralParamValues
   editParams: AssetEditParams
   robloxPreset: RobloxAssetPreset
+  rigPreset?: AssetRigPreset
   validation: RobloxValidationReport
   lastAgentId?: AgentId | null
   lastModelId?: string | null
@@ -384,6 +389,7 @@ export class AssetsService {
       hasSourceBackup: existsSync(sourcePath),
       validation,
       robloxPreset: meta?.robloxPreset ?? defaultPreset(validation),
+      rigPreset: meta?.rigPreset ?? 'none',
       sessionMessages: Array.isArray(meta?.sessionMessages) ? meta.sessionMessages : [],
       revisions: Array.isArray(meta?.revisions)
         ? meta.revisions.map((rev) => ({
@@ -1208,6 +1214,7 @@ export class AssetsService {
       profile: nextProfile,
       robloxAssetId: nextAssetId,
       robloxPreset: nextPreset,
+      ...(patch.rigPreset !== undefined ? { rigPreset: patch.rigPreset } : {}),
       validation,
       updatedAt: new Date().toISOString()
     }
@@ -1275,6 +1282,141 @@ export class AssetsService {
       exported: true,
       paths: [objPath, mtlPath],
       message: `Exported ${row.slug}.obj and ${row.slug}.mtl.`
+    }
+  }
+
+  async exportRbxmxToPath(
+    projectId: string,
+    assetId: string,
+    targetPath: string
+  ): Promise<AssetExportResult> {
+    const project = this.requireProject(projectId)
+    const row = this.requireAssetRecord(project.id, assetId)
+    const detail = await this.toDetail(project, row)
+    const data = await readFile(path.join(this.assetDir(project, row.slug), 'model.glb'))
+    const xml = await glbBufferToRbxmx(new Uint8Array(data), {
+      name: detail.name,
+      preset: detail.robloxPreset,
+      rigPreset: detail.rigPreset ?? 'none'
+    })
+    await writeAtomic(targetPath, Buffer.from(xml, 'utf8'))
+    return {
+      exported: true,
+      paths: [targetPath],
+      message: `Exported ${path.basename(targetPath)} (Roblox XML Model).`
+    }
+  }
+
+  async visualCritique(
+    request: AssetVisualCritiqueRequest
+  ): Promise<AssetVisualCritiqueResult> {
+    const project = this.requireProject(request.projectId)
+    const row = this.requireAssetRecord(project.id, request.assetId)
+    const detail = await this.toDetail(project, row)
+    if (!detail.generatorCode) {
+      return {
+        status: 'unsupported',
+        message: 'Visual Self-Critique is available for procedural 3D assets.',
+        asset: null
+      }
+    }
+    const prevMeta = parseMeta(row.metaJson)!
+    const prevRevisions: StoredAssetRevision[] = Array.isArray(prevMeta.revisions)
+      ? prevMeta.revisions
+      : []
+    const prevMessages: AssetSessionMessage[] = Array.isArray(prevMeta.sessionMessages)
+      ? prevMeta.sessionMessages
+      : []
+    const jobId = randomUUID()
+    const outcome = await this.agent.visualCritique(
+      project,
+      detail.profile,
+      detail.generatorCode,
+      detail.paramValues,
+      detail.validation,
+      request.images,
+      jobId,
+      {
+        agentId: request.agentId,
+        modelId: request.modelId,
+        effort: request.effort
+      }
+    )
+
+    if (outcome.outcome !== 'refined') {
+      return {
+        status: outcome.outcome,
+        message: outcome.message,
+        asset: null
+      }
+    }
+
+    const generated = outcome.output
+    const nextParams = mergeParamValues(
+      generated.compiled.paramsSchema,
+      detail.paramValues,
+      {}
+    )
+    const editedGlb = await applyAssetEdits(generated.compiled.glb, detail.editParams)
+    const validation = await validateGlbBuffer(editedGlb, detail.profile)
+    const now = new Date().toISOString()
+    const nextNumber =
+      prevRevisions.reduce((max, rev) => Math.max(max, rev.number), 0) + 1
+    const revId = randomUUID()
+    const newRevision: StoredAssetRevision = {
+      id: revId,
+      number: nextNumber,
+      summary: 'Visual self-critique refinement',
+      agentName: generated.agentName,
+      modelId: generated.modelId,
+      effort: generated.effort,
+      triangles: validation.totalTriangles,
+      score: validation.score,
+      status: validation.status,
+      createdAt: now,
+      code: generated.code
+    }
+    const nextRevisions = [...prevRevisions, newRevision].slice(-MAX_STORED_REVISIONS)
+    const nextMessages: AssetSessionMessage[] = [
+      ...prevMessages,
+      {
+        id: randomUUID(),
+        role: 'assistant' as const,
+        text: `Visual QA refined to v${nextNumber} (${validation.totalTriangles.toLocaleString()} tris, score ${validation.score}/100) using ${generated.agentName}.`,
+        agentId: generated.agentId,
+        agentName: generated.agentName,
+        modelId: generated.modelId,
+        effort: generated.effort,
+        revisionId: revId,
+        revisionNumber: nextNumber,
+        triangles: validation.totalTriangles,
+        score: validation.score,
+        status: validation.status,
+        createdAt: now
+      }
+    ].slice(-MAX_SESSION_MESSAGES)
+
+    const nextMeta: StoredAssetMetaFile = {
+      ...prevMeta,
+      paramsSchema: generated.compiled.paramsSchema,
+      paramValues: nextParams,
+      validation,
+      lastAgentId: generated.agentId,
+      lastModelId: generated.modelId,
+      lastEffort: generated.effort,
+      sessionMessages: nextMessages,
+      revisions: nextRevisions,
+      updatedAt: now
+    }
+    const saved = await this.persistAsset(project, nextMeta, {
+      modelGlb: editedGlb,
+      sourceGlb: generated.compiled.glb,
+      generatorCode: generated.code
+    })
+    return {
+      status: 'refined',
+      message: outcome.message,
+      asset: saved
     }
   }
 

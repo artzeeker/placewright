@@ -8,6 +8,13 @@ import {
   type ThemeMode,
   type ThemePreference
 } from './themeTokens'
+import {
+  RIG_ANIMATION_CLIPS,
+  RIG_PRESETS,
+  isAssetRigPreset,
+  type AssetAnimationClip,
+  type AssetRigPreset
+} from './rigPresets'
 
 export {
   DEFAULT_THEME_MODE,
@@ -16,8 +23,13 @@ export {
   THEME_PREFERENCES,
   isThemePreference,
   resolveThemeMode,
+  RIG_ANIMATION_CLIPS,
+  RIG_PRESETS,
+  isAssetRigPreset,
   type ThemeMode,
-  type ThemePreference
+  type ThemePreference,
+  type AssetAnimationClip,
+  type AssetRigPreset
 }
 
 export const AGENT_IDS = {
@@ -1840,6 +1852,7 @@ export interface ProjectAssetDetail extends ProjectAssetSummary {
   hasSourceBackup: boolean
   validation: RobloxValidationReport
   robloxPreset: RobloxAssetPreset
+  rigPreset?: AssetRigPreset
   sessionMessages: AssetSessionMessage[]
   revisions: AssetRevisionSummary[]
   lastAgentId: AgentId | null
@@ -1907,6 +1920,27 @@ export interface AssetMetaUpdateInput {
   profile?: RobloxAssetProfile
   robloxAssetId?: string | null
   robloxPreset?: Partial<RobloxAssetPreset>
+  rigPreset?: AssetRigPreset
+}
+
+export interface AssetVisualCritiqueImage {
+  angle: string
+  dataUrl: string
+}
+
+export interface AssetVisualCritiqueRequest {
+  projectId: string
+  assetId: string
+  images: AssetVisualCritiqueImage[]
+  agentId?: AgentId
+  modelId?: string | null
+  effort?: string | null
+}
+
+export interface AssetVisualCritiqueResult {
+  status: 'refined' | 'looks-good' | 'unsupported'
+  message: string
+  asset: ProjectAssetDetail | null
 }
 
 export interface AssetImportBufferInput {
@@ -2542,6 +2576,13 @@ export interface RoblueApi {
       projectId: string,
       assetId: string
     ) => Promise<IpcResult<AssetExportResult>>
+    exportRbxmx: (
+      projectId: string,
+      assetId: string
+    ) => Promise<IpcResult<AssetExportResult>>
+    visualCritique: (
+      request: AssetVisualCritiqueRequest
+    ) => Promise<IpcResult<AssetVisualCritiqueResult>>
     reveal: (projectId: string, assetId: string) => Promise<IpcResult<void>>
     syncCatalog: (projectId: string) => Promise<IpcResult<AssetCatalogSyncResult>>
     uploadRoblox: (
@@ -2786,6 +2827,8 @@ export const IPC_CHANNELS = {
   assetsExportGlb: 'assets:export-glb',
   assetsExportObj: 'assets:export-obj',
   assetsExportPbrPack: 'assets:export-pbr-pack',
+  assetsExportRbxmx: 'assets:export-rbxmx',
+  assetsVisualCritique: 'assets:visual-critique',
   assetsReveal: 'assets:reveal',
   assetsSyncCatalog: 'assets:sync-catalog',
   assetsGenerationEvent: 'assets:generation-event',

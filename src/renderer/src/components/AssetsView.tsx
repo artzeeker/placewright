@@ -5,11 +5,13 @@ import {
   ROBLOX_RENDER_FIDELITIES,
   type AgentDetection,
   type AgentId,
+  type AssetAnimationClip,
   type AssetEditParams,
   type AssetGenerationEvent,
   type AssetLodReport,
   type AssetMaxTextureSize,
   type AssetPivotMode,
+  type AssetRigPreset,
   type AssetShadingMode,
   type AssetStylePreset,
   type AssetTemplateSummary,
@@ -201,6 +203,8 @@ export function AssetsView({
   const [showBounds, setShowBounds] = useState(false)
   const [showCollision, setShowCollision] = useState(false)
   const [turntable, setTurntable] = useState(false)
+  const [animClip, setAnimClip] = useState<AssetAnimationClip>('none')
+  const [critiquing, setCritiquing] = useState(false)
 
   // Inspector state
   const [tab, setTab] = useState<InspectorTab>('check')
@@ -828,7 +832,7 @@ export function AssetsView({
     }
   }
 
-  const handleExport = async (kind: 'glb' | 'obj' | 'pbr'): Promise<void> => {
+  const handleExport = async (kind: 'glb' | 'obj' | 'pbr' | 'rbxmx'): Promise<void> => {
     if (!projectId || !detail || busy) return
     setError(null)
     setBusy(`export-${kind}`)
@@ -838,13 +842,69 @@ export function AssetsView({
           ? await window.roblue.assets.exportGlb(projectId, detail.id)
           : kind === 'obj'
             ? await window.roblue.assets.exportObj(projectId, detail.id)
-            : await window.roblue.assets.exportPbrPack(projectId, detail.id)
+            : kind === 'rbxmx'
+              ? await window.roblue.assets.exportRbxmx(projectId, detail.id)
+              : await window.roblue.assets.exportPbrPack(projectId, detail.id)
       if (!res.ok) throw new Error(res.error)
       if (res.value.message) setNotice(res.value.message)
     } catch (err) {
       setError(toMessage(err))
     } finally {
       setBusy(null)
+    }
+  }
+
+  const handleSetRigPreset = async (rigPreset: AssetRigPreset): Promise<void> => {
+    if (!projectId || !detail || busy) return
+    setError(null)
+    setBusy('rig-preset')
+    try {
+      const res = await window.roblue.assets.updateMeta(projectId, detail.id, { rigPreset })
+      if (!res.ok) throw new Error(res.error)
+      setDetail(res.value)
+      if (rigPreset === 'none') setAnimClip('none')
+    } catch (err) {
+      setError(toMessage(err))
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  const handleVisualCritique = async (): Promise<void> => {
+    if (!projectId || !detail || critiquing || busy) return
+    const shots = viewportRef.current?.captureAngles(['iso', 'front', 'side'], {
+      includeDummy: true
+    })
+    const images = shots
+      ? Object.entries(shots).map(([angle, dataUrl]) => ({ angle, dataUrl }))
+      : []
+    if (images.length === 0) {
+      setError('Could not capture viewport renders for visual critique.')
+      return
+    }
+    setError(null)
+    setNotice(null)
+    setCritiquing(true)
+    try {
+      const res = await window.roblue.assets.visualCritique({
+        projectId,
+        assetId: detail.id,
+        images,
+        agentId: assetAgentId || undefined,
+        modelId: assetModelId,
+        effort: assetEffort
+      })
+      if (!res.ok) throw new Error(res.error)
+      if (res.value.asset) {
+        setDetail(res.value.asset)
+        const bin = await window.roblue.assets.readBinary(projectId, res.value.asset.id, 'model')
+        if (bin.ok) setModelBytes(bin.value.bytes)
+      }
+      setNotice(res.value.message)
+    } catch (err) {
+      setError(toMessage(err))
+    } finally {
+      setCritiquing(false)
     }
   }
 
@@ -1499,6 +1559,38 @@ export function AssetsView({
               </button>
             ))}
           </div>
+
+          {detail ? (
+            <>
+              <select
+                className="assets-select assets-id-input"
+                aria-label="Rig preset"
+                data-testid="assets-rig-select"
+                value={detail.rigPreset ?? 'none'}
+                disabled={busy !== null}
+                onChange={(e) => void handleSetRigPreset(e.target.value as AssetRigPreset)}
+              >
+                <option value="none">No Rig</option>
+                <option value="biped-simple">Biped Rig</option>
+                <option value="quadruped-simple">Quadruped Rig</option>
+                <option value="floating-creature">Floating Rig</option>
+              </select>
+              {(detail.rigPreset ?? 'none') !== 'none' ? (
+                <select
+                  className="assets-select assets-id-input"
+                  aria-label="Animation clip"
+                  data-testid="assets-anim-select"
+                  value={animClip}
+                  onChange={(e) => setAnimClip(e.target.value as AssetAnimationClip)}
+                >
+                  <option value="none">Pose</option>
+                  <option value="idle">Idle</option>
+                  <option value="walk">Walk</option>
+                  <option value="attack">Attack</option>
+                </select>
+              ) : null}
+            </>
+          ) : null}
         </div>
 
         {error ? (
@@ -1523,6 +1615,8 @@ export function AssetsView({
           showCollision={showCollision}
           collisionFidelity={detail?.robloxPreset.collisionFidelity ?? 'Box'}
           turntable={turntable}
+          rigPreset={detail?.rigPreset ?? 'none'}
+          animationClip={animClip}
         />
 
         {detail ? (
@@ -1559,6 +1653,17 @@ export function AssetsView({
                 >
                   <Icon name="wand" size={13} />
                   Refine
+                </button>
+                <button
+                  type="button"
+                  className="btn btn--secondary btn--sm"
+                  data-testid="assets-visual-critique-btn"
+                  title="Capture Iso/Front/Side renders and ask a vision agent to critique proportions and silhouette"
+                  disabled={!assetAgentReady || critiquing || busy !== null}
+                  onClick={() => void handleVisualCritique()}
+                >
+                  <Icon name="camera" size={13} />
+                  {critiquing ? 'Checking…' : 'Visual QA'}
                 </button>
               </form>
             ) : null}
@@ -2433,6 +2538,15 @@ export function AssetsView({
                 data-testid="assets-export-pbr-btn"
               >
                 Export SurfaceAppearance PBR Pack
+              </button>
+              <button
+                type="button"
+                className="btn btn--secondary btn--sm"
+                disabled={busy !== null}
+                onClick={() => void handleExport('rbxmx')}
+                data-testid="assets-export-rbxmx-btn"
+              >
+                Export .RBXMX (Roblox Model)
               </button>
               <button
                 type="button"

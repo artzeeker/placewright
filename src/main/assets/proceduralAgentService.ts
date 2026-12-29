@@ -6,6 +6,7 @@ import {
   type AssetGenerationEvent,
   type AssetSessionMessage,
   type AssetStylePreset,
+  type AssetVisualCritiqueImage,
   type DirectApiProviderId,
   type ProceduralParamValues,
   type Project,
@@ -260,6 +261,126 @@ export class ProceduralAgentService {
     })
   }
 
+  async visualCritique(
+    project: Project,
+    profile: RobloxAssetProfile,
+    currentCode: string,
+    paramValues: ProceduralParamValues,
+    validation: RobloxValidationReport,
+    images: AssetVisualCritiqueImage[],
+    jobId = randomUUID(),
+    options?: {
+      agentId?: AgentId
+      modelId?: string | null
+      effort?: string | null
+    }
+  ): Promise<
+    | { outcome: 'unsupported'; message: string }
+    | { outcome: 'looks-good'; message: string }
+    | { outcome: 'refined'; output: GeneratedProceduralAssetOutput; message: string }
+  > {
+    const {
+      agentId: selectedAgentId,
+      modelId: selectedModelId,
+      effort: selectedEffort
+    } = this.settingsService.resolveAgentSelection('assets', {
+      agentId: options?.agentId,
+      modelId: options?.modelId,
+      effort: options?.effort
+    })
+    const overridePath = this.settingsService.getAgentOverridePath(selectedAgentId)
+    const provider = this.agentService.getProvider(selectedAgentId)
+    const detection = await this.agentService.detect(selectedAgentId, overridePath)
+    if (detection.status !== 'ready' || !detection.commandPath) {
+      throw new Error(
+        detection.message ??
+          `${provider.name} is not ready. Configure an AI agent in Agent & Settings.`
+      )
+    }
+
+    if (selectedAgentId !== AGENT_IDS.directApi) {
+      return {
+        outcome: 'unsupported',
+        message:
+          'Visual Self-Critique requires a vision-capable Built-in API Agent. Select Built-in API Agent in 3D Assets to inspect rendered angles automatically.'
+      }
+    }
+
+    const auth = this.getDirectApiAuth?.()
+    if (!auth?.apiKey) {
+      return {
+        outcome: 'unsupported',
+        message:
+          'Built-in API Agent is not configured. Add a vision-capable API key in Settings > Agents to run Visual Self-Critique.'
+      }
+    }
+
+    const limits = PROFILE_LIMITS[profile]
+    const critiquePrompt = [
+      'ROBLUE_PROCEDURAL_3D_VISUAL_CRITIQUE',
+      `Inspect the attached renders (${images.map((i) => i.angle).join(', ')}) of this Roblox procedural 3D asset (with optional R15 reference dummy for scale).`,
+      'Check silhouette readability, floating/disconnected parts, proportions, and material contrast.',
+      'If the model already looks solid and well-proportioned, respond with ONLY the exact word: LOOKS_GOOD',
+      'Otherwise, respond with ONLY a single improved ```js code block using the roblue3d DSL (no prose).',
+      '',
+      DSL_REFERENCE,
+      '',
+      `Current validation: ${validation.status} (score ${validation.score}, ${validation.totalTriangles} tris, ${validation.dimensionsStuds.x}x${validation.dimensionsStuds.y}x${validation.dimensionsStuds.z} studs).`,
+      `Profile target: ${limits.label} (max ${limits.hardPerMeshTriangles} tris/mesh).`,
+      `Current param values: ${JSON.stringify(paramValues)}`,
+      '',
+      'Existing generator.js:',
+      '```js',
+      currentCode.trim(),
+      '```'
+    ].join('\n')
+
+    this.emitEvent?.({
+      jobId,
+      projectId: project.id,
+      phase: 'prompting',
+      message: `Inspecting rendered angles with ${detection.name}…`,
+      attempt: 1
+    })
+
+    const rawResponse = await this.invokeAgentOnce(
+      jobId,
+      detection.commandPath,
+      provider.args,
+      provider,
+      project.path,
+      critiquePrompt,
+      selectedModelId,
+      selectedEffort,
+      images
+    )
+
+    if (/^\s*LOOKS_GOOD\s*$/i.test(rawResponse)) {
+      return {
+        outcome: 'looks-good',
+        message: `${detection.name} inspected the renders and reported the model looks good.`
+      }
+    }
+
+    const code = extractGeneratorCode(rawResponse)
+    const compiled = await compileProceduralCode(code, paramValues)
+    const nextValidation = await validateGlbBuffer(compiled.glb, profile)
+    return {
+      outcome: 'refined',
+      message: `${detection.name} refined the model from visual inspection (${nextValidation.totalTriangles.toLocaleString()} tris, score ${nextValidation.score}/100).`,
+      output: {
+        code,
+        compiled,
+        validation: nextValidation,
+        agentId: selectedAgentId,
+        agentName: detection.name,
+        modelId: selectedModelId,
+        effort: selectedEffort,
+        attempts: 1
+      }
+    }
+  }
+
   private async runGenerateLoop(
     project: Project,
     profile: RobloxAssetProfile,
@@ -428,7 +549,8 @@ export class ProceduralAgentService {
     cwd: string,
     promptText: string,
     modelId: string | null = null,
-    effort: string | null = null
+    effort: string | null = null,
+    images?: AssetVisualCritiqueImage[]
   ): Promise<string> {
     const collected: string[] = []
     let client: AcpClient | DirectApiClient
@@ -522,7 +644,14 @@ export class ProceduralAgentService {
           this.logger
         )
       }
-      await client.prompt(session.sessionId, promptText, { timeoutMs: AGENT_TIMEOUT_MS })
+      if (client instanceof DirectApiClient && images && images.length > 0) {
+        await client.prompt(session.sessionId, promptText, {
+          timeoutMs: AGENT_TIMEOUT_MS,
+          images
+        })
+      } else {
+        await client.prompt(session.sessionId, promptText, { timeoutMs: AGENT_TIMEOUT_MS })
+      }
     } finally {
       this.activeClients.delete(jobId)
       await client.close().catch(() => undefined)

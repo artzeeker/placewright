@@ -11,6 +11,13 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
 import type { RobloxCollisionFidelity } from '@shared/contracts'
 import { ROBLUE_THEME_TOKENS, type ThemeMode } from '@shared/themeTokens'
+import {
+  buildRigJoints,
+  sampleRigAnimation,
+  type AssetAnimationClip,
+  type AssetRigPreset,
+  type RigJointDef
+} from '@shared/rigPresets'
 import { getDocumentThemeMode, useResolvedThemeMode } from '../lib/theme'
 
 export type ViewportMode = 'shaded' | 'wireframe' | 'clay' | 'normals' | 'uv'
@@ -20,6 +27,10 @@ export type ViewportCameraPreset = 'iso' | 'front' | 'side' | 'top' | 'reset'
 export interface ThreeViewportHandle {
   setCameraPreset: (preset: ViewportCameraPreset) => void
   captureThumbnail: () => string | null
+  captureAngles: (
+    presets?: ViewportCameraPreset[],
+    options?: { includeDummy?: boolean }
+  ) => Record<string, string>
 }
 
 interface ThreeViewportProps {
@@ -32,6 +43,8 @@ interface ThreeViewportProps {
   showCollision: boolean
   collisionFidelity: RobloxCollisionFidelity
   turntable: boolean
+  rigPreset?: AssetRigPreset
+  animationClip?: AssetAnimationClip
   emptyLabel?: string
 }
 
@@ -140,6 +153,8 @@ export const ThreeViewport = forwardRef<ThreeViewportHandle, ThreeViewportProps>
       showCollision,
       collisionFidelity,
       turntable,
+      rigPreset = 'none',
+      animationClip = 'none',
       emptyLabel = 'Select, import, or generate a 3D asset to preview it here.'
     },
     ref
@@ -173,6 +188,11 @@ export const ThreeViewport = forwardRef<ThreeViewportHandle, ThreeViewportProps>
       normalMat: THREE.MeshNormalMaterial
       uvMat: THREE.MeshStandardMaterial
       originalMaterials: Map<THREE.Mesh, THREE.Material | THREE.Material[]>
+      meshRestPoses: Map<THREE.Mesh, { pos: THREE.Vector3; rot: THREE.Euler; name: string }>
+      rigPreset: AssetRigPreset
+      animationClip: AssetAnimationClip
+      rigJoints: RigJointDef[]
+      animStartedAt: number
       modelBox: THREE.Box3
       turntable: boolean
       frameId: number | null
@@ -237,6 +257,51 @@ export const ThreeViewport = forwardRef<ThreeViewportHandle, ThreeViewportProps>
         } catch {
           return null
         }
+      },
+      captureAngles: (presets = ['iso', 'front', 'side'], options) => {
+        const s = stateRef.current
+        const output: Record<string, string> = {}
+        if (!s || contextLost) return output
+        const prevPos = s.camera.position.clone()
+        const prevTarget = s.controls.target.clone()
+        const prevNear = s.camera.near
+        const prevFar = s.camera.far
+        const prevDummy = s.dummyGroup.visible
+        try {
+          if (options?.includeDummy !== undefined) {
+            s.dummyGroup.visible = options.includeDummy
+          }
+          const src = s.renderer.domElement
+          const w = 512
+          const h = 384
+          for (const preset of presets) {
+            applyCameraPreset(preset)
+            const off = document.createElement('canvas')
+            off.width = w
+            off.height = h
+            const ctx2d = off.getContext('2d')
+            if (!ctx2d) continue
+            ctx2d.fillStyle = ROBLUE_THEME_TOKENS[resolvedThemeRef.current].viewport.thumbnailBg
+            ctx2d.fillRect(0, 0, w, h)
+            const scale = Math.max(w / src.width, h / src.height)
+            const sw = w / scale
+            const sh = h / scale
+            const sx = (src.width - sw) * 0.5
+            const sy = (src.height - sh) * 0.5
+            ctx2d.drawImage(src, sx, sy, sw, sh, 0, 0, w, h)
+            output[preset] = off.toDataURL('image/png')
+          }
+        } finally {
+          s.dummyGroup.visible = prevDummy
+          s.camera.position.copy(prevPos)
+          s.controls.target.copy(prevTarget)
+          s.camera.near = prevNear
+          s.camera.far = prevFar
+          s.camera.updateProjectionMatrix()
+          s.controls.update()
+          s.renderer.render(s.scene, s.camera)
+        }
+        return output
       }
     }))
 
@@ -383,6 +448,14 @@ export const ThreeViewport = forwardRef<ThreeViewportHandle, ThreeViewportProps>
         normalMat,
         uvMat,
         originalMaterials: new Map<THREE.Mesh, THREE.Material | THREE.Material[]>(),
+        meshRestPoses: new Map<
+          THREE.Mesh,
+          { pos: THREE.Vector3; rot: THREE.Euler; name: string }
+        >(),
+        rigPreset,
+        animationClip,
+        rigJoints: [] as RigJointDef[],
+        animStartedAt: performance.now(),
         modelBox: new THREE.Box3(),
         turntable,
         frameId: null as number | null,
@@ -395,6 +468,24 @@ export const ThreeViewport = forwardRef<ThreeViewportHandle, ThreeViewportProps>
         if (ctx.turntable && ctx.modelRoot.children.length > 0) {
           ctx.modelRoot.rotation.y += 0.008
           ctx.wireframeGroup.rotation.y = ctx.modelRoot.rotation.y
+        }
+        if (ctx.rigPreset !== 'none' && ctx.animationClip !== 'none' && ctx.rigJoints.length > 0) {
+          const elapsedSec = (performance.now() - ctx.animStartedAt) / 1000
+          const deltas = sampleRigAnimation(ctx.rigJoints, ctx.animationClip, elapsedSec)
+          for (const [mesh, rest] of ctx.meshRestPoses.entries()) {
+            const delta = deltas[rest.name]
+            if (!delta) continue
+            mesh.position.set(
+              rest.pos.x + delta.pos[0] * STUD_METERS,
+              rest.pos.y + delta.pos[1] * STUD_METERS,
+              rest.pos.z + delta.pos[2] * STUD_METERS
+            )
+            mesh.rotation.set(
+              rest.rot.x + (delta.rotDeg[0] * Math.PI) / 180,
+              rest.rot.y + (delta.rotDeg[1] * Math.PI) / 180,
+              rest.rot.z + (delta.rotDeg[2] * Math.PI) / 180
+            )
+          }
         }
         ctx.controls.update()
         ctx.renderer.render(ctx.scene, ctx.camera)
@@ -438,6 +529,23 @@ export const ThreeViewport = forwardRef<ThreeViewportHandle, ThreeViewportProps>
       s.boundsGroup.visible = showBounds
       s.collisionGroup.visible = showCollision
     }, [showGrid, showDummy, showBounds, showCollision, turntable])
+
+    // Sync rig preset & procedural animation clip
+    useEffect(() => {
+      const s = stateRef.current
+      if (!s) return
+      s.rigPreset = rigPreset
+      s.animationClip = animationClip
+      s.animStartedAt = performance.now()
+      const partNames = [...s.meshRestPoses.values()].map((entry) => entry.name)
+      s.rigJoints = buildRigJoints(partNames, rigPreset)
+      if (rigPreset === 'none' || animationClip === 'none') {
+        for (const [mesh, rest] of s.meshRestPoses.entries()) {
+          mesh.position.copy(rest.pos)
+          mesh.rotation.copy(rest.rot)
+        }
+      }
+    }, [rigPreset, animationClip, glbBytes])
 
     // Sync lighting preset
     useEffect(() => {
@@ -576,6 +684,8 @@ export const ThreeViewport = forwardRef<ThreeViewportHandle, ThreeViewportProps>
 
       setLoadError(null)
       s.originalMaterials.clear()
+      s.meshRestPoses.clear()
+      s.rigJoints = []
       for (const group of [s.modelRoot, s.boundsGroup, s.wireframeGroup]) {
         while (group.children.length > 0) {
           const child = group.children[0]
@@ -617,6 +727,12 @@ export const ThreeViewport = forwardRef<ThreeViewportHandle, ThreeViewportProps>
           gltf.scene.traverse((child) => {
             if (child instanceof THREE.Mesh) {
               st.originalMaterials.set(child, child.material)
+              const partName = (child.name || child.parent?.name || `Part${st.meshRestPoses.size + 1}`).trim()
+              st.meshRestPoses.set(child, {
+                pos: child.position.clone(),
+                rot: child.rotation.clone(),
+                name: partName
+              })
               const wire = new THREE.LineSegments(
                 new THREE.WireframeGeometry(child.geometry),
                 wireMat.clone()
@@ -625,6 +741,10 @@ export const ThreeViewport = forwardRef<ThreeViewportHandle, ThreeViewportProps>
               st.wireframeGroup.add(wire)
             }
           })
+          st.rigJoints = buildRigJoints(
+            [...st.meshRestPoses.values()].map((entry) => entry.name),
+            st.rigPreset
+          )
           wireMat.dispose()
 
           st.modelBox.setFromObject(gltf.scene)

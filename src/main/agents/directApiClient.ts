@@ -43,6 +43,7 @@ export interface DirectApiClientOptions {
 interface ChatMsg {
   role: 'system' | 'user' | 'assistant' | 'tool'
   content: string | null
+  images?: Array<{ dataUrl: string; label?: string }>
   tool_call_id?: string
   tool_calls?: Array<{
     id: string
@@ -545,12 +546,19 @@ export class DirectApiClient {
   async prompt(
     sessionId: string,
     text: string,
-    _options?: { timeoutMs?: number }
+    options?: {
+      timeoutMs?: number
+      images?: Array<{ dataUrl: string; label?: string }>
+    }
   ): Promise<PromptResponse> {
     if (this.closed) throw new Error('Direct API client is closed.')
     const controller = new AbortController()
     this.activeAbort = controller
-    this.messages.push({ role: 'user', content: text })
+    this.messages.push({
+      role: 'user',
+      content: text,
+      ...(options?.images && options.images.length > 0 ? { images: options.images } : {})
+    })
 
     try {
       for (let round = 0; round < MAX_TOOL_ROUNDS; round += 1) {
@@ -709,10 +717,29 @@ export class DirectApiClient {
     text: string
     toolCalls: Array<{ id: string; name: string; rawArgs: string }>
   }> {
+    const openAiMessages = this.messages.map((msg) => {
+      if (msg.role === 'user' && msg.images && msg.images.length > 0) {
+        return {
+          role: 'user',
+          content: [
+            { type: 'text', text: msg.content ?? '' },
+            ...msg.images.map((img) => ({
+              type: 'image_url',
+              image_url: { url: img.dataUrl }
+            }))
+          ]
+        }
+      }
+      if (msg.images) {
+        const { images: _ignored, ...rest } = msg
+        return rest
+      }
+      return msg
+    })
     const body: Record<string, unknown> = {
       model: this.modelId,
       stream: true,
-      messages: this.messages
+      messages: openAiMessages
     }
     if (this.tools.length > 0) {
       body.tools = this.tools.map((t) => ({
@@ -831,7 +858,29 @@ export class DirectApiClient {
     for (const msg of this.messages) {
       if (msg.role === 'system') continue
       if (msg.role === 'user') {
-        anthropicMessages.push({ role: 'user', content: msg.content ?? '' })
+        if (msg.images && msg.images.length > 0) {
+          const blocks: Array<Record<string, unknown>> = [
+            { type: 'text', text: msg.content ?? '' }
+          ]
+          for (const img of msg.images) {
+            const match = /^data:(image\/(?:png|jpeg|webp|gif));base64,([A-Za-z0-9+/=\s]+)$/i.exec(
+              img.dataUrl
+            )
+            if (match) {
+              blocks.push({
+                type: 'image',
+                source: {
+                  type: 'base64',
+                  media_type: match[1].toLowerCase(),
+                  data: match[2].replace(/\s+/g, '')
+                }
+              })
+            }
+          }
+          anthropicMessages.push({ role: 'user', content: blocks })
+        } else {
+          anthropicMessages.push({ role: 'user', content: msg.content ?? '' })
+        }
       } else if (msg.role === 'assistant') {
         const blocks: Array<Record<string, unknown>> = []
         if (msg.content) blocks.push({ type: 'text', text: msg.content })

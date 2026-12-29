@@ -2241,5 +2241,39 @@ describe('registerIpcHandlers', () => {
       ).toBe(true)
       expect((await invoke(IPC_CHANNELS.kitsInstall, 'bad')).ok).toBe(false)
     })
+
+    it('validates assets:visual-critique payloads', async () => {
+      const assetsService = {
+        visualCritique: vi.fn(async () => ({
+          status: 'looks-good' as const,
+          message: 'Looks good.',
+          asset: null
+        }))
+      }
+      const customServices = createServices()
+      Object.assign(customServices, {
+        assetsService: assetsService as unknown as IpcServices['assetsService']
+      })
+      electronMock.handlers.clear()
+      registerIpcHandlers(customServices as unknown as IpcServices)
+
+      expect((await invoke(IPC_CHANNELS.assetsVisualCritique, 'bad')).ok).toBe(false)
+      expect(
+        (
+          await invoke(IPC_CHANNELS.assetsVisualCritique, {
+            projectId: 'p1',
+            assetId: 'a1',
+            images: [{ angle: 'iso', dataUrl: 'https://evil.example/a.png' }]
+          })
+        ).ok
+      ).toBe(false)
+      const ok = await invoke(IPC_CHANNELS.assetsVisualCritique, {
+        projectId: 'p1',
+        assetId: 'a1',
+        images: [{ angle: 'iso', dataUrl: 'data:image/png;base64,AAAA' }]
+      })
+      expect(ok.ok).toBe(true)
+      expect(assetsService.visualCritique).toHaveBeenCalledTimes(1)
+    })
   })
 })

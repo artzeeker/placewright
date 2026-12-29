@@ -54,6 +54,8 @@ import {
   type AssetTemplateSummary,
   type AssetUploadResult,
   type AssetUploadRouteStatus,
+  type AssetVisualCritiqueRequest,
+  type AssetVisualCritiqueResult,
   type ChatExportResult,
   type ProceduralParamValues,
   type ProjectAssetBudgetSummary,
@@ -3601,6 +3603,73 @@ export function registerIpcHandlers(services: IpcServices): void {
       }
       return requireAssetsService().exportObjToDir(pid, aid, result.filePaths[0])
     }
+  )
+
+  handle<AssetExportResult>(
+    services,
+    IPC_CHANNELS.assetsExportRbxmx,
+    async (projectId, assetId) => {
+      const pid = requireString(projectId, 'Project id')
+      const aid = requireString(assetId, 'Asset id')
+      const asset = await requireAssetsService().get(pid, aid)
+      const window = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0]
+      const dialogOptions: Electron.SaveDialogOptions = {
+        title: 'Export Roblox Model (.rbxmx)',
+        defaultPath: `${asset.slug}.rbxmx`,
+        filters: [{ name: 'Roblox XML Model (.rbxmx)', extensions: ['rbxmx'] }]
+      }
+      const result = window
+        ? await dialog.showSaveDialog(window, dialogOptions)
+        : await dialog.showSaveDialog(dialogOptions)
+      if (result.canceled || !result.filePath) {
+        return { exported: false, paths: [], message: 'Export cancelled.' }
+      }
+      return requireAssetsService().exportRbxmxToPath(pid, aid, result.filePath)
+    }
+  )
+
+  handle<AssetVisualCritiqueResult>(
+    services,
+    IPC_CHANNELS.assetsVisualCritique,
+    async (rawRequest) => {
+      if (!rawRequest || typeof rawRequest !== 'object' || Array.isArray(rawRequest)) {
+        throw new Error('Visual critique request must be an object.')
+      }
+      const rec = rawRequest as Record<string, unknown>
+      const projectId = requireString(rec.projectId, 'Project id')
+      const assetId = requireString(rec.assetId, 'Asset id')
+      if (!Array.isArray(rec.images) || rec.images.length === 0 || rec.images.length > 6) {
+        throw new Error('Visual critique requires 1 to 6 image snapshots.')
+      }
+      const images = rec.images.map((item) => {
+        if (!item || typeof item !== 'object') {
+          throw new Error('Each snapshot must be an object.')
+        }
+        const entry = item as Record<string, unknown>
+        const angle = requireString(entry.angle, 'Snapshot angle').slice(0, 32)
+        const dataUrl = requireString(entry.dataUrl, 'Snapshot dataUrl')
+        if (!/^data:image\/(?:png|jpeg|webp);base64,/i.test(dataUrl) || dataUrl.length > 4_000_000) {
+          throw new Error('Invalid snapshot image payload.')
+        }
+        return { angle, dataUrl }
+      })
+      const request: AssetVisualCritiqueRequest = {
+        projectId,
+        assetId,
+        images,
+        ...(typeof rec.agentId === 'string' && isAgentId(rec.agentId)
+          ? { agentId: rec.agentId }
+          : {}),
+        ...(typeof rec.modelId === 'string' || rec.modelId === null
+          ? { modelId: rec.modelId as string | null }
+          : {}),
+        ...(typeof rec.effort === 'string' || rec.effort === null
+          ? { effort: rec.effort as string | null }
+          : {})
+      }
+      return requireAssetsService().visualCritique(request)
+    },
+    { mutating: true }
   )
 
   handle<AssetExportResult>(

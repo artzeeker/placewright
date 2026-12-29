@@ -38,6 +38,8 @@ import {
   type AssetUploadEvent,
   type AssetUploadResult,
   type AssetUploadRouteStatus,
+  type AssetVisualCritiqueRequest,
+  type AssetVisualCritiqueResult,
   type McpProbeResult,
   type ProceduralParamValues,
   type ProjectAssetBudgetSummary,
@@ -810,6 +812,17 @@ const api: RoblueApi = {
         IPC_CHANNELS.assetsExportPbrPack,
         projectId,
         assetId
+      ),
+    exportRbxmx: (projectId: string, assetId: string) =>
+      invoke<AssetExportResult>(
+        IPC_CHANNELS.assetsExportRbxmx,
+        projectId,
+        assetId
+      ),
+    visualCritique: (request: AssetVisualCritiqueRequest) =>
+      invoke<AssetVisualCritiqueResult>(
+        IPC_CHANNELS.assetsVisualCritique,
+        request
       ),
     reveal: (projectId: string, assetId: string) =>
       invoke<void>(IPC_CHANNELS.assetsReveal, projectId, assetId),
