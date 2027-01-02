@@ -34,6 +34,7 @@ import { ProcessSupervisor } from '../../src/main/process/processSupervisor'
 import { AcpClient } from '../../src/main/acp/acpClient'
 import { Logger } from '../../src/main/logging/logger'
 import {
+  chatAgentLaunchEnv,
   ChatService,
   pickAutoAllowOption,
   shouldAutoApprovePermission,
@@ -123,6 +124,7 @@ describe('ChatService', () => {
       mcpService?: ChatServiceDeps['mcpService']
       playbookService?: ChatServiceDeps['playbookService']
       studioService?: ChatServiceDeps['studioService']
+      autoTitleEnabled?: boolean
     } = {}
   ): ChatService {
     return new ChatService({
@@ -138,6 +140,7 @@ describe('ChatService', () => {
         serviceEvents.push(event)
       },
       flushDelayMs: 10,
+      autoTitleEnabled: options.autoTitleEnabled ?? false,
       ...options,
       snapshotRoot
     })
@@ -2052,18 +2055,21 @@ process.stdin.on('data', (chunk) => {
     const session = createSession()
     expect(session.permissionMode).toBe('ask')
 
-    const updated = chatService.setSessionPermissionMode(session.id, 'auto-edit')
-    expect(updated.permissionMode).toBe('auto-edit')
-    expect(chatService.getSession(session.id).permissionMode).toBe('auto-edit')
+    const updated = chatService.setSessionPermissionMode(session.id, 'full-auto')
+    expect(updated.permissionMode).toBe('full-auto')
+    expect(chatService.getSession(session.id).permissionMode).toBe('full-auto')
 
     expect(shouldAutoApprovePermission('ask', { toolCallId: '1', kind: 'read', title: 'Read file' })).toBe(false)
-    expect(shouldAutoApprovePermission('auto-read', { toolCallId: '1', kind: 'read', title: 'Read file' })).toBe(true)
-    expect(shouldAutoApprovePermission('auto-read', { toolCallId: '2', kind: 'edit', title: 'Edit file' })).toBe(false)
-    expect(shouldAutoApprovePermission('auto-read', { toolCallId: '3', title: 'get_console_output' })).toBe(true)
-    expect(shouldAutoApprovePermission('auto-edit', { toolCallId: '4', kind: 'edit', title: 'Write file' })).toBe(true)
-    expect(shouldAutoApprovePermission('auto-edit', { toolCallId: '5', kind: 'execute', title: 'Run shell' })).toBe(false)
-    expect(shouldAutoApprovePermission('auto-edit', { toolCallId: '6', title: 'execute_luau' })).toBe(false)
+    expect(shouldAutoApprovePermission('ask', { toolCallId: '2', kind: 'edit', title: 'Edit file' })).toBe(false)
+    expect(shouldAutoApprovePermission('ask', { toolCallId: '3', kind: 'execute', title: 'Run shell' })).toBe(false)
     expect(shouldAutoApprovePermission('full-auto', { toolCallId: '7', kind: 'execute', title: 'Run shell' })).toBe(true)
+    expect(chatAgentLaunchEnv(AGENT_IDS.deepseekHarness, 'ask')).toEqual({
+      DSH_PERMISSION_MODE: 'read-only'
+    })
+    expect(chatAgentLaunchEnv(AGENT_IDS.deepseekHarness, 'full-auto')).toEqual({
+      DSH_PERMISSION_MODE: 'danger-full-access'
+    })
+    expect(chatAgentLaunchEnv(AGENT_IDS.omp, 'ask')).toBeUndefined()
 
     expect(
       pickAutoAllowOption([
@@ -2090,9 +2096,71 @@ process.stdin.on('data', (chunk) => {
     expect(chatService.getSession(session.id).modelId).toBe('opencode-go/test-model')
   })
 
+  it('switches an existing session agent, clears ACP session id, and reconnects on next send', async () => {
+    const switchAgents = new AgentService({
+      detectors: {
+        [AGENT_IDS.deepseekHarness]: new DeepSeekHarnessDetector({
+          versionProbe: async () => '1.2.3'
+        }),
+        [AGENT_IDS.omp]: {
+          detect: async () => ({
+            id: AGENT_IDS.omp,
+            name: 'omp',
+            status: 'ready',
+            source: 'override',
+            commandPath: launcher,
+            version: '1.2.3',
+            message: null,
+            checkedAt: new Date().toISOString()
+          })
+        }
+      }
+    })
+    const switchChatService = createChatService(events, switchAgents)
+    try {
+      settingsService.setActiveAgentId(AGENT_IDS.deepseekHarness)
+      const session = switchChatService.createSession(projectId)
+      await switchChatService.sendMessage(session.id, 'markdown first')
+      await waitFor(() => {
+        const detail = switchChatService.getSession(session.id)
+        return (
+          detail.state === 'ready' &&
+          detail.parts.some((part) => part.kind === 'agent_message')
+        )
+      }, 'initial reply before switching agent')
+
+      switchChatService.setSessionPermissionMode(session.id, 'full-auto')
+      const switched = await switchChatService.switchSessionAgent(session.id, {
+        agentId: AGENT_IDS.omp,
+        modelId: 'opencode-go/switched-model',
+        effort: 'high'
+      })
+      expect(switched.agentId).toBe(AGENT_IDS.omp)
+      expect(switched.modelId).toBe('opencode-go/switched-model')
+      expect(switched.effort).toBe('high')
+      expect(switched.permissionMode).toBe('full-auto')
+      expect(switched.configOptions).toEqual([])
+      expect(switched.availableCommands).toEqual([])
+      expect(switched.state).toBe('ready')
+      expect(switchChatService.getSession(session.id).agentId).toBe(AGENT_IDS.omp)
+
+      await switchChatService.sendMessage(session.id, 'markdown follow up')
+      await waitFor(() => {
+        const detail = switchChatService.getSession(session.id)
+        return (
+          detail.state === 'ready' &&
+          detail.parts.filter((part) => part.kind === 'agent_message').length >= 2
+        )
+      }, 'reply after switching agent')
+      expect(switchChatService.getSession(session.id).agentId).toBe(AGENT_IDS.omp)
+    } finally {
+      await switchChatService.shutdown()
+    }
+  }, 15_000)
+
   it('applies per-agent permission override over global default and persists effort', () => {
     settingsService.setAppPreferences({ defaultPermissionMode: 'ask' })
-    settingsService.setDefaultPermissionForAgent(AGENT_IDS.omp, 'auto-edit')
+    settingsService.setDefaultPermissionForAgent(AGENT_IDS.omp, 'full-auto')
     settingsService.setDefaultEffortForAgent(AGENT_IDS.omp, 'high')
 
     const dshSession = chatService.createSession(projectId, {
@@ -2105,9 +2173,9 @@ process.stdin.on('data', (chunk) => {
       agentId: AGENT_IDS.omp,
       effort: 'max'
     })
-    expect(ompSession.permissionMode).toBe('auto-edit')
+    expect(ompSession.permissionMode).toBe('full-auto')
     expect(ompSession.effort).toBe('max')
-    expect(chatService.getSession(ompSession.id).permissionMode).toBe('auto-edit')
+    expect(chatService.getSession(ompSession.id).permissionMode).toBe('full-auto')
     expect(chatService.getSession(ompSession.id).effort).toBe('max')
   })
 

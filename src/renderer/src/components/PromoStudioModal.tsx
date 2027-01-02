@@ -118,7 +118,7 @@ export function PromoStudioModal({
       setNotice(
         res.value.source === 'ai'
           ? 'Drafted copy with AI.'
-          : 'Loaded editable template copy (no Direct API key configured).'
+          : 'Loaded editable template copy.'
       )
     } finally {
       setDrafting(false)

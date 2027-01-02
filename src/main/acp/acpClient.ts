@@ -7,22 +7,56 @@ import {
   ndJsonStream,
   type AuthenticateResponse,
   type ClientConnection,
+  type ContentBlock,
+  type CreateTerminalRequest,
+  type CreateTerminalResponse,
   type InitializeResponse,
+  type KillTerminalRequest,
+  type KillTerminalResponse,
   type LoadSessionResponse,
   type McpServer,
   type NewSessionResponse,
   type PromptResponse,
+  type ReleaseTerminalRequest,
+  type ReleaseTerminalResponse,
   type RequestPermissionRequest,
   type RequestPermissionResponse,
   type ResumeSessionResponse,
   type SessionConfigOption,
-  type SessionNotification
+  type SessionNotification,
+  type TerminalOutputRequest,
+  type TerminalOutputResponse,
+  type WaitForTerminalExitRequest,
+  type WaitForTerminalExitResponse
 } from '@agentclientprotocol/sdk'
 import { buildCommandInvocation } from '../process/command'
 import type { ProcessSupervisor } from '../process/processSupervisor'
 import { redactText, type Logger } from '../logging/logger'
 
 const STDERR_LINE_BUFFER_LIMIT = 64 * 1024
+
+export interface AcpTerminalHandler {
+  create: (
+    params: CreateTerminalRequest,
+    signal: AbortSignal
+  ) => Promise<CreateTerminalResponse>
+  output: (
+    params: TerminalOutputRequest,
+    signal: AbortSignal
+  ) => Promise<TerminalOutputResponse>
+  waitForExit: (
+    params: WaitForTerminalExitRequest,
+    signal: AbortSignal
+  ) => Promise<WaitForTerminalExitResponse>
+  kill: (
+    params: KillTerminalRequest,
+    signal: AbortSignal
+  ) => Promise<KillTerminalResponse>
+  release: (
+    params: ReleaseTerminalRequest,
+    signal: AbortSignal
+  ) => Promise<ReleaseTerminalResponse>
+}
 
 export interface AcpClientOptions {
   processId: string
@@ -33,6 +67,8 @@ export interface AcpClientOptions {
   logger?: Logger
   appVersion?: string
   clientName?: string
+  env?: NodeJS.ProcessEnv
+  terminalHandler?: AcpTerminalHandler
   onPermissionRequest?: (
     request: RequestPermissionRequest,
     signal: AbortSignal
@@ -86,7 +122,7 @@ export class AcpClient {
       this.options.commandPath,
       this.options.args ?? ['--profile', 'acp']
     )
-    const env = { ...process.env }
+    const env = { ...process.env, ...(this.options.env ?? {}) }
     delete env.ELECTRON_RUN_AS_NODE
 
     const child = this.options.supervisor.spawn(this.options.processId, invocation, {
@@ -211,6 +247,26 @@ export class AcpClient {
           this.options.onSessionUpdate?.(params)
         })
 
+      if (this.options.terminalHandler) {
+        const handler = this.options.terminalHandler
+        app
+          .onRequest(methods.client.terminal.create, ({ params, signal }) =>
+            handler.create(params, signal)
+          )
+          .onRequest(methods.client.terminal.output, ({ params, signal }) =>
+            handler.output(params, signal)
+          )
+          .onRequest(methods.client.terminal.waitForExit, ({ params, signal }) =>
+            handler.waitForExit(params, signal)
+          )
+          .onRequest(methods.client.terminal.kill, ({ params, signal }) =>
+            handler.kill(params, signal)
+          )
+          .onRequest(methods.client.terminal.release, ({ params, signal }) =>
+            handler.release(params, signal)
+          )
+      }
+
       const output = Writable.toWeb(child.stdin) as WritableStream<Uint8Array>
       const input = Readable.toWeb(child.stdout) as unknown as ReadableStream<Uint8Array>
       const stream = ndJsonStream(output, input)
@@ -283,7 +339,7 @@ export class AcpClient {
       methods.agent.initialize,
       {
         protocolVersion: PROTOCOL_VERSION,
-        clientCapabilities: {},
+        clientCapabilities: this.options.terminalHandler ? { terminal: true } : {},
         clientInfo: {
           name: this.options.clientName ?? 'roblue',
           title: 'Roblue',
@@ -437,10 +493,16 @@ export class AcpClient {
     return Array.isArray(result.configOptions) ? result.configOptions : []
   }
 
+  get supportsImagePrompt(): boolean {
+    return this.initializeResult?.agentCapabilities?.promptCapabilities?.image === true
+  }
+
   async prompt(
     sessionId: string,
     text: string,
-    options: RequestOptions = {}
+    options: RequestOptions & {
+      images?: Array<{ dataUrl: string; mimeType: string; label?: string }>
+    } = {}
   ): Promise<PromptResponse> {
     const connection = this.requireConnection()
     const requestOptions = options.timeoutMs
@@ -450,11 +512,24 @@ export class AcpClient {
         }
       : undefined
 
+    const promptBlocks: ContentBlock[] = [{ type: 'text', text }]
+    if (options.images && options.images.length > 0 && this.supportsImagePrompt) {
+      for (const img of options.images) {
+        const commaIndex = img.dataUrl.indexOf(',')
+        const base64 = commaIndex === -1 ? img.dataUrl : img.dataUrl.slice(commaIndex + 1)
+        promptBlocks.push({
+          type: 'image',
+          data: base64.replace(/\s+/g, ''),
+          mimeType: img.mimeType
+        })
+      }
+    }
+
     return connection.agent.request(
       methods.agent.session.prompt,
       {
         sessionId,
-        prompt: [{ type: 'text', text }]
+        prompt: promptBlocks
       },
       requestOptions
     )

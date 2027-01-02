@@ -18,7 +18,6 @@ import {
   type AssetGenerationEvent,
   type AssetUploadEvent,
   type ChatEvent,
-  type DirectApiProviderId,
   type FileChangedEvent,
   type PromoRenderProgressEvent
 } from '@shared/contracts'
@@ -43,7 +42,6 @@ import { SettingsService } from './settings/settingsService'
 import { AgentService } from './agents/agentService'
 import { AgentModelsService } from './agents/agentModelsService'
 import { AgentInstallerService } from './agents/agentInstallerService'
-import { DIRECT_API_PROVIDER_PRESETS } from './agents/directApiModels'
 import { GitHubAuthService } from './git/githubAuthService'
 import { ProcessSupervisor } from './process/processSupervisor'
 import { Logger } from './logging/logger'
@@ -133,6 +131,7 @@ function buildContentSecurityPolicy(): string {
       "script-src 'self'",
       "style-src 'self' 'unsafe-inline'",
       "img-src 'self' data: blob:",
+      "media-src 'self' data: blob:",
       "font-src 'self'",
       "connect-src 'self' blob: data:",
       "worker-src 'self' blob:",
@@ -149,6 +148,7 @@ function buildContentSecurityPolicy(): string {
     `script-src 'self' 'unsafe-inline' ${devOrigin}`,
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data: blob:",
+    "media-src 'self' data: blob:",
     "font-src 'self'",
     `connect-src 'self' blob: data: ${devOrigin} ${wsOrigin} ws: http:`,
     "worker-src 'self' blob:",
@@ -200,53 +200,8 @@ function initializeRuntime(): Runtime {
     settingsService,
     logger
   })
-  const getDirectApiAuth = (): {
-    provider: DirectApiProviderId
-    apiKey: string
-    baseUrl: string
-    customModel: string
-  } | null => {
-    const cfg = settingsService.getDirectApiConfig()
-    if (!secretVault.isAvailable()) return null
-    let apiKey: string | null = null
-    try {
-      apiKey = secretVault.get(`directApi.key.${cfg.provider}`)
-    } catch {
-      return null
-    }
-    if (!apiKey?.trim()) return null
-    if (cfg.provider === 'custom' && !cfg.baseUrl.trim()) return null
-    return {
-      provider: cfg.provider,
-      apiKey: apiKey.trim(),
-      baseUrl: cfg.baseUrl,
-      customModel: cfg.customModel
-    }
-  }
-  const getDirectApiStatus = (): {
-    ready: boolean
-    providerName: string
-    model: string | null
-    message: string | null
-  } => {
-    const cfg = settingsService.getDirectApiConfig()
-    const preset = DIRECT_API_PROVIDER_PRESETS[cfg.provider]
-    const auth = getDirectApiAuth()
-    const ready = Boolean(auth?.apiKey)
-    return {
-      ready,
-      providerName: preset?.name ?? cfg.provider,
-      model: cfg.customModel || preset?.defaultModel || null,
-      message: ready
-        ? null
-        : cfg.provider === 'custom' && secretVault.has(`directApi.key.${cfg.provider}`) && !cfg.baseUrl
-          ? 'Enter a Base URL for your custom OpenAI-compatible provider.'
-          : 'Add an API key in Agent & Settings to use Roblue without installing a CLI agent.'
-    }
-  }
   const agentService = new AgentService({
-    getCustomAgents: () => settingsService.getCustomAgents(),
-    getDirectApiStatus
+    getCustomAgents: () => settingsService.getCustomAgents()
   })
   const supervisor = new ProcessSupervisor()
   const agentInstallerService = new AgentInstallerService({
@@ -268,8 +223,7 @@ function initializeRuntime(): Runtime {
     supervisor,
     logger,
     defaultCwd: userDataPath,
-    appVersion: app.getVersion(),
-    getDirectApiAuth
+    appVersion: app.getVersion()
   })
   const studioService = new StudioService({
     projectService,
@@ -302,7 +256,6 @@ function initializeRuntime(): Runtime {
     projectService,
     settingsService,
     agents: agentService,
-    getDirectApiAuth,
     mcpService,
     playbookService,
     studioService,
@@ -435,8 +388,7 @@ function initializeRuntime(): Runtime {
     settingsService,
     supervisor,
     logger,
-    appVersion: app.getVersion(),
-    getDirectApiAuth
+    appVersion: app.getVersion()
   })
   const sceneSyncService = new SceneSyncService({
     projectService,
@@ -473,7 +425,6 @@ function initializeRuntime(): Runtime {
     supervisor,
     logger,
     appVersion: app.getVersion(),
-    getDirectApiAuth,
     robloxUploadService,
     studioService,
     emitUploadEvent,
@@ -501,7 +452,6 @@ function initializeRuntime(): Runtime {
     projectService,
     supervisor,
     logger,
-    getDirectApiAuth,
     emitProgress: (event: PromoRenderProgressEvent) => {
       for (const window of BrowserWindow.getAllWindows()) {
         if (!window.isDestroyed()) {

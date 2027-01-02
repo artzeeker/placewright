@@ -165,11 +165,12 @@ test('shares built-in required Roblox Studio MCP and custom HTTP MCP across all 
     await expect(customRow).toContainText('1 tool', { timeout: 15_000 })
     await expect(customRow).toContainText('e2e_lookup')
 
-    // Open Workspace (Chat pane), verify indicator shows 2 active, and opens MCP modal (not Settings)
+    // Open Workspace (Chat pane), verify MCP badge lives only in the bottom status bar and opens McpDialog
     await page.getByTestId('tab-workspace').click()
-    const mcpIndicator = page.getByTestId('chat-mcp-indicator')
-    await expect(mcpIndicator).toContainText('2 active', { timeout: 10_000 })
-    await mcpIndicator.click()
+    await expect(page.getByTestId('chat-mcp-indicator')).toHaveCount(0)
+    const statusbarMcp = page.getByTestId('statusbar-mcp')
+    await expect(statusbarMcp).toContainText('MCP 2', { timeout: 10_000 })
+    await statusbarMcp.click()
     const mcpDialog = page.getByTestId('mcp-dialog')
     await expect(mcpDialog).toBeVisible()
     await expect(page.getByTestId('workspace-view')).toBeVisible()
@@ -185,8 +186,8 @@ test('shares built-in required Roblox Studio MCP and custom HTTP MCP across all 
     await page.keyboard.press('Escape')
     await expect(mcpDialog).toHaveCount(0)
 
-    // Status bar MCP button also opens the modal, and Open MCP Settings routes directly to MCP & Cloud tab
-    await page.getByTestId('statusbar-mcp').click()
+    // Open MCP Settings routes directly to MCP & Cloud tab
+    await statusbarMcp.click()
     await expect(mcpDialog).toBeVisible()
     await page.getByTestId('mcp-dialog-open-settings').click()
     await expect(mcpDialog).toHaveCount(0)
@@ -203,9 +204,12 @@ test('shares built-in required Roblox Studio MCP and custom HTTP MCP across all 
     await expect(dshTimeline).toContainText('roblox-studio', { timeout: 15_000 })
     await expect(dshTimeline).toContainText('custom-http')
 
-    // Switch to omp and confirm omp also receives both MCP servers
-    await page.getByLabel('Agent for new chats').selectOption('omp')
+    // Start a new draft chat, switch it to omp, and confirm omp also receives both MCP servers
     await page.getByRole('button', { name: 'New chat' }).first().click()
+    await page.getByTestId('composer-model-trigger').click()
+    await page.getByTestId('model-picker-agent-omp').click()
+    await page.keyboard.press('Escape')
+    await expect(page.getByTestId('composer-model-popover')).toHaveCount(0)
     const ompComposer = page.getByLabel('Message omp')
     await expect(ompComposer).toBeEnabled()
     await ompComposer.fill('echo-mcp')

@@ -755,6 +755,13 @@ export function useGitWorkspace({
     if (!result?.ok || !isActiveProject(pid)) return
     setStatusState({ projectId: pid, value: result.value })
     if (diffTarget && paths.includes(diffTarget.path)) {
+      if (!diffTarget.staged) {
+        const updated = result.value.status.files.find((file) => file.path === diffTarget.path)
+        if (updated && updated.staged && !updated.unstaged) {
+          setDiffTarget({ path: diffTarget.path, staged: true })
+          return
+        }
+      }
       setDiffReloadKey((key) => key + 1)
     }
   }
@@ -766,6 +773,13 @@ export function useGitWorkspace({
     if (!result?.ok || !isActiveProject(pid)) return
     setStatusState({ projectId: pid, value: result.value })
     if (diffTarget && paths.includes(diffTarget.path)) {
+      if (diffTarget.staged) {
+        const updated = result.value.status.files.find((file) => file.path === diffTarget.path)
+        if (updated && updated.unstaged && !updated.staged) {
+          setDiffTarget({ path: diffTarget.path, staged: false })
+          return
+        }
+      }
       setDiffReloadKey((key) => key + 1)
     }
   }
@@ -1267,6 +1281,10 @@ export function useGitWorkspace({
     onDiffOpenedRef.current?.('working')
   }
 
+  function handleSelectDiff(path: string, staged: boolean): void {
+    setDiffTarget({ path, staged })
+  }
+
   function handleClearDiff(): void {
     setDiffTarget(null)
   }
@@ -1404,6 +1422,7 @@ export function useGitWorkspace({
     handleSaveIdentity,
     handleDiscard,
     handleToggleDiff,
+    handleSelectDiff,
     handleClearDiff,
     handleClearCommitDetail,
     confirmDialog

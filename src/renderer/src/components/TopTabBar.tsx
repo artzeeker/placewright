@@ -11,7 +11,6 @@ export function TopTabBar({
   inProject,
   activeProject,
   projects,
-  pendingChangesCount = 0,
   gitDirtyCount = 0,
   updateAvailable = false,
   studioChrome,
@@ -31,7 +30,6 @@ export function TopTabBar({
   inProject: boolean
   activeProject: Project | null
   projects: Project[]
-  pendingChangesCount?: number
   gitDirtyCount?: number
   updateAvailable?: boolean
   studioChrome: StudioChromeState
@@ -99,7 +97,7 @@ export function TopTabBar({
   const otherProjects = projects
     .filter((candidate) => candidate.id !== activeProject?.id)
     .slice(0, 6)
-  const workspaceHasActivity = pendingChangesCount > 0 || gitDirtyCount > 0
+  const workspaceHasActivity = gitDirtyCount > 0
 
   return (
     <header className="top-tabbar" data-testid="top-control-bar">
@@ -249,13 +247,9 @@ export function TopTabBar({
             <span>Workspace</span>
             {workspaceHasActivity ? (
               <span
-                className={`top-tab__dot ${
-                  pendingChangesCount > 0 ? 'top-tab__dot--pending' : 'top-tab__dot--git'
-                }`}
+                className="top-tab__dot top-tab__dot--git"
                 aria-hidden="true"
-                data-testid={
-                  pendingChangesCount > 0 ? 'nav-pending-changes-dot' : 'nav-git-dirty-dot'
-                }
+                data-testid="nav-git-dirty-dot"
               />
             ) : null}
           </button>

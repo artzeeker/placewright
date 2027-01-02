@@ -4459,6 +4459,181 @@ textarea::placeholder {
   margin: 0;
 }
 
+.diff-image-preview {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-height: 240px;
+  height: 100%;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-sunken);
+  overflow: hidden;
+}
+
+.diff-image-preview__stage {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 1 1 auto;
+  min-height: 180px;
+  padding: 20px;
+  background-image:
+    linear-gradient(45deg, var(--surface-subtle-2) 25%, transparent 25%),
+    linear-gradient(-45deg, var(--surface-subtle-2) 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, var(--surface-subtle-2) 75%),
+    linear-gradient(-45deg, transparent 75%, var(--surface-subtle-2) 75%);
+  background-size: 16px 16px;
+  background-position:
+    0 0,
+    0 8px,
+    8px -8px,
+    -8px 0;
+  overflow: auto;
+}
+
+.diff-image-preview__stage img {
+  display: block;
+  max-width: 100%;
+  max-height: min(62vh, 520px);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-xs);
+  box-shadow: var(--shadow-sm);
+  object-fit: contain;
+}
+
+.diff-image-preview__meta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 36px;
+  padding: 5px 12px;
+  border-top: 1px solid var(--border-subtle);
+  background: var(--panel);
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+
+.diff-image-preview__name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+  font-family: var(--font-mono);
+}
+
+.diff-image-preview__stat {
+  flex-shrink: 0;
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.diff-image-preview__reveal {
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
+/* ---------- Material file & folder icons ---------- */
+
+.file-type-icon {
+  display: block;
+  flex-shrink: 0;
+}
+
+/* ---------- Unified diff & layout toggle ---------- */
+
+.diff-mode-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-pill);
+  background: var(--surface-recessed);
+}
+
+.unified-diff {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  height: 100%;
+  font-family: var(--font-mono);
+}
+
+.unified-diff__body {
+  flex: 1;
+}
+
+.unified-diff__hunk {
+  overflow: hidden;
+  padding: 4px 12px;
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-soft);
+  color: var(--text-soft);
+  font-size: 10.5px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.unified-diff__row {
+  display: grid;
+  grid-template-columns: 42px 42px 18px minmax(0, 1fr);
+  align-items: start;
+  border-bottom: 1px solid var(--border-subtle);
+  font-size: 11.5px;
+  line-height: 20px;
+}
+
+.unified-diff__num {
+  padding-right: 8px;
+  color: var(--muted);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  user-select: none;
+}
+
+.unified-diff__sign {
+  color: var(--faint);
+  font-size: 11px;
+  font-weight: 700;
+  text-align: center;
+  user-select: none;
+}
+
+.unified-diff__code {
+  overflow-x: auto;
+  padding-right: 12px;
+  color: var(--text-soft);
+  font-family: inherit;
+  white-space: pre;
+}
+
+.unified-diff__row--add {
+  background: var(--success-tint);
+}
+
+.unified-diff__row--add .unified-diff__sign,
+.unified-diff__row--add .unified-diff__code {
+  color: var(--success-text);
+}
+
+.unified-diff__row--delete {
+  background: var(--danger-tint);
+}
+
+.unified-diff__row--delete .unified-diff__sign,
+.unified-diff__row--delete .unified-diff__code {
+  color: var(--danger-text);
+}
+
+.unified-diff__row--context {
+  background: transparent;
+}
+
 @media (max-width: 1000px) {
   .code-layout {
     grid-template-columns: 204px minmax(0, 1fr);

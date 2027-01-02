@@ -1,20 +1,17 @@
 import { randomUUID } from 'node:crypto'
 import {
-  AGENT_IDS,
   type AgentId,
   type AssetGenerateRequest,
   type AssetGenerationEvent,
   type AssetSessionMessage,
   type AssetStylePreset,
   type AssetVisualCritiqueImage,
-  type DirectApiProviderId,
   type ProceduralParamValues,
   type Project,
   type RobloxAssetProfile,
   type RobloxValidationReport
 } from '@shared/contracts'
 import { AcpClient } from '../acp/acpClient'
-import { DirectApiClient } from '../agents/directApiClient'
 import {
   pickAutoAuthenticateMethod,
   type AgentService
@@ -41,12 +38,6 @@ export interface ProceduralAgentServiceOptions {
   supervisor: ProcessSupervisor
   logger: Logger
   appVersion?: string
-  getDirectApiAuth?: () => {
-    provider: DirectApiProviderId
-    apiKey: string
-    baseUrl: string
-    customModel: string
-  } | null
   emitEvent?: (event: AssetGenerationEvent) => void
 }
 
@@ -141,9 +132,8 @@ export class ProceduralAgentService {
   private readonly supervisor: ProcessSupervisor
   private readonly logger: Logger
   private readonly appVersion: string
-  private readonly getDirectApiAuth?: ProceduralAgentServiceOptions['getDirectApiAuth']
   private readonly emitEvent?: (event: AssetGenerationEvent) => void
-  private readonly activeClients = new Map<string, AcpClient | DirectApiClient>()
+  private readonly activeClients = new Map<string, AcpClient>()
   private readonly cancelledJobs = new Set<string>()
 
   constructor(options: ProceduralAgentServiceOptions) {
@@ -152,7 +142,6 @@ export class ProceduralAgentService {
     this.supervisor = options.supervisor
     this.logger = options.logger
     this.appVersion = options.appVersion ?? '0.1.0'
-    this.getDirectApiAuth = options.getDirectApiAuth
     this.emitEvent = options.emitEvent
   }
 
@@ -296,23 +285,6 @@ export class ProceduralAgentService {
         detection.message ??
           `${provider.name} is not ready. Configure an AI agent in Agent & Settings.`
       )
-    }
-
-    if (selectedAgentId !== AGENT_IDS.directApi) {
-      return {
-        outcome: 'unsupported',
-        message:
-          'Visual Self-Critique requires a vision-capable Built-in API Agent. Select Built-in API Agent in 3D Assets to inspect rendered angles automatically.'
-      }
-    }
-
-    const auth = this.getDirectApiAuth?.()
-    if (!auth?.apiKey) {
-      return {
-        outcome: 'unsupported',
-        message:
-          'Built-in API Agent is not configured. Add a vision-capable API key in Settings > Agents to run Visual Self-Critique.'
-      }
     }
 
     const limits = PROFILE_LIMITS[profile]
@@ -553,69 +525,32 @@ export class ProceduralAgentService {
     images?: AssetVisualCritiqueImage[]
   ): Promise<string> {
     const collected: string[] = []
-    let client: AcpClient | DirectApiClient
-    if (provider.id === AGENT_IDS.directApi) {
-      const auth = this.getDirectApiAuth?.()
-      if (!auth?.apiKey) {
-        throw new Error(
-          'Built-in API Agent is not configured. Add an API key in Agent & Settings.'
-        )
+    const client = new AcpClient({
+      processId: `procedural-3d-${jobId}-${randomUUID().slice(0, 8)}`,
+      commandPath,
+      args,
+      cwd,
+      supervisor: this.supervisor,
+      logger: this.logger,
+      appVersion: this.appVersion,
+      // Strictly code-only & read-only: refuse all tool execution requests.
+      onPermissionRequest: async () => ({
+        outcome: { outcome: 'cancelled' }
+      }),
+      onSessionUpdate: (notification) => {
+        const update = notification.update as unknown as {
+          sessionUpdate?: string
+          content?: { type?: string; text?: string }
+        }
+        if (
+          update?.sessionUpdate === 'agent_message_chunk' &&
+          update.content?.type === 'text' &&
+          typeof update.content.text === 'string'
+        ) {
+          collected.push(update.content.text)
+        }
       }
-      client = new DirectApiClient({
-        processId: `procedural-3d-${jobId}-${randomUUID().slice(0, 8)}`,
-        provider: auth.provider,
-        apiKey: auth.apiKey,
-        baseUrl: auth.baseUrl || undefined,
-        defaultModel: modelId || auth.customModel || undefined,
-        cwd,
-        supervisor: this.supervisor,
-        logger: this.logger,
-        allowTools: false,
-        onPermissionRequest: async () => ({
-          outcome: { outcome: 'cancelled' }
-        }),
-        onSessionUpdate: (notification) => {
-          const update = notification.update as unknown as {
-            sessionUpdate?: string
-            content?: { type?: string; text?: string }
-          }
-          if (
-            update?.sessionUpdate === 'agent_message_chunk' &&
-            update.content?.type === 'text' &&
-            typeof update.content.text === 'string'
-          ) {
-            collected.push(update.content.text)
-          }
-        }
-      })
-    } else {
-      client = new AcpClient({
-        processId: `procedural-3d-${jobId}-${randomUUID().slice(0, 8)}`,
-        commandPath,
-        args,
-        cwd,
-        supervisor: this.supervisor,
-        logger: this.logger,
-        appVersion: this.appVersion,
-        // Strictly code-only & read-only: refuse all tool execution requests.
-        onPermissionRequest: async () => ({
-          outcome: { outcome: 'cancelled' }
-        }),
-        onSessionUpdate: (notification) => {
-          const update = notification.update as unknown as {
-            sessionUpdate?: string
-            content?: { type?: string; text?: string }
-          }
-          if (
-            update?.sessionUpdate === 'agent_message_chunk' &&
-            update.content?.type === 'text' &&
-            typeof update.content.text === 'string'
-          ) {
-            collected.push(update.content.text)
-          }
-        }
-      })
-    }
+    })
     this.activeClients.set(jobId, client)
     try {
       const init = await client.initialize({ timeoutMs: AGENT_TIMEOUT_MS })
@@ -644,10 +579,19 @@ export class ProceduralAgentService {
           this.logger
         )
       }
-      if (client instanceof DirectApiClient && images && images.length > 0) {
+      if (images && images.length > 0) {
+        if (!client.supportsImagePrompt) {
+          throw new Error(
+            'The selected ACP agent does not advertise image input support for Visual Self-Critique.'
+          )
+        }
         await client.prompt(session.sessionId, promptText, {
           timeoutMs: AGENT_TIMEOUT_MS,
-          images
+          images: images.map((img) => ({
+            dataUrl: img.dataUrl,
+            mimeType: 'image/png',
+            label: img.angle
+          }))
         })
       } else {
         await client.prompt(session.sessionId, promptText, { timeoutMs: AGENT_TIMEOUT_MS })

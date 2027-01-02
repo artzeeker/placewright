@@ -34,7 +34,7 @@ Roblue รวมการ scaffold โปรเจ็ค, แชทกับ AI 
 
 | Local-First และปลอดภัย | ใช้ AI Agent ได้หลากหลาย | ครบวงจรสำหรับ Roblox |
 | :--- | :--- | :--- |
-| ไฟล์โปรเจ็คคือ source of truth ข้อมูลลับเข้ารหัสใน `safeStorage` ของ OS และทุกการแก้ไขจาก AI รีวิวก่อน accept หรือ commit ได้ | เชื่อม ACP CLI agent ในเครื่องผ่าน stdio, ติดตั้ง agent ยอดนิยมได้ในคลิกเดียว หรือใช้ Built-in Direct API Agent ด้วย API key ของคุณเอง | scaffold ด้วย Rokit & Rojo, แก้ไข Luau ใน Monaco, จัดการ Git & GitHub, สร้าง/นำเข้า 3D asset และคุม playtest, console, screenshot ของ Studio |
+| ไฟล์โปรเจ็คคือ source of truth ข้อมูลลับเข้ารหัสใน `safeStorage` ของ OS และทุกการแก้ไขจาก AI รีวิวก่อน accept หรือ commit ได้ | เชื่อม ACP CLI agent ในเครื่องผ่าน stdio และติดตั้ง ACP agent ยอดนิยมได้ในคลิกเดียว | scaffold ด้วย Rokit & Rojo, แก้ไข Luau ใน Monaco, จัดการ Git & GitHub, สร้าง/นำเข้า 3D asset และคุม playtest, console, screenshot ของ Studio |
 
 ## ดาวน์โหลด
 
@@ -53,7 +53,7 @@ Roblue รวมการ scaffold โปรเจ็ค, แชทกับ AI 
 | :--- | :--- |
 | **Studio Shell** | เปิดแอปแบบ maximized, แถบแท็บด้านบนสไตล์ Roblox Studio (`Starter`, `Workspace` 3 ช่อง, `Assets`, `Studio`, `Settings`), แถบสถานะด้านล่าง (`StatusBar`), Command Palette (`Ctrl+K`), ฟอนต์ Noto Sans Thai, ธีม dark/light และโหมด compact |
 | **Projects & Setup** | จัดการรายการโปรเจ็คในเครื่องพร้อม Relocate และ Clone repo, wizard สร้างโปรเจ็ค Luau + Rojo (`.rbxsetup.json` schema v1, Rokit toolchain ที่ pin ไว้, เทมเพลต Baseplate, ไฟล์ `AGENTS.md`), Setup Pipeline พร้อมตัวติดตั้งเครื่องมือ, ตัวอัปเดต toolchain และ checklist สภาพแวดล้อมรายโปรเจ็ค |
-| **AI Chat & Safety** | แชทที่ผูกกับโปรเจ็คพร้อมค้นหา, ปักหมุด, เปลี่ยนชื่อในที่, export Markdown, คิวข้อความ, streaming Markdown (copy-code, retry, edit & resend), `@file` autocomplete, Prompt Starters, ตัวดู `AGENTS.md`, แสดง ACP `plan` / token usage / `configOptions`, โหมด permission (`ask`, `auto-read`, `auto-edit`, `full-auto`), SQLite Permission Audit, desktop notification, reconnect/resume และ baseline snapshot ต่อ turn พร้อม diff และ accept/revert |
+| **AI Chat & Safety** | แชทที่ผูกกับโปรเจ็คพร้อมค้นหา, ปักหมุด, เปลี่ยนชื่อในที่, export Markdown, คิวข้อความ, streaming Markdown (copy-code, retry, edit & resend), `@file` autocomplete, Prompt Starters, ตัวดู `AGENTS.md`, แสดง ACP `plan` / token usage / `configOptions`, โหมด permission (`Ask for approval`, `Full access`), SQLite Permission Audit, desktop notification, reconnect/resume และสรุปไฟล์ที่เปลี่ยนต่อ turn พร้อม diff และ revert |
 | **Code & Review** | Monaco Editor 0.58 แบบ lazy-load พร้อมธีม `roblue-dark` / `roblue-light`, Luau Monarch tokenizer, แก้ไขหลายแท็บ, File CRUD, live `fs.watch`, Quick Open (`Ctrl+P`), Workspace Search (`Ctrl+Shift+F`), StyLua format, Selene lint และ Review แบบ side-by-side |
 | **Git & GitHub** | init repo, stage, commit, amend, **สร้างข้อความ commit ด้วย AI**, history & commit graph, branch, remote, fetch/push/fast-forward pull, stash, working-tree diff, discard, conflict continue/abort, **built-in GitHub auth** (OAuth device flow หรือ PAT ที่เข้ารหัส) และเชื่อมต่อ GitHub CLI (`gh`) สำหรับ publish, PR และ clone |
 | **3D Asset Forge** | pipeline สร้างและนำเข้า asset 3 มิติ พร้อม Three.js viewport, OBJ/PNG codecs, แยก mesh, สร้าง LOD, ตัวช่วยแปลง FBX, ตรวจมาตรฐาน Roblox, อัปโหลดขึ้น Roblox Open Cloud และซิงก์ catalog |
@@ -65,8 +65,7 @@ Roblue รวมการ scaffold โปรเจ็ค, แชทกับ AI 
 
 | ประเภท | รายการที่รองรับ |
 | :--- | :--- |
-| **ACP CLI Agents** | **DeepSeek Harness**, **omp**\*, **Antigravity (`agy`)**, **Claude Code (ACP)**\*, **OpenAI Codex (ACP)**\*, **OpenCode**\*, **Pi (ACP)**\*, **Grok Build**\*, **Gemini CLI**\* รวมถึงการตรวจจับอัตโนมัติและการเพิ่ม custom launcher |
-| **Built-in Direct API** | agent ในตัว (ไม่ต้องติดตั้ง CLI) รองรับ **DeepSeek**, **Gemini**, **OpenAI**, **Anthropic**, **OpenRouter** และ custom endpoint แบบ OpenAI-compatible |
+| **ACP CLI Agents** | **DeepSeek Harness**, **Antigravity (`agy`)**\*, **omp**\*, **Claude Code (ACP)**\*, **OpenAI Codex (ACP)**\*, **Grok Build**\*, **OpenCode**, **Pi (ACP)**, **Gemini CLI** รวมถึงการตรวจจับอัตโนมัติและการเพิ่ม custom launcher |
 | **Central MCP Hub** | **Roblox Studio MCP** แบบ built-in ที่จำเป็น, เซิร์ฟเวอร์ custom (`stdio` / `http` / `sse`) และ remote presets (**GitHub Remote MCP**, **Context7 Docs MCP**) |
 
 <sup>\* ติดตั้งได้ในคลิกเดียวจากภายในแอป (`npm` หรือ `winget`)</sup>
@@ -87,7 +86,7 @@ flowchart LR
   subgraph Main["Main Process"]
     DB["SQLite (node:sqlite, WAL, v1-v8)"]
     Vault["SecretVault (safeStorage)"]
-    Agents["AgentService (ACP stdio + Direct API)"]
+    Agents["AgentService (ACP stdio)"]
     MCP["McpService (Studio + Custom + Remote)"]
     Core["Chat / ChangeTracker / Files / Scaffold / Git"]
     Assets["AssetsService & Open Cloud"]

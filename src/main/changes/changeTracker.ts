@@ -598,8 +598,10 @@ export class ChangeTracker {
   async revertFiles(
     snapshotDir: string,
     projectPath: string,
-    files: ChangeFileEntry[]
+    files: ChangeFileEntry[],
+    options?: { force?: boolean }
   ): Promise<void> {
+    const force = options?.force === true
     const safeSnapshotDir = this.assertSnapshotDir(snapshotDir)
     const beforeDir = path.join(safeSnapshotDir, 'before')
     const root = path.resolve(projectPath)
@@ -627,7 +629,7 @@ export class ChangeTracker {
       if (entry.status === 'added') {
         if (current.kind === 'missing') {
           action = 'none'
-        } else if (current.kind === 'file' && current.hash === entry.afterHash) {
+        } else if (current.kind === 'file' && (force || current.hash === entry.afterHash)) {
           action = 'remove'
         } else {
           throw new Error(
@@ -635,14 +637,14 @@ export class ChangeTracker {
           )
         }
       } else if (entry.status === 'modified') {
-        if (entry.beforeHash === null || entry.afterHash === null) {
+        if (entry.beforeHash === null || (!force && entry.afterHash === null)) {
           throw new Error(`Cannot revert "${entry.path}": the change record is incomplete.`)
         }
         baselineHash = entry.beforeHash
-        if (current.kind === 'file' && current.hash === entry.afterHash) {
-          action = 'restore'
-        } else if (current.kind === 'file' && current.hash === entry.beforeHash) {
+        if (current.kind === 'file' && current.hash === entry.beforeHash) {
           action = 'none'
+        } else if (force || (current.kind === 'file' && current.hash === entry.afterHash)) {
+          action = 'restore'
         } else {
           throw new Error(
             `Cannot revert "${entry.path}": the file changed after the turn ended or is no longer a regular file.`
@@ -656,10 +658,10 @@ export class ChangeTracker {
           throw new Error(`Cannot revert "${entry.path}": the change record is incomplete.`)
         }
         baselineHash = entry.beforeHash
-        if (current.kind === 'missing') {
-          action = 'restore'
-        } else if (current.kind === 'file' && current.hash === entry.beforeHash) {
+        if (current.kind === 'file' && current.hash === entry.beforeHash) {
           action = 'none'
+        } else if (force || current.kind === 'missing') {
+          action = 'restore'
         } else {
           throw new Error(
             `Cannot revert "${entry.path}": the file changed after the turn ended or is no longer a regular file.`
@@ -835,6 +837,51 @@ export class ChangeTracker {
     }
   }
 
+  async saveChatImageAttachment(
+    sessionId: string,
+    attachmentId: string,
+    dataUrl: string,
+    mimeType: string
+  ): Promise<string> {
+    if (!TURN_ID_PATTERN.test(sessionId) || !TURN_ID_PATTERN.test(attachmentId)) {
+      throw new Error('Invalid chat attachment identifier.')
+    }
+    const commaIndex = dataUrl.indexOf(',')
+    const base64 = (commaIndex === -1 ? dataUrl : dataUrl.slice(commaIndex + 1)).replace(/\s+/g, '')
+    const buffer = Buffer.from(base64, 'base64')
+    if (buffer.length === 0 || buffer.length > 10 * 1024 * 1024) {
+      throw new Error('Chat image attachment size is out of range.')
+    }
+    const ext =
+      mimeType === 'image/jpeg'
+        ? 'jpg'
+        : mimeType === 'image/webp'
+          ? 'webp'
+          : mimeType === 'image/gif'
+            ? 'gif'
+            : 'png'
+    const dir = path.join(path.resolve(this.snapshotRoot), 'attachments', sessionId)
+    await mkdir(dir, { recursive: true })
+    const destination = path.join(dir, `${attachmentId}.${ext}`)
+    await writeFile(destination, buffer)
+    return destination
+  }
+
+  async removeSessionAttachments(sessionId: string): Promise<void> {
+    if (!TURN_ID_PATTERN.test(sessionId)) {
+      return
+    }
+    const dir = path.join(path.resolve(this.snapshotRoot), 'attachments', sessionId)
+    try {
+      await rm(dir, { recursive: true, force: true })
+    } catch (error) {
+      this.logger?.warn('Failed to remove chat image attachments directory', {
+        sessionId,
+        error: errorMessage(error)
+      })
+    }
+  }
+
   async cleanupOrphanSnapshots(activeTurnIds: Set<string>): Promise<number> {
     const root = path.resolve(this.snapshotRoot)
     let entries: Dirent[]
@@ -852,7 +899,7 @@ export class ChangeTracker {
       if (!entry.isDirectory() || entry.isSymbolicLink()) {
         continue
       }
-      if (activeTurnIds.has(entry.name)) {
+      if (entry.name === 'attachments' || activeTurnIds.has(entry.name)) {
         continue
       }
       try {

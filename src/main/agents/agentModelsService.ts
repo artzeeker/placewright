@@ -4,19 +4,47 @@ import type {
   AgentId,
   AgentModelOption,
   AgentModelsResult,
-  ChatConfigOptionView,
-  DirectApiProviderId
+  ChatConfigOptionView
 } from '@shared/contracts'
-import { AGENT_IDS } from '@shared/contracts'
 import { AcpClient } from '../acp/acpClient'
 import { pickAutoAuthenticateMethod, type AgentService } from './agentService'
-import { DIRECT_API_PROVIDER_PRESETS, discoverDirectApiModels } from './directApiModels'
 import type { Logger } from '../logging/logger'
 import type { ProcessSupervisor } from '../process/processSupervisor'
 import type { SettingsService } from '../settings/settingsService'
 
 const MODELS_CACHE_TTL_MS = 5 * 60_000
-const MODELS_PROBE_TIMEOUT_MS = 20_000
+const MODELS_PROBE_TIMEOUT_MS = 25_000
+
+const CANONICAL_EFFORT_ORDER = [
+  'off',
+  'none',
+  'minimal',
+  'low',
+  'medium',
+  'high',
+  'xhigh',
+  'max'
+] as const
+
+const FALLBACK_EFFORT_LABELS: Record<string, string> = {
+  off: 'Off',
+  none: 'None',
+  minimal: 'Minimal',
+  low: 'Low',
+  medium: 'Medium',
+  high: 'High',
+  xhigh: 'XHigh',
+  max: 'Max'
+}
+
+export function normalizeEffortOptionName(value: string, name: string): string {
+  const lower = value.trim().toLowerCase()
+  if (lower === 'xhigh') {
+    return 'XHigh'
+  }
+  const trimmedName = name.trim()
+  return trimmedName || (FALLBACK_EFFORT_LABELS[lower] ?? value)
+}
 
 export interface ExtractedModelsInfo {
   configOptionId: string | null
@@ -112,7 +140,10 @@ export function extractModelsFromSessionResponse(
   )
   const effortInfo = effortOption
     ? (() => {
-        const effortOptions = parseSelectOptions(effortOption.options)
+        const effortOptions = parseSelectOptions(effortOption.options).map((opt) => ({
+          ...opt,
+          name: normalizeEffortOptionName(opt.value, opt.name)
+        }))
         return {
           effortConfigOptionId:
             typeof effortOption.id === 'string' ? effortOption.id : 'reasoning_effort',
@@ -131,6 +162,11 @@ export function extractModelsFromSessionResponse(
       })()
     : emptyEffort
 
+  const legacyModels =
+    record.models && typeof record.models === 'object'
+      ? (record.models as Record<string, unknown>)
+      : null
+
   const modelOption = configOptions.find(
     (opt) =>
       opt &&
@@ -140,6 +176,60 @@ export function extractModelsFromSessionResponse(
 
   if (modelOption) {
     const models = parseSelectOptions(modelOption.options)
+    if (legacyModels && Array.isArray(legacyModels.availableModels)) {
+      const availableIds = new Set<string>()
+      for (const item of legacyModels.availableModels) {
+        if (!item || typeof item !== 'object') continue
+        const rec = item as Record<string, unknown>
+        const id =
+          typeof rec.modelId === 'string'
+            ? rec.modelId
+            : typeof rec.id === 'string'
+              ? rec.id
+              : typeof rec.value === 'string'
+                ? rec.value
+                : ''
+        if (id.trim()) {
+          availableIds.add(id.trim())
+        }
+      }
+      const effortLabelByValue = new Map<string, string>()
+      for (const opt of effortInfo.effortOptions) {
+        effortLabelByValue.set(opt.value.toLowerCase(), opt.name)
+      }
+      const legacyCurrentModelId =
+        typeof legacyModels.currentModelId === 'string'
+          ? legacyModels.currentModelId.trim()
+          : ''
+
+      for (const model of models) {
+        const matchedEfforts: AgentModelOption[] = []
+        let matchedDefaultEffort: string | null = null
+        for (const suffix of CANONICAL_EFFORT_ORDER) {
+          const variantId = `${model.value}-${suffix}`
+          if (availableIds.has(variantId)) {
+            const label =
+              effortLabelByValue.get(suffix) ?? FALLBACK_EFFORT_LABELS[suffix] ?? suffix
+            matchedEfforts.push({
+              value: suffix,
+              name: normalizeEffortOptionName(suffix, label),
+              group: null,
+              description: null
+            })
+            if (legacyCurrentModelId === variantId) {
+              matchedDefaultEffort = suffix
+            }
+          }
+        }
+        if (matchedEfforts.length > 0) {
+          model.effortOptions = matchedEfforts
+          model.defaultEffort = matchedDefaultEffort
+        } else if (availableIds.has(model.value)) {
+          model.effortOptions = []
+          model.defaultEffort = null
+        }
+      }
+    }
     return {
       configOptionId: typeof modelOption.id === 'string' ? modelOption.id : 'model',
       currentModelId:
@@ -153,10 +243,6 @@ export function extractModelsFromSessionResponse(
   }
 
   // Fallback for legacy ACP servers returning { models: { currentModelId, availableModels } }
-  const legacyModels =
-    record.models && typeof record.models === 'object'
-      ? (record.models as Record<string, unknown>)
-      : null
   if (legacyModels && Array.isArray(legacyModels.availableModels)) {
     const models: AgentModelOption[] = []
     for (const item of legacyModels.availableModels) {
@@ -293,12 +379,6 @@ export interface AgentModelsServiceOptions {
   logger: Logger
   defaultCwd: string
   appVersion?: string
-  getDirectApiAuth?: () => {
-    provider: DirectApiProviderId
-    apiKey: string
-    baseUrl: string
-    customModel: string
-  } | null
 }
 
 export class AgentModelsService {
@@ -353,46 +433,6 @@ export class AgentModelsService {
     cwd: string
   ): Promise<AgentModelsResult> {
     const checkedAt = new Date().toISOString()
-    if (agentId === AGENT_IDS.directApi) {
-      const auth = this.options.getDirectApiAuth?.()
-      if (!auth) {
-        return {
-          agentId,
-          configOptionId: null,
-          currentModelId: null,
-          models: [],
-          supported: false,
-          effortConfigOptionId: null,
-          effortOptionName: null,
-          currentEffort: null,
-          effortOptions: [],
-          effortSupported: false,
-          checkedAt,
-          error: 'Built-in API Agent is not configured yet.'
-        }
-      }
-      const preset = DIRECT_API_PROVIDER_PRESETS[auth.provider]
-      const discovered = await discoverDirectApiModels(
-        auth.provider,
-        auth.apiKey,
-        auth.baseUrl,
-        auth.customModel
-      )
-      return {
-        agentId,
-        configOptionId: 'model',
-        currentModelId: discovered.defaultModel,
-        models: discovered.models,
-        supported: discovered.models.length > 0,
-        effortConfigOptionId: 'reasoning_effort',
-        effortOptionName: 'Reasoning effort',
-        currentEffort: 'high',
-        effortOptions: preset.effortOptions,
-        effortSupported: preset.effortOptions.length > 0,
-        checkedAt,
-        error: null
-      }
-    }
     let provider
     try {
       provider = this.options.agentService.getProvider(agentId)

@@ -5,6 +5,7 @@ import type {
   ChangesPart,
   ChatConfigOptionView,
   ChatEvent,
+  ChatImageAttachment,
   ChatPermissionMode,
   ChatSessionDetail,
   ChatSessionState,
@@ -13,6 +14,7 @@ import type {
   FeatureAgentConfig,
   McpServerView,
   PermissionAuditEntry,
+  PlanPart,
   PlaybookChapterSummary,
   Project,
   ProjectMapPreview,
@@ -24,6 +26,10 @@ import { agentDisplayName, BUILTIN_ROBLOX_MCP_ID } from '@shared/contracts'
 import { clearChatDraft, DRAFT_SESSION_KEY, getChatDraft } from '../components/ChatComposer'
 import type { DraftOverride } from '../components/ChatComposer'
 import { useConfirmDialog } from '../components/ConfirmDialog'
+import {
+  buildUnifiedBackgroundCommands,
+  computeContextMeter
+} from '../lib/chatCommands'
 import { pushToast } from '../lib/toast'
 
 export { DRAFT_SESSION_KEY }
@@ -58,7 +64,9 @@ function toSummary(detail: ChatSessionDetail): ChatSessionSummary {
     modelId: detail.modelId,
     effort: detail.effort,
     usage: detail.usage,
-    configOptions: detail.configOptions
+    configOptions: detail.configOptions,
+    availableCommands: detail.availableCommands,
+    backgroundCommands: detail.backgroundCommands
   }
 }
 
@@ -207,6 +215,10 @@ function applyPartEvent(detail: ChatSessionDetail, event: ChatEvent): ChatSessio
     }
   }
 
+  if (event.type === 'session_rewound') {
+    return event.detail
+  }
+
   return detail
 }
 
@@ -265,6 +277,10 @@ function replayBufferedEvents(
     }
     if (event.type === 'part_delta') {
       next = applyDelta(next, event.partId, event.delta)
+      continue
+    }
+    if (event.type === 'background_commands_updated') {
+      next = { ...next, backgroundCommands: event.commands }
     }
   }
   return next
@@ -362,6 +378,7 @@ export function useChatWorkspace({
   const [changeErrors, setChangeErrors] = useState<Record<string, string>>({})
   const [draftOverride, setDraftOverride] = useState<DraftOverride | null>(null)
   const [restarting, setRestarting] = useState(false)
+  const [rewinding, setRewinding] = useState(false)
   const [guidance, setGuidance] = useState<string | null>(null)
   const [guidanceLoaded, setGuidanceLoaded] = useState(false)
   const [guidanceError, setGuidanceError] = useState<string | null>(null)
@@ -867,6 +884,25 @@ export function useChatWorkspace({
 
       // Flush pending deltas before a structural/session event so ordering is exact.
       flushDeltas()
+      if (event.type === 'session_rewound') {
+        clearBufferedDeltas()
+        optimisticTurnRef.current = null
+        liveStreamPartIdsRef.current = new Set()
+        detailRef.current = event.detail
+        setOptimisticTurn(null)
+        setLiveStreamPartIds(new Set())
+        setDetail(event.detail)
+        setSessions((previous) => upsertSession(previous, toSummary(event.detail)))
+        return
+      }
+      if (event.type === 'background_commands_updated') {
+        setDetail((previous) =>
+          previous && previous.id === event.sessionId
+            ? { ...previous, backgroundCommands: event.commands }
+            : previous
+        )
+        return
+      }
       if (event.type === 'part_created') {
         if (
           event.part.kind === 'user_message' &&
@@ -970,6 +1006,16 @@ export function useChatWorkspace({
       ? newChatAgentId
       : detail.agentId
     : newChatAgentId
+  const effectiveDetailModelId = detail
+    ? detail.parts.length === 0
+      ? newChatModelId
+      : (detail.modelId ?? null)
+    : newChatModelId
+  const effectiveDetailEffort = detail
+    ? detail.parts.length === 0
+      ? newChatEffort
+      : (detail.effort ?? null)
+    : newChatEffort
   const sessionAgent = detail
     ? (agents.find((candidate) => candidate.id === effectiveDetailAgentId) ?? null)
     : null
@@ -1018,6 +1064,38 @@ export function useChatWorkspace({
     }
     return [...baseParts, optimisticTurn.userPart]
   }, [detail?.id, detail?.parts, draftNewChat, optimisticTurn])
+
+  const activePlan = useMemo<PlanPart | null>(() => {
+    for (let i = displayParts.length - 1; i >= 0; i -= 1) {
+      const part = displayParts[i]
+      if (part.kind === 'plan' && part.entries.length > 0) {
+        return part
+      }
+    }
+    return null
+  }, [displayParts])
+
+  const backgroundCommands = useMemo(
+    () => buildUnifiedBackgroundCommands(detail?.backgroundCommands ?? [], displayParts),
+    [detail?.backgroundCommands, displayParts]
+  )
+
+  const contextMeter = useMemo(
+    () => computeContextMeter(detail?.usage ?? null),
+    [detail?.usage]
+  )
+
+  const lastUserMessageText = useMemo<string | null>(() => {
+    for (let i = displayParts.length - 1; i >= 0; i -= 1) {
+      const part = displayParts[i]
+      if (part.kind === 'user_message' && part.text.trim()) {
+        return part.text
+      }
+    }
+    return null
+  }, [displayParts])
+
+  const availableCommands = detail?.availableCommands ?? []
 
   const scrollTimelineToBottom = useCallback(() => {
     const element = timelineRef.current
@@ -1338,36 +1416,43 @@ export function useChatWorkspace({
     }
   }, [projectId])
 
-  const sendText = useCallback(async (text: string): Promise<boolean> => {
-    const existingSessionId = selectedRef.current
-    const isDraft = draftNewChatRef.current && !existingSessionId
-    const projectIdAtStart = projectIdRef.current
-    const content = text.trim()
-    if ((!existingSessionId && !isDraft) || !content || sendingRef.current || !projectIdAtStart) {
-      return false
-    }
-    const epoch = sendEpochRef.current
-    const now = new Date().toISOString()
-    const clientId = `optimistic-${Date.now()}`
-    const roleId = selectedRoleIdRef.current
-    const roleLabel = roleId
-      ? (rolePresetsRef.current.find((role) => role.id === roleId)?.label ?? undefined)
-      : undefined
-    const basePartCount = detailRef.current?.id === existingSessionId
-      ? detailRef.current.parts.length
-      : 0
-    const initialKey = existingSessionId ?? DRAFT_SESSION_KEY
-    const userPart: UserMessagePart = {
-      id: clientId,
-      sessionId: initialKey,
-      seq: basePartCount + 1,
-      kind: 'user_message',
-      text: content,
-      ...(roleId ? { roleId } : {}),
-      ...(roleLabel ? { roleLabel } : {}),
-      createdAt: now,
-      updatedAt: now
-    }
+  const sendText = useCallback(
+    async (text: string, images?: ChatImageAttachment[]): Promise<boolean> => {
+      const existingSessionId = selectedRef.current
+      const isDraft = draftNewChatRef.current && !existingSessionId
+      const projectIdAtStart = projectIdRef.current
+      const content = text.trim()
+      const attachedImages = images && images.length > 0 ? images : []
+      if (
+        (!existingSessionId && !isDraft) ||
+        (!content && attachedImages.length === 0) ||
+        sendingRef.current ||
+        !projectIdAtStart
+      ) {
+        return false
+      }
+      const epoch = sendEpochRef.current
+      const now = new Date().toISOString()
+      const clientId = `optimistic-${Date.now()}`
+      const roleId = selectedRoleIdRef.current
+      const roleLabel = roleId
+        ? (rolePresetsRef.current.find((role) => role.id === roleId)?.label ?? undefined)
+        : undefined
+      const basePartCount =
+        detailRef.current?.id === existingSessionId ? detailRef.current.parts.length : 0
+      const initialKey = existingSessionId ?? DRAFT_SESSION_KEY
+      const userPart: UserMessagePart = {
+        id: clientId,
+        sessionId: initialKey,
+        seq: basePartCount + 1,
+        kind: 'user_message',
+        text: content,
+        ...(attachedImages.length > 0 ? { images: attachedImages } : {}),
+        ...(roleId ? { roleId } : {}),
+        ...(roleLabel ? { roleLabel } : {}),
+        createdAt: now,
+        updatedAt: now
+      }
     const optimistic: OptimisticTurn = {
       clientId,
       sessionId: initialKey,
@@ -1476,6 +1561,7 @@ export function useChatWorkspace({
         agentId?: AgentId | null
         modelId?: string | null
         effort?: string | null
+        images?: ChatImageAttachment[]
       } = {}
       if (roleId) {
         sendOptions.roleId = roleId
@@ -1484,6 +1570,9 @@ export function useChatWorkspace({
         sendOptions.agentId = cfg.agentId
         sendOptions.modelId = cfg.modelId
         sendOptions.effort = cfg.effort
+      }
+      if (attachedImages.length > 0) {
+        sendOptions.images = attachedImages
       }
       const result =
         Object.keys(sendOptions).length > 0
@@ -1565,6 +1654,62 @@ export function useChatWorkspace({
     const next = current.filter((_, itemIndex) => itemIndex !== index)
     queuedRef.current = { ...queuedRef.current, [sessionId]: next }
     setQueuedBySession(queuedRef.current)
+  }, [])
+
+  const handleEditQueued = useCallback((index: number): void => {
+    const sessionId = selectedRef.current ?? (draftNewChatRef.current ? DRAFT_SESSION_KEY : null)
+    if (!sessionId) {
+      return
+    }
+    const current = queuedRef.current[sessionId] ?? []
+    const target = current[index]
+    if (target === undefined) {
+      return
+    }
+    const next = current.filter((_, itemIndex) => itemIndex !== index)
+    queuedRef.current = { ...queuedRef.current, [sessionId]: next }
+    setQueuedBySession(queuedRef.current)
+    draftNonceRef.current += 1
+    setDraftOverride({ text: target, nonce: draftNonceRef.current })
+  }, [])
+
+  const handleClearQueue = useCallback((): void => {
+    const sessionId = selectedRef.current ?? (draftNewChatRef.current ? DRAFT_SESSION_KEY : null)
+    if (!sessionId || !(queuedRef.current[sessionId]?.length)) {
+      return
+    }
+    queuedRef.current = { ...queuedRef.current, [sessionId]: [] }
+    setQueuedBySession(queuedRef.current)
+  }, [])
+
+  const handleKillBackgroundCommand = useCallback(async (commandId: string): Promise<void> => {
+    const sessionId = selectedRef.current
+    if (!sessionId) {
+      return
+    }
+    try {
+      const result = await window.roblue.chat.killBackgroundCommand(sessionId, commandId)
+      if (!result.ok) {
+        pushToast({ message: result.error, tone: 'danger' })
+      }
+    } catch (caught) {
+      pushToast({ message: errorMessage(caught), tone: 'danger' })
+    }
+  }, [])
+
+  const handleDismissBackgroundCommand = useCallback(async (commandId: string): Promise<void> => {
+    const sessionId = selectedRef.current
+    if (!sessionId) {
+      return
+    }
+    try {
+      const result = await window.roblue.chat.dismissBackgroundCommand(sessionId, commandId)
+      if (!result.ok) {
+        pushToast({ message: result.error, tone: 'warning' })
+      }
+    } catch (caught) {
+      pushToast({ message: errorMessage(caught), tone: 'warning' })
+    }
   }, [])
 
   // Drain queued follow-ups only when a turn finishes cleanly. Cancelled or
@@ -1703,14 +1848,14 @@ export function useChatWorkspace({
         const hasAdded = targets.some((file) => file.status === 'added')
         const message =
           path === null
-            ? `Revert ${targets.length} pending change${targets.length === 1 ? '' : 's'}?\n\n${
+            ? `Revert ${targets.length} change${targets.length === 1 ? '' : 's'}?\n\n${
                 hasAdded ? 'New files created in this turn will be deleted. ' : ''
               }Modified or deleted files will be restored to their state before this turn.`
             : targets[0].status === 'added'
               ? `Revert added file "${targets[0].path}"?\n\nThe file will be deleted from the project.`
               : `Revert changes to "${targets[0].path}"?\n\nThe file will be restored to its state before this turn.`
         const confirmed = await confirm({
-          title: path === null ? 'Revert pending changes?' : 'Revert file change?',
+          title: path === null ? 'Revert turn changes?' : 'Revert file change?',
           message,
           confirmLabel: 'Revert',
           cancelLabel: 'Keep changes',
@@ -1943,6 +2088,66 @@ export function useChatWorkspace({
     }
   }, [clearBufferedDeltas, confirm])
 
+  const handleRewindAndResend = useCallback(
+    async (input: {
+      partId: string
+      newText: string
+      images?: ChatImageAttachment[]
+      rollbackChanges: boolean
+    }): Promise<boolean> => {
+      const sessionId = selectedRef.current
+      const projectIdAtStart = projectIdRef.current
+      if (!sessionId || !projectIdAtStart || rewinding || sendingRef.current) {
+        return false
+      }
+      const trimmed = input.newText.trim()
+      const attachedImages = input.images && input.images.length > 0 ? input.images : undefined
+      if (!trimmed && !attachedImages) {
+        return false
+      }
+      setRewinding(true)
+      setComposerError(null)
+      try {
+        const result = await window.roblue.chat.rewindSession({
+          sessionId,
+          partId: input.partId,
+          rollbackChanges: input.rollbackChanges
+        })
+        if (projectIdRef.current !== projectIdAtStart || selectedRef.current !== sessionId) {
+          return false
+        }
+        if (!result.ok) {
+          pushToast({ message: result.error, tone: 'danger' })
+          return false
+        }
+        clearBufferedDeltas()
+        optimisticTurnRef.current = null
+        liveStreamPartIdsRef.current = new Set()
+        detailRef.current = result.value.detail
+        setOptimisticTurn(null)
+        setLiveStreamPartIds(new Set())
+        setDetail(result.value.detail)
+        setSessions((previous) => upsertSession(previous, toSummary(result.value.detail)))
+        if (result.value.rolledBackPaths.length > 0) {
+          onTurnFinishedRef.current?.()
+          pushToast({
+            message: `Rolled back ${result.value.rolledBackPaths.length} file${
+              result.value.rolledBackPaths.length === 1 ? '' : 's'
+            }.`,
+            tone: 'info'
+          })
+        }
+        return await sendText(trimmed, attachedImages)
+      } catch (caught) {
+        pushToast({ message: errorMessage(caught), tone: 'danger' })
+        return false
+      } finally {
+        setRewinding(false)
+      }
+    },
+    [clearBufferedDeltas, rewinding, sendText]
+  )
+
   const handleEditMessage = useCallback((text: string) => {
     draftNonceRef.current += 1
     setDraftOverride({ text, nonce: draftNonceRef.current })
@@ -2017,6 +2222,47 @@ export function useChatWorkspace({
     }
   }
 
+  async function handleSwitchSessionAgent(
+    agentId: AgentId,
+    modelId: string | null,
+    effort: string | null
+  ): Promise<void> {
+    const current = detailRef.current
+    if (!current || configBusyRef.current) {
+      return
+    }
+    const sessionId = current.id
+    const projectIdAtStart = projectIdRef.current
+    configBusyRef.current = 'switch-agent'
+    setConfigBusyId('switch-agent')
+    setComposerError(null)
+    try {
+      const result = await window.roblue.chat.switchAgent(sessionId, {
+        agentId,
+        modelId,
+        effort
+      })
+      if (selectedRef.current !== sessionId || projectIdRef.current !== projectIdAtStart) {
+        return
+      }
+      if (!result.ok) {
+        setComposerError(result.error)
+        return
+      }
+      const updated = result.value
+      detailRef.current = updated
+      setDetail(updated)
+      setSessions((previous) => upsertSession(previous, toSummary(updated)))
+    } catch (caught) {
+      if (selectedRef.current === sessionId && projectIdRef.current === projectIdAtStart) {
+        setComposerError(errorMessage(caught))
+      }
+    } finally {
+      configBusyRef.current = null
+      setConfigBusyId(null)
+    }
+  }
+
   async function handlePermissionModeChange(mode: ChatPermissionMode): Promise<void> {
     if (draftNewChatRef.current && !detailRef.current) {
       draftPermissionModeRef.current = mode
@@ -2045,14 +2291,7 @@ export function useChatWorkspace({
       setDetail((previous) =>
         previous && previous.id === summary.id ? { ...previous, ...summary } : previous
       )
-      const label =
-        mode === 'ask'
-          ? 'Ask every time'
-          : mode === 'auto-read'
-            ? 'Auto reads'
-            : mode === 'auto-edit'
-              ? 'Auto edits'
-              : 'Allow all'
+      const label = mode === 'ask' ? 'Ask for approval' : 'Full access'
       showSessionNotice(`Permission mode set to ${label}.`)
     } catch (caught) {
       if (selectedRef.current === sessionId && projectIdRef.current === projectIdAtStart) {
@@ -2443,6 +2682,7 @@ export function useChatWorkspace({
     changeErrors,
     draftOverride,
     restarting,
+    rewinding,
     guidance,
     guidanceLoaded,
     activeToolModal,
@@ -2491,6 +2731,9 @@ export function useChatWorkspace({
     newChatAgent,
     newChatModelId,
     newChatEffort,
+    effectiveDetailAgentId,
+    effectiveDetailModelId,
+    effectiveDetailEffort,
     activeAgentName,
     newChatAgentReady,
     sessionAgent,
@@ -2503,6 +2746,11 @@ export function useChatWorkspace({
     mcpTitle,
     visibleSessions,
     usageDisplay,
+    contextMeter,
+    activePlan,
+    backgroundCommands,
+    availableCommands,
+    lastUserMessageText,
     activeQueue,
     handleTimelineScroll,
     handleTimelineWheel,
@@ -2515,6 +2763,10 @@ export function useChatWorkspace({
     sendText,
     handleQueueMessage,
     handleRemoveQueued,
+    handleEditQueued,
+    handleClearQueue,
+    handleKillBackgroundCommand,
+    handleDismissBackgroundCommand,
     handleCancel,
     handleRespondPermission,
     handleChangeAction,
@@ -2522,9 +2774,11 @@ export function useChatWorkspace({
     handleCloseSession,
     handleDeleteSession,
     handleEditMessage,
+    handleRewindAndResend,
     handleRetryMessage,
     handleDismissError,
     handleConfigChange,
+    handleSwitchSessionAgent,
     handlePermissionModeChange,
     handleStartRename,
     handleCancelRename,

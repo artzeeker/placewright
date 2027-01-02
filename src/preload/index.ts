@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
+import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'electron'
 import {
   IPC_CHANNELS,
   type AddCustomAgentInput,
@@ -7,8 +7,6 @@ import {
   type AgentInstallProgressEvent,
   type AgentInstallResult,
   type AgentModelsResult,
-  type DirectApiStatus,
-  type DirectApiUpdateInput,
   type GitHubAuthStatus,
   type GitHubDeviceFlowPollResult,
   type GitHubDeviceFlowStart,
@@ -19,8 +17,12 @@ import {
   type AppPreferencesUpdate,
   type AppUpdateStatus,
   type ChatPermissionMode,
+  type ChatMediaPayload,
+  type FileSearchOptions,
   type ChatSendMessageOptions,
   type CreateChatSessionOptions,
+  type RewindChatSessionRequest,
+  type RewindChatSessionResult,
   type RequestChangesResult,
   type CustomAgentConfig,
   type FeatureAgentConfig,
@@ -193,11 +195,7 @@ const api: RoblueApi = {
     getRobloxOpenCloud: () =>
       invoke<RobloxOpenCloudStatus>(IPC_CHANNELS.settingsGetRobloxOpenCloud),
     setRobloxOpenCloud: (input: RobloxOpenCloudUpdateInput) =>
-      invoke<RobloxOpenCloudStatus>(IPC_CHANNELS.settingsSetRobloxOpenCloud, input),
-    getDirectApi: () =>
-      invoke<DirectApiStatus>(IPC_CHANNELS.settingsGetDirectApi),
-    setDirectApi: (input: DirectApiUpdateInput) =>
-      invoke<DirectApiStatus>(IPC_CHANNELS.settingsSetDirectApi, input)
+      invoke<RobloxOpenCloudStatus>(IPC_CHANNELS.settingsSetRobloxOpenCloud, input)
   },
   github: {
     authStatus: (refresh) =>
@@ -313,16 +311,23 @@ const api: RoblueApi = {
       ),
     delete: (projectId, relativePath) =>
       invoke<void>(IPC_CHANNELS.filesDelete, projectId, relativePath),
-    search: (projectId, query, caseSensitive?: boolean) =>
+    search: (projectId, query, options?: boolean | FileSearchOptions) =>
       invoke<FileSearchResult>(
         IPC_CHANNELS.filesSearch,
         projectId,
         query,
-        caseSensitive
+        options
       ),
     watch: (projectId) =>
       invoke<void>(IPC_CHANNELS.filesWatch, projectId),
     unwatch: () => invoke<void>(IPC_CHANNELS.filesUnwatch),
+    getPathForFile: (file: File) => {
+      try {
+        return webUtils.getPathForFile(file) || null
+      } catch {
+        return null
+      }
+    },
     onChanged: (listener) => {
       const wrapped = (_event: IpcRendererEvent, payload: FileChangedEvent): void => {
         listener(payload)
@@ -529,10 +534,16 @@ const api: RoblueApi = {
       invoke<ChangesPart>(IPC_CHANNELS.chatAttachQaSnapshot, request),
     readQaImage: (imagePath) =>
       invoke<string>(IPC_CHANNELS.chatReadQaImage, imagePath),
+    readMedia: (projectId, rawPath) =>
+      invoke<ChatMediaPayload>(IPC_CHANNELS.chatReadMedia, projectId, rawPath),
+    revealMedia: (projectId, rawPath) =>
+      invoke<void>(IPC_CHANNELS.chatRevealMedia, projectId, rawPath),
     requestChanges: (input) =>
       invoke<RequestChangesResult>(IPC_CHANNELS.chatRequestChanges, input),
     restartSession: (sessionId) =>
       invoke<ChatSessionDetail>(IPC_CHANNELS.chatRestartSession, sessionId),
+    rewindSession: (request: RewindChatSessionRequest) =>
+      invoke<RewindChatSessionResult>(IPC_CHANNELS.chatRewindSession, request),
     getGuidance: (projectId) =>
       invoke<string | null>(IPC_CHANNELS.chatGetGuidance, projectId),
     renameSession: (sessionId, title) =>
@@ -568,6 +579,12 @@ const api: RoblueApi = {
         configId,
         value
       ),
+    switchAgent: (sessionId, config) =>
+      invoke<ChatSessionDetail>(IPC_CHANNELS.chatSwitchAgent, sessionId, config),
+    killBackgroundCommand: (sessionId, commandId) =>
+      invoke<void>(IPC_CHANNELS.chatKillBackgroundCommand, sessionId, commandId),
+    dismissBackgroundCommand: (sessionId, commandId) =>
+      invoke<void>(IPC_CHANNELS.chatDismissBackgroundCommand, sessionId, commandId),
     onEvent: (listener) => {
       const wrapped = (_event: IpcRendererEvent, payload: ChatEvent): void => {
         listener(payload)

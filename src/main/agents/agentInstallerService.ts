@@ -26,18 +26,18 @@ export interface InstallableAgentSpec {
 
 export const INSTALLABLE_AGENTS: InstallableAgentSpec[] = [
   {
+    id: AGENT_IDS.antigravity,
+    name: 'Antigravity',
+    description: 'Google Antigravity CLI (agy) with native ACP server (via winget)',
+    method: 'winget',
+    packageName: 'Google.AntigravityCLI'
+  },
+  {
     id: AGENT_IDS.omp,
     name: 'omp',
     description: 'Oh My Pi coding agent (fast ACP CLI with multi-provider models & thinking)',
     method: 'npm',
     packageName: '@oh-my-pi/pi-coding-agent'
-  },
-  {
-    id: AGENT_IDS.opencode,
-    name: 'OpenCode (v2)',
-    description: 'OpenCode v2 terminal coding agent with native ACP server',
-    method: 'npm',
-    packageName: '@opencode/cli'
   },
   {
     id: AGENT_IDS.claudeAcp,
@@ -54,25 +54,11 @@ export const INSTALLABLE_AGENTS: InstallableAgentSpec[] = [
     packageName: '@zed-industries/codex-acp'
   },
   {
-    id: AGENT_IDS.piAcp,
-    name: 'Pi (ACP)',
-    description: 'Pi coding agent driven via pi-acp adapter over stdio',
-    method: 'npm',
-    packageName: '@earendil-works/pi-coding-agent pi-acp'
-  },
-  {
     id: AGENT_IDS.grok,
     name: 'Grok Build',
     description: 'xAI Grok CLI with native ACP server (via winget)',
     method: 'winget',
     packageName: 'xAI.GrokBuild'
-  },
-  {
-    id: AGENT_IDS.gemini,
-    name: 'Gemini CLI',
-    description: 'Google Gemini CLI with native ACP mode (--acp)',
-    method: 'npm',
-    packageName: '@google/gemini-cli'
   }
 ]
 

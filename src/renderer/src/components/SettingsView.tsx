@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from 'react'
 import {
   AGENT_IDS,
   AGENT_PROVIDER_INFO,
-  DIRECT_API_PROVIDERS,
   type AcpProbeResult,
   type AgentDetection,
   type AgentFeature,
@@ -12,8 +11,6 @@ import {
   type AppPreferencesUpdate,
   type AppUpdateStatus,
   type ChatPermissionMode,
-  type DirectApiProviderId,
-  type DirectApiStatus,
   type FeatureAgentConfig,
   type InstallableAgentSummary,
   type McpServerView,
@@ -25,6 +22,7 @@ import {
   type ThemePreference,
   type UiDensity
 } from '@shared/contracts'
+import { AgentBrandIcon } from './AgentBrandIcon'
 import { AgentModelPicker, EffortSelect, ModelSelect } from './AgentModelPicker'
 import { Icon } from './Icon'
 import { InfoTip } from './InfoTip'
@@ -46,10 +44,8 @@ const SETTINGS_TABS: Array<{ id: SettingsTab; label: string }> = [
 ]
 
 const PERMISSION_LABELS: Record<ChatPermissionMode, string> = {
-  ask: 'Ask every time',
-  'auto-read': 'Auto-approve reads',
-  'auto-edit': 'Auto-approve workspace edits',
-  'full-auto': 'Allow all (Autonomous)'
+  ask: 'Ask for approval',
+  'full-auto': 'Full access'
 }
 
 interface SettingsViewProps {
@@ -163,8 +159,23 @@ export function SettingsView({
   const overrideDirty = overrideInput.trim() !== savedOverridePath
   const probeCwd = activeProject?.exists ? activeProject.path : (appInfo?.userDataPath ?? '—')
   const probeDisabled = probing || busy || activeAgent?.status !== 'ready'
-  const isOmp = activeAgentId === AGENT_IDS.omp
   const activeAgentName = activeAgent?.name ?? activeProviderInfo.name
+  const launcherHintText =
+    activeAgentId === AGENT_IDS.omp
+      ? 'Leave blank to auto-detect omp.exe on PATH or local install folder.'
+      : activeAgentId === AGENT_IDS.antigravity
+        ? 'Leave blank to auto-detect agy.exe on PATH or %LOCALAPPDATA%\\agy\\bin.'
+        : activeAgentId === AGENT_IDS.deepseekHarness
+          ? 'Leave blank to auto-detect dsh launcher on PATH or default install location.'
+          : `Leave blank to auto-detect ${activeAgentName} on PATH or default install location.`
+  const launcherPlaceholder =
+    activeAgentId === AGENT_IDS.omp
+      ? 'Auto-detect omp.exe'
+      : activeAgentId === AGENT_IDS.antigravity
+        ? 'Auto-detect agy.exe'
+        : activeAgentId === AGENT_IDS.deepseekHarness
+          ? 'Auto-detect dsh launcher'
+          : `Auto-detect ${activeAgentName}`
   const defaultPermissionMode: ChatPermissionMode = settings?.defaultPermissionMode ?? 'ask'
   const themeMode: ThemePreference = settings?.themeMode ?? 'dark'
   const uiDensity: UiDensity = settings?.uiDensity ?? 'comfortable'
@@ -200,14 +211,6 @@ export function SettingsView({
   const [customArgs, setCustomArgs] = useState('acp')
   const [customBusy, setCustomBusy] = useState(false)
   const [customError, setCustomError] = useState<string | null>(null)
-  const [directApiStatus, setDirectApiStatus] = useState<DirectApiStatus | null>(null)
-  const [daProvider, setDaProvider] = useState<DirectApiProviderId>('deepseek')
-  const [daBaseUrl, setDaBaseUrl] = useState('')
-  const [daCustomModel, setDaCustomModel] = useState('')
-  const [daApiKey, setDaApiKey] = useState('')
-  const [daSaving, setDaSaving] = useState(false)
-  const [daNotice, setDaNotice] = useState<string | null>(null)
-  const [daError, setDaError] = useState<string | null>(null)
   const [installableAgents, setInstallableAgents] = useState<InstallableAgentSummary[]>([])
   const [installingAgentId, setInstallingAgentId] = useState<AgentId | null>(null)
   const [installProgress, setInstallProgress] = useState<AgentInstallProgressEvent | null>(null)
@@ -225,17 +228,6 @@ export function SettingsView({
 
   useEffect(() => {
     let cancelled = false
-    void window.roblue.settings
-      .getDirectApi()
-      .then((res) => {
-        if (!cancelled && res.ok) {
-          setDirectApiStatus(res.value)
-          setDaProvider(res.value.provider)
-          setDaBaseUrl(res.value.baseUrl)
-          setDaCustomModel(res.value.customModel)
-        }
-      })
-      .catch(() => undefined)
     void window.roblue.agent
       .listInstallable()
       .then((res) => {
@@ -282,33 +274,6 @@ export function SettingsView({
     const res = await window.roblue.agent.listInstallable()
     if (res.ok) {
       setInstallableAgents(res.value)
-    }
-  }
-
-  async function handleSaveDirectApi(clearKey = false): Promise<void> {
-    if (daSaving) return
-    setDaSaving(true)
-    setDaNotice(null)
-    setDaError(null)
-    try {
-      const res = await window.roblue.settings.setDirectApi({
-        provider: daProvider,
-        baseUrl: daBaseUrl,
-        customModel: daCustomModel,
-        ...(clearKey ? { clearApiKey: true } : daApiKey.trim() ? { apiKey: daApiKey.trim() } : {})
-      })
-      if (!res.ok) {
-        setDaError(res.error)
-        return
-      }
-      setDirectApiStatus(res.value)
-      setDaApiKey('')
-      setDaNotice(clearKey ? 'Cleared stored API key.' : 'Saved API key securely.')
-      await onAgentsChanged?.()
-    } catch (caught) {
-      setDaError(caught instanceof Error ? caught.message : 'Could not save API settings.')
-    } finally {
-      setDaSaving(false)
     }
   }
 
@@ -519,226 +484,6 @@ export function SettingsView({
         <div className="settings-grid">
           <section
             className="card settings-card settings-card--wide"
-            data-testid="app-settings-agents-card"
-          >
-            <div className="settings-card__head">
-              <div className="settings-card__icon" aria-hidden="true">
-                <Icon name="cpu" size={18} />
-              </div>
-              <div className="settings-card__titles">
-                <h2 className="label-with-tip">
-                  Default AI Agent &amp; Models
-                  <InfoTip
-                    text="Set a global default agent/model, or override it per feature (Chat, 3D Assets, Git AI Commit)."
-                    label="Default agent details"
-                    align="left"
-                  />
-                </h2>
-                <p>Choose your default agent and model.</p>
-              </div>
-            </div>
-
-            <div className="settings-grid-3">
-              <div className="override-form">
-                <label htmlFor="global-default-agent">Global agent</label>
-                <select
-                  id="global-default-agent"
-                  data-testid="global-default-agent-select"
-                  value={settings?.activeAgentId ?? ''}
-                  disabled={!settings || busy || agents.length === 0}
-                  onChange={(e) => onSelectAgent(e.target.value as AgentId)}
-                  className="u-field-control--lg"
-                >
-                  {agents.map((candidate) => (
-                    <option key={candidate.id} value={candidate.id}>
-                      {candidate.name}
-                      {candidate.status === 'ready' ? '' : ' (not ready)'}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="override-form">
-                <label>Global model</label>
-                <ModelSelect
-                  agentId={settings?.activeAgentId}
-                  modelId={
-                    settings?.activeAgentId
-                      ? (settings.defaultModelByAgent?.[settings.activeAgentId] ?? null)
-                      : null
-                  }
-                  projectId={activeProjectId}
-                  disabled={!settings || busy}
-                  ariaLabel="Global default model"
-                  testId="global-default-model-select"
-                  placeholder="Agent default"
-                  onChange={(modelId) => {
-                    if (settings?.activeAgentId) {
-                      onSetDefaultAgentModel?.(settings.activeAgentId, modelId)
-                    }
-                  }}
-                  className="u-w-full"
-                />
-              </div>
-
-              <div className="override-form">
-                <label>Global effort</label>
-                <EffortSelect
-                  agentId={settings?.activeAgentId}
-                  effort={
-                    settings?.activeAgentId
-                      ? (settings.defaultEffortByAgent?.[settings.activeAgentId] ?? null)
-                      : null
-                  }
-                  projectId={activeProjectId}
-                  disabled={!settings || busy}
-                  ariaLabel="Global default effort"
-                  testId="global-default-effort-select"
-                  placeholder="Agent default"
-                  onChange={(effort) => {
-                    if (settings?.activeAgentId) {
-                      onSetDefaultAgentEffort?.(settings.activeAgentId, effort)
-                    }
-                  }}
-                  className="u-field-control--lg"
-                />
-              </div>
-            </div>
-
-            <div className="settings-feature-overrides">
-              {([
-                ['chat', 'Chat'],
-                ['assets', '3D Assets'],
-                ['git', 'Git AI Commit']
-              ] as Array<[AgentFeature, string]>).map(([feature, label]) => {
-                const cfg = settings?.featureAgents?.[feature] ?? {
-                  agentId: null,
-                  modelId: null,
-                  effort: null
-                }
-                return (
-                  <div className="override-form" key={feature}>
-                    <label>{label}</label>
-                    <AgentModelPicker
-                      agents={agents}
-                      agentId={settings?.activeAgentId ?? ''}
-                      modelId={cfg.modelId}
-                      effort={cfg.effort ?? null}
-                      showEffort
-                      projectId={activeProjectId}
-                      allowInherit
-                      inheritLabel="Use global default"
-                      inheritedAgentId={cfg.agentId}
-                      disabled={!settings || busy}
-                      agentAriaLabel={`${label} agent`}
-                      modelAriaLabel={`${label} model`}
-                      effortAriaLabel={`${label} effort`}
-                      agentTestId={`feature-agent-${feature}`}
-                      modelTestId={`feature-model-${feature}`}
-                      effortTestId={`feature-effort-${feature}`}
-                      onChange={(agentId, modelId, effort) =>
-                        onSetFeatureAgent?.(feature, {
-                          agentId,
-                          modelId,
-                          effort: effort ?? null
-                        })
-                      }
-                    />
-                  </div>
-                )
-              })}
-            </div>
-
-            {sortedAgents.length > 0 ? (
-              <details className="studio-tech-details settings-per-agent">
-                <summary>Per-agent overrides ({sortedAgents.length})</summary>
-                <div className="settings-per-agent__list">
-                  {sortedAgents.map((candidate) => {
-                    const isReady = candidate.status === 'ready'
-                    const modelVal = settings?.defaultModelByAgent?.[candidate.id] ?? null
-                    const effortVal = settings?.defaultEffortByAgent?.[candidate.id] ?? null
-                    const permOverride = settings?.defaultPermissionByAgent?.[candidate.id] ?? ''
-                    return (
-                      <div
-                        key={candidate.id}
-                        data-testid={`agent-defaults-row-${candidate.id}`}
-                        className="settings-per-agent__row"
-                      >
-                        <div className="settings-per-agent__head">
-                          <strong>{candidate.name}</strong>
-                          <StatusPill tone={isReady ? 'success' : 'warning'} dot>
-                            {isReady ? 'Ready' : 'Not ready'}
-                          </StatusPill>
-                        </div>
-                        <div className="settings-grid-3">
-                          <div className="override-form">
-                            <label>Model</label>
-                            <ModelSelect
-                              agentId={candidate.id}
-                              modelId={modelVal}
-                              projectId={activeProjectId}
-                              disabled={!settings || busy || !isReady}
-                              ariaLabel={`Default model for ${candidate.name}`}
-                              testId={`agent-default-model-${candidate.id}`}
-                              placeholder="Agent default"
-                              onChange={(nextModel) =>
-                                onSetDefaultAgentModel?.(candidate.id, nextModel)
-                              }
-                              className="u-w-full"
-                            />
-                          </div>
-                          <div className="override-form">
-                            <label>Effort</label>
-                            <EffortSelect
-                              agentId={candidate.id}
-                              effort={effortVal}
-                              projectId={activeProjectId}
-                              disabled={!settings || busy || !isReady}
-                              ariaLabel={`Default effort for ${candidate.name}`}
-                              testId={`agent-default-effort-${candidate.id}`}
-                              placeholder="Agent default"
-                              onChange={(nextEffort) =>
-                                onSetDefaultAgentEffort?.(candidate.id, nextEffort)
-                              }
-                              className="u-field-control"
-                            />
-                          </div>
-                          <div className="override-form">
-                            <label>Permission</label>
-                            <select
-                              className="assets-select u-field-control"
-                              aria-label={`Permission override for ${candidate.name}`}
-                              data-testid={`agent-default-permission-${candidate.id}`}
-                              value={permOverride}
-                              disabled={!settings || busy}
-                              onChange={(event) => {
-                                const val = event.target.value
-                                onSetDefaultAgentPermission?.(
-                                  candidate.id,
-                                  (val || null) as ChatPermissionMode | null
-                                )
-                              }}
-                            >
-                              <option value="">
-                                Global ({PERMISSION_LABELS[defaultPermissionMode]})
-                              </option>
-                              <option value="ask">Ask every time</option>
-                              <option value="auto-read">Auto-approve reads</option>
-                              <option value="auto-edit">Auto-approve edits</option>
-                              <option value="full-auto">Allow all</option>
-                            </select>
-                          </div>
-                        </div>
-                      </div>
-                    )
-                  })}
-                </div>
-              </details>
-            ) : null}
-          </section>
-
-          <section
-            className="card settings-card settings-card--wide"
             data-testid="app-settings-interface-card"
           >
             <div className="settings-card__head">
@@ -747,38 +492,11 @@ export function SettingsView({
               </div>
               <div className="settings-card__titles">
                 <h2>Interface &amp; Preferences</h2>
-                <p>Theme, spacing, editor font size, permissions, and notifications.</p>
+                <p>Theme, spacing, editor font size, and notifications.</p>
               </div>
             </div>
 
             <div className="settings-grid-3">
-              <div className="override-form">
-                <label htmlFor="default-permission-mode" className="label-with-tip">
-                  Default chat permission
-                  <InfoTip
-                    text="Ask every time pauses before every tool call. Auto-approve modes skip confirmation for reads, workspace edits, or all calls."
-                    label="Permission modes explained"
-                  />
-                </label>
-                <select
-                  id="default-permission-mode"
-                  data-testid="default-permission-mode-select"
-                  value={defaultPermissionMode}
-                  disabled={!settings || busy}
-                  onChange={(event) =>
-                    onUpdatePreferences({
-                      defaultPermissionMode: event.target.value as ChatPermissionMode
-                    })
-                  }
-                  className="u-field-control--lg"
-                >
-                  <option value="ask">Ask every time</option>
-                  <option value="auto-read">Auto-approve reads</option>
-                  <option value="auto-edit">Auto-approve edits</option>
-                  <option value="full-auto">Allow all (Autonomous)</option>
-                </select>
-              </div>
-
               <div className="override-form">
                 <label htmlFor="app-theme-mode">Theme</label>
                 <select
@@ -958,9 +676,12 @@ export function SettingsView({
                     />
                     <div className="agent-choice__body">
                       <div className="agent-choice__top">
+                        <AgentBrandIcon
+                          agentId={candidate.id}
+                          name={candidate.name}
+                          size={18}
+                        />
                         <strong>{candidate.name}</strong>
-                        {candidate.discovered ? <StatusPill tone="neutral">Detected</StatusPill> : null}
-                        {candidate.custom ? <StatusPill tone="neutral">Custom</StatusPill> : null}
                         {active ? <StatusPill tone="accent">Active</StatusPill> : null}
                         <StatusPill tone={agentStatusTone(candidate.status)} dot>
                           {agentStatusLabel(candidate.status)}
@@ -980,10 +701,10 @@ export function SettingsView({
                         ) : null}
                       </div>
                       <div className="agent-choice__meta">
-                        <span>{candidate.version ?? info?.description ?? '—'}</span>
-                        <code title={candidate.commandPath ?? undefined}>
-                          {candidate.commandPath ?? 'Not detected'}
-                        </code>
+                        <span>
+                          {candidate.version ? `v${candidate.version.replace(/^v/i, '')}` : 'Version unknown'}
+                          {info?.description ? ` · ${info.description}` : ''}
+                        </span>
                       </div>
                     </div>
                   </label>
@@ -1058,10 +779,265 @@ export function SettingsView({
             ) : null}
           </section>
 
-          <section className="card settings-card" data-testid="active-agent-details">
+          <section
+            className="card settings-card settings-card--wide"
+            data-testid="app-settings-agents-card"
+          >
             <div className="settings-card__head">
               <div className="settings-card__icon" aria-hidden="true">
-                <Icon name="terminal" size={18} />
+                <Icon name="cpu" size={18} />
+              </div>
+              <div className="settings-card__titles">
+                <h2 className="label-with-tip">
+                  Default AI Agent &amp; Models
+                  <InfoTip
+                    text="Set a global default agent/model, or override it per feature (Chat, 3D Assets, Git AI Commit)."
+                    label="Default agent details"
+                    align="left"
+                  />
+                </h2>
+                <p>Choose your default agent and model.</p>
+              </div>
+            </div>
+
+            <div className="settings-grid-3">
+              <div className="override-form">
+                <label htmlFor="global-default-agent">Global agent</label>
+                <select
+                  id="global-default-agent"
+                  data-testid="global-default-agent-select"
+                  value={settings?.activeAgentId ?? ''}
+                  disabled={!settings || busy || agents.length === 0}
+                  onChange={(e) => onSelectAgent(e.target.value as AgentId)}
+                  className="u-field-control--lg"
+                >
+                  {agents.map((candidate) => (
+                    <option key={candidate.id} value={candidate.id}>
+                      {candidate.name}
+                      {candidate.status === 'ready' ? '' : ' (not ready)'}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="override-form">
+                <label>Global model</label>
+                <ModelSelect
+                  agentId={settings?.activeAgentId}
+                  modelId={
+                    settings?.activeAgentId
+                      ? (settings.defaultModelByAgent?.[settings.activeAgentId] ?? null)
+                      : null
+                  }
+                  projectId={activeProjectId}
+                  disabled={!settings || busy}
+                  ariaLabel="Global default model"
+                  testId="global-default-model-select"
+                  placeholder="Agent default"
+                  onChange={(modelId) => {
+                    if (settings?.activeAgentId) {
+                      onSetDefaultAgentModel?.(settings.activeAgentId, modelId)
+                    }
+                  }}
+                  className="u-w-full"
+                />
+              </div>
+
+              <div className="override-form">
+                <label>Global effort</label>
+                <EffortSelect
+                  agentId={settings?.activeAgentId}
+                  effort={
+                    settings?.activeAgentId
+                      ? (settings.defaultEffortByAgent?.[settings.activeAgentId] ?? null)
+                      : null
+                  }
+                  projectId={activeProjectId}
+                  disabled={!settings || busy}
+                  ariaLabel="Global default effort"
+                  testId="global-default-effort-select"
+                  placeholder="Agent default"
+                  onChange={(effort) => {
+                    if (settings?.activeAgentId) {
+                      onSetDefaultAgentEffort?.(settings.activeAgentId, effort)
+                    }
+                  }}
+                  className="u-field-control--lg"
+                />
+              </div>
+
+              <div className="override-form">
+                <label htmlFor="default-permission-mode" className="label-with-tip">
+                  Default chat permission
+                  <InfoTip
+                    text="Ask for approval pauses before sensitive tool calls. Full access allows every tool call without prompting."
+                    label="Permission modes explained"
+                  />
+                </label>
+                <select
+                  id="default-permission-mode"
+                  data-testid="default-permission-mode-select"
+                  value={defaultPermissionMode}
+                  disabled={!settings || busy}
+                  onChange={(event) =>
+                    onUpdatePreferences({
+                      defaultPermissionMode: event.target.value as ChatPermissionMode
+                    })
+                  }
+                  className="u-field-control--lg"
+                >
+                  <option value="ask">Ask for approval</option>
+                  <option value="full-auto">Full access</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="settings-feature-overrides">
+              {([
+                ['chat', 'Chat'],
+                ['assets', '3D Assets'],
+                ['git', 'Git AI Commit']
+              ] as Array<[AgentFeature, string]>).map(([feature, label]) => {
+                const cfg = settings?.featureAgents?.[feature] ?? {
+                  agentId: null,
+                  modelId: null,
+                  effort: null
+                }
+                return (
+                  <div className="override-form" key={feature}>
+                    <label>{label}</label>
+                    <AgentModelPicker
+                      agents={agents}
+                      agentId={settings?.activeAgentId ?? ''}
+                      modelId={cfg.modelId}
+                      effort={cfg.effort ?? null}
+                      showEffort
+                      projectId={activeProjectId}
+                      allowInherit
+                      inheritLabel="Use global default"
+                      inheritedAgentId={cfg.agentId}
+                      disabled={!settings || busy}
+                      agentAriaLabel={`${label} agent`}
+                      modelAriaLabel={`${label} model`}
+                      effortAriaLabel={`${label} effort`}
+                      agentTestId={`feature-agent-${feature}`}
+                      modelTestId={`feature-model-${feature}`}
+                      effortTestId={`feature-effort-${feature}`}
+                      onChange={(agentId, modelId, effort) =>
+                        onSetFeatureAgent?.(feature, {
+                          agentId,
+                          modelId,
+                          effort: effort ?? null
+                        })
+                      }
+                    />
+                  </div>
+                )
+              })}
+            </div>
+
+            {sortedAgents.length > 0 ? (
+              <details className="studio-tech-details settings-per-agent">
+                <summary>Per-agent overrides ({sortedAgents.length})</summary>
+                <div className="settings-per-agent__list">
+                  {sortedAgents.map((candidate) => {
+                    const isReady = candidate.status === 'ready'
+                    const modelVal = settings?.defaultModelByAgent?.[candidate.id] ?? null
+                    const effortVal = settings?.defaultEffortByAgent?.[candidate.id] ?? null
+                    const permOverride = settings?.defaultPermissionByAgent?.[candidate.id] ?? ''
+                    return (
+                      <div
+                        key={candidate.id}
+                        data-testid={`agent-defaults-row-${candidate.id}`}
+                        className="settings-per-agent__row"
+                      >
+                        <div className="settings-per-agent__head">
+                          <AgentBrandIcon
+                            agentId={candidate.id}
+                            name={candidate.name}
+                            size={16}
+                          />
+                          <strong>{candidate.name}</strong>
+                          <StatusPill tone={isReady ? 'success' : 'warning'} dot>
+                            {isReady ? 'Ready' : 'Not ready'}
+                          </StatusPill>
+                        </div>
+                        <div className="settings-grid-3">
+                          <div className="override-form">
+                            <label>Model</label>
+                            <ModelSelect
+                              agentId={candidate.id}
+                              modelId={modelVal}
+                              projectId={activeProjectId}
+                              disabled={!settings || busy || !isReady}
+                              ariaLabel={`Default model for ${candidate.name}`}
+                              testId={`agent-default-model-${candidate.id}`}
+                              placeholder="Agent default"
+                              onChange={(nextModel) =>
+                                onSetDefaultAgentModel?.(candidate.id, nextModel)
+                              }
+                              className="u-w-full"
+                            />
+                          </div>
+                          <div className="override-form">
+                            <label>Effort</label>
+                            <EffortSelect
+                              agentId={candidate.id}
+                              effort={effortVal}
+                              projectId={activeProjectId}
+                              disabled={!settings || busy || !isReady}
+                              ariaLabel={`Default effort for ${candidate.name}`}
+                              testId={`agent-default-effort-${candidate.id}`}
+                              placeholder="Agent default"
+                              onChange={(nextEffort) =>
+                                onSetDefaultAgentEffort?.(candidate.id, nextEffort)
+                              }
+                              className="u-field-control"
+                            />
+                          </div>
+                          <div className="override-form">
+                            <label>Permission</label>
+                            <select
+                              className="assets-select u-field-control"
+                              aria-label={`Permission override for ${candidate.name}`}
+                              data-testid={`agent-default-permission-${candidate.id}`}
+                              value={permOverride}
+                              disabled={!settings || busy}
+                              onChange={(event) => {
+                                const val = event.target.value
+                                onSetDefaultAgentPermission?.(
+                                  candidate.id,
+                                  (val || null) as ChatPermissionMode | null
+                                )
+                              }}
+                            >
+                              <option value="">
+                                Global ({PERMISSION_LABELS[defaultPermissionMode]})
+                              </option>
+                              <option value="ask">Ask for approval</option>
+                              <option value="full-auto">Full access</option>
+                            </select>
+                          </div>
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
+              </details>
+            ) : null}
+          </section>
+
+          <section
+            className="card settings-card settings-card--wide"
+            data-testid="active-agent-details"
+          >
+            <div className="settings-card__head">
+              <div className="settings-card__icon" aria-hidden="true">
+                <AgentBrandIcon
+                  agentId={activeAgentId}
+                  name={activeAgentName}
+                  size={20}
+                />
               </div>
               <div className="settings-card__titles">
                 <h2>{activeAgentName}</h2>
@@ -1112,11 +1088,7 @@ export function SettingsView({
               <label htmlFor="agent-override" className="label-with-tip">
                 Custom launcher path (optional)
                 <InfoTip
-                  text={
-                    isOmp
-                      ? 'Leave blank to auto-detect omp.exe on PATH or local install folder.'
-                      : 'Leave blank to auto-detect dsh launcher on PATH or default install location.'
-                  }
+                  text={launcherHintText}
                   label="Launcher override details"
                   align="left"
                 />
@@ -1128,7 +1100,7 @@ export function SettingsView({
                   value={overrideInput}
                   onChange={(event) => onOverrideInputChange(event.target.value)}
                   disabled={saving || busy}
-                  placeholder={isOmp ? 'Auto-detect omp.exe' : 'Auto-detect dsh launcher'}
+                  placeholder={launcherPlaceholder}
                   spellCheck={false}
                   autoComplete="off"
                 />
@@ -1164,243 +1136,77 @@ export function SettingsView({
                 </p>
               ) : null}
             </form>
-          </section>
-
-          <section className="card settings-card">
-            <div className="settings-card__head">
-              <div className="settings-card__icon" aria-hidden="true">
-                <Icon name="plug" size={18} />
-              </div>
-              <div className="settings-card__titles">
-                <h2 className="label-with-tip">
-                  ACP connection test
-                  <InfoTip
-                    text="Checks transport handshake and session creation without sending a prompt. Model credentials are checked when you chat."
-                    label="Connection test details"
-                    align="left"
-                  />
-                </h2>
-                <p>{activeAgentName}</p>
-              </div>
-            </div>
-
-            <div className="probe-actions">
-              <button
-                type="button"
-                className="btn btn--secondary"
-                onClick={() => onProbe()}
-                disabled={probeDisabled}
-              >
-                <Icon name={probing ? 'refresh' : 'terminal'} size={15} />
-                {probing ? 'Testing…' : 'Test ACP connection'}
-              </button>
-            </div>
-
-            {probeError ? (
-              <div className="notice notice--danger" role="alert">
-                <Icon name="alert" size={15} />
-                <span>{probeError}</span>
-              </div>
-            ) : null}
-
-            {probeResult ? (
-              <div
-                className={`probe-result ${probeResult.ok ? 'is-ok' : 'is-error'}`}
-                data-testid="probe-result"
-              >
-                <div className="probe-result__top">
-                  <StatusPill tone={probeResult.ok ? 'success' : 'danger'} dot>
-                    {probeResult.ok ? 'Connected' : 'Failed'}
-                  </StatusPill>
-                  <span className="probe-result__time">{probeResult.durationMs} ms</span>
-                </div>
-                {probeResult.ok ? (
-                  <dl className="detail-grid detail-grid--compact">
-                    <div>
-                      <dt>Protocol</dt>
-                      <dd>ACP v{probeResult.protocolVersion ?? '—'}</dd>
-                    </div>
-                    <div>
-                      <dt>Agent</dt>
-                      <dd>
-                        {probeResult.agentName ?? 'Unknown'}
-                        {probeResult.agentVersion ? ` ${probeResult.agentVersion}` : ''}
-                      </dd>
-                    </div>
-                    <div>
-                      <dt>Session</dt>
-                      <dd>{probeResult.sessionCreated ? 'Created' : 'Not created'}</dd>
-                    </div>
-                  </dl>
-                ) : (
-                  <p className="probe-result__error" role="alert">
-                    {probeResult.error ?? 'Handshake failed.'}
-                  </p>
-                )}
-              </div>
-            ) : null}
-
-            <p className="field-hint">
-              CWD: <code>{probeCwd}</code>
-            </p>
-          </section>
-
-          <section className="card settings-card settings-card--wide" data-testid="direct-api-card">
-            <div className="settings-card__head">
-              <div className="settings-card__icon" aria-hidden="true">
-                <Icon name="sparkles" size={18} />
-              </div>
-              <div className="settings-card__titles">
-                <h2 className="label-with-tip">
-                  Built-in API Key Agent
-                  <InfoTip
-                    text="Run Chat, 3D Assets, and AI commits with your own API key (encrypted via OS keychain / Windows DPAPI). No CLI needed."
-                    label="Direct API Agent details"
-                    align="left"
-                  />
-                </h2>
-                <p>No CLI installation required.</p>
-              </div>
-              <StatusPill
-                tone={
-                  directApiStatus?.configured
-                    ? 'success'
-                    : directApiStatus?.encryptionAvailable === false
-                      ? 'danger'
-                      : 'warning'
-                }
-                dot
-              >
-                {directApiStatus?.configured
-                  ? 'Configured'
-                  : directApiStatus?.encryptionAvailable === false
-                    ? 'Unavailable'
-                    : 'Not configured'}
-              </StatusPill>
-            </div>
-
-            <div className="override-form">
-              <div className="u-grid-split-190">
+            <div className="settings-agent-connect">
+              <div className="settings-agent-connect__head">
                 <div>
-                  <label htmlFor="da-provider">Provider</label>
-                  <select
-                    id="da-provider"
-                    className="assets-select u-field-control--lg"
-                    value={daProvider}
-                    onChange={(e) => {
-                      const next = e.target.value as DirectApiProviderId
-                      setDaProvider(next)
-                      void window.roblue.settings
-                        .setDirectApi({ provider: next })
-                        .then((res) => {
-                          if (res.ok) setDirectApiStatus(res.value)
-                        })
-                        .catch(() => undefined)
-                    }}
-                    disabled={daSaving}
-                  >
-                    {DIRECT_API_PROVIDERS.map((p) => (
-                      <option key={p} value={p}>
-                        {p === 'deepseek'
-                          ? 'DeepSeek'
-                          : p === 'gemini'
-                            ? 'Google Gemini'
-                            : p === 'openai'
-                              ? 'OpenAI'
-                              : p === 'anthropic'
-                                ? 'Anthropic Claude'
-                                : p === 'openrouter'
-                                  ? 'OpenRouter'
-                                  : 'Custom (OpenAI-compat)'}
-                      </option>
-                    ))}
-                  </select>
+                  <h3 className="label-with-tip">
+                    ACP connection test
+                    <InfoTip
+                      text="Checks transport handshake and session creation without sending a prompt. Model credentials are checked when you chat."
+                      label="Connection test details"
+                      align="left"
+                    />
+                  </h3>
+                  <p className="field-hint">Verify the selected launcher before starting a chat.</p>
                 </div>
-                <div>
-                  <label htmlFor="da-model">Model override (optional)</label>
-                  <input
-                    id="da-model"
-                    type="text"
-                    value={daCustomModel}
-                    onChange={(e) => setDaCustomModel(e.target.value)}
-                    placeholder="Provider default"
-                    disabled={daSaving}
-                    spellCheck={false}
-                  />
-                </div>
+                <button
+                  type="button"
+                  className="btn btn--secondary btn--small"
+                  onClick={() => onProbe()}
+                  disabled={probeDisabled}
+                >
+                  <Icon name={probing ? 'refresh' : 'terminal'} size={14} />
+                  {probing ? 'Testing…' : 'Test ACP connection'}
+                </button>
               </div>
 
-              {daProvider === 'custom' || daBaseUrl ? (
-                <div className="u-mt-md">
-                  <label htmlFor="da-base-url">Base URL</label>
-                  <input
-                    id="da-base-url"
-                    type="url"
-                    value={daBaseUrl}
-                    onChange={(e) => setDaBaseUrl(e.target.value)}
-                    placeholder="https://api.example.com/v1"
-                    disabled={daSaving}
-                    spellCheck={false}
-                  />
-                </div>
-              ) : null}
-
-              <div className="u-mt-md">
-                <label htmlFor="da-api-key">
-                  API Key{' '}
-                  {directApiStatus?.hasApiKey
-                    ? `(${directApiStatus.maskedKeyHint ?? 'stored'})`
-                    : ''}
-                </label>
-                <div className="input-group">
-                  <input
-                    id="da-api-key"
-                    type="password"
-                    value={daApiKey}
-                    onChange={(e) => setDaApiKey(e.target.value)}
-                    placeholder={
-                      directApiStatus?.hasApiKey
-                        ? 'Paste new key to replace'
-                        : 'Paste provider API key'
-                    }
-                    disabled={daSaving}
-                    spellCheck={false}
-                    autoComplete="new-password"
-                  />
-                  <button
-                    type="button"
-                    className="btn btn--primary"
-                    disabled={daSaving}
-                    onClick={() => void handleSaveDirectApi(false)}
-                    data-testid="direct-api-save-btn"
-                  >
-                    {daSaving ? 'Storing…' : 'Store key'}
-                  </button>
-                  {directApiStatus?.hasApiKey ? (
-                    <button
-                      type="button"
-                      className="btn btn--ghost"
-                      disabled={daSaving}
-                      onClick={() => void handleSaveDirectApi(true)}
-                    >
-                      Clear
-                    </button>
-                  ) : null}
-                </div>
-              </div>
-
-              {daNotice ? (
-                <div className="notice notice--info u-mt-sm" role="status">
-                  <Icon name="check" size={15} />
-                  <span>{daNotice}</span>
-                </div>
-              ) : null}
-              {daError ? (
-                <div className="notice notice--warning u-mt-sm" role="alert">
+              {probeError ? (
+                <div className="notice notice--danger" role="alert">
                   <Icon name="alert" size={15} />
-                  <span>{daError}</span>
+                  <span>{probeError}</span>
                 </div>
               ) : null}
+
+              {probeResult ? (
+                <div
+                  className={`probe-result ${probeResult.ok ? 'is-ok' : 'is-error'}`}
+                  data-testid="probe-result"
+                >
+                  <div className="probe-result__top">
+                    <StatusPill tone={probeResult.ok ? 'success' : 'danger'} dot>
+                      {probeResult.ok ? 'Connected' : 'Failed'}
+                    </StatusPill>
+                    <span className="probe-result__time">{probeResult.durationMs} ms</span>
+                  </div>
+                  {probeResult.ok ? (
+                    <dl className="detail-grid detail-grid--compact">
+                      <div>
+                        <dt>Protocol</dt>
+                        <dd>ACP v{probeResult.protocolVersion ?? '—'}</dd>
+                      </div>
+                      <div>
+                        <dt>Agent</dt>
+                        <dd>
+                          {probeResult.agentName ?? 'Unknown'}
+                          {probeResult.agentVersion ? ` ${probeResult.agentVersion}` : ''}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt>Session</dt>
+                        <dd>{probeResult.sessionCreated ? 'Created' : 'Not created'}</dd>
+                      </div>
+                    </dl>
+                  ) : (
+                    <p className="probe-result__error" role="alert">
+                      {probeResult.error ?? 'Handshake failed.'}
+                    </p>
+                  )}
+                </div>
+              ) : null}
+
+              <p className="field-hint">
+                CWD: <code>{probeCwd}</code>
+              </p>
             </div>
           </section>
 
@@ -1434,6 +1240,11 @@ export function SettingsView({
                   <div key={item.id} className="settings-installer-item">
                     <div className="settings-installer-item__main">
                       <div className="settings-installer-item__head">
+                        <AgentBrandIcon
+                          agentId={item.id}
+                          name={item.name}
+                          size={18}
+                        />
                         <strong>{item.name}</strong>
                         <span className="chip">{item.method}</span>
                         {item.ready ? <StatusPill tone="success" dot>Ready</StatusPill> : null}

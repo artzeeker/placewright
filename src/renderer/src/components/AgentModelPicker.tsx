@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type {
   AgentDetection,
   AgentId,
@@ -27,22 +27,32 @@ export function useAgentModels(
     agentId ? (modelsCache.get(agentId) ?? null) : null
   )
   const [loading, setLoading] = useState(false)
+  const requestSeqRef = useRef(0)
+  const currentAgentRef = useRef<AgentId | null | undefined>(agentId)
+  currentAgentRef.current = agentId
 
   const fetchModels = useCallback(
     async (force: boolean) => {
       if (!enabled || !agentId || !window.roblue?.agent?.listModels) {
+        setLoading(false)
         return
       }
       if (!force) {
         const cached = modelsCache.get(agentId)
         if (cached) {
           setResult(cached)
+          setLoading(false)
           return
         }
       }
+      const seq = requestSeqRef.current + 1
+      requestSeqRef.current = seq
       setLoading(true)
       try {
         const res = await window.roblue.agent.listModels(agentId, projectId ?? undefined, force)
+        if (currentAgentRef.current !== agentId || requestSeqRef.current !== seq) {
+          return
+        }
         if (res.ok) {
           if (!res.value.error) {
             modelsCache.set(agentId, res.value)
@@ -52,20 +62,30 @@ export function useAgentModels(
       } catch {
         // Leave existing state quietly.
       } finally {
-        setLoading(false)
+        if (currentAgentRef.current === agentId && requestSeqRef.current === seq) {
+          setLoading(false)
+        }
       }
     },
     [agentId, projectId, enabled]
   )
 
   useEffect(() => {
+    requestSeqRef.current += 1
     if (!agentId) {
       setResult(null)
+      setLoading(false)
       return
     }
-    setResult(modelsCache.get(agentId) ?? null)
-    if (enabled) {
+    const cached = modelsCache.get(agentId) ?? null
+    setResult(cached)
+    if (enabled && !cached) {
+      setLoading(true)
       void fetchModels(false)
+    } else if (!enabled) {
+      setLoading(false)
+    } else {
+      setLoading(false)
     }
   }, [agentId, enabled, fetchModels])
 

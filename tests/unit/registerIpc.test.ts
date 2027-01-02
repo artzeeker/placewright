@@ -35,7 +35,8 @@ const electronMock = vi.hoisted(() => {
   }
   const shell = {
     openExternal: vi.fn(),
-    openPath: vi.fn()
+    openPath: vi.fn(),
+    showItemInFolder: vi.fn()
   }
   const browserWindow = {
     getFocusedWindow: vi.fn(() => null),
@@ -1426,12 +1427,33 @@ describe('registerIpcHandlers', () => {
       )
 
       expect(
+        await invoke(IPC_CHANNELS.filesSearch, 'project-1', 'print', {
+          caseSensitive: true,
+          wholeWord: true,
+          regex: false,
+          include: '*.luau',
+          exclude: '*.min.js'
+        })
+      ).toEqual({ ok: true, value: searchResult })
+      expect(services.filesService.search).toHaveBeenLastCalledWith(
+        'project-1',
+        'print',
+        {
+          caseSensitive: true,
+          wholeWord: true,
+          regex: false,
+          include: '*.luau',
+          exclude: '*.min.js'
+        }
+      )
+
+      expect(
         (await invoke(IPC_CHANNELS.filesSearch, 'project-1', 'print', 'yes')).ok
       ).toBe(false)
       expect(
         (await invoke(IPC_CHANNELS.filesSearch, '', 'print')).ok
       ).toBe(false)
-      expect(services.filesService.search).toHaveBeenCalledTimes(2)
+      expect(services.filesService.search).toHaveBeenCalledTimes(3)
     })
 
     it('watches and unwatches the active project for file changes', async () => {
@@ -2342,6 +2364,15 @@ describe('registerIpcHandlers', () => {
         cancelQaPlaytest: vi.fn(),
         attachQaSnapshot: vi.fn(async () => ({ id: 'p1', kind: 'changes', files: [] })),
         readQaImage: vi.fn(async () => 'data:image/png;base64,AAAA'),
+        readChatMedia: vi.fn(async () => ({
+          kind: 'image',
+          mimeType: 'image/png',
+          fileName: 'preview.png',
+          resolvedPath: 'C:/proj/preview.png',
+          size: 4,
+          bytes: new Uint8Array([1, 2, 3, 4])
+        })),
+        resolveChatMediaPathForReveal: vi.fn(async () => 'C:/proj/preview.png'),
         requestChanges: vi.fn(async () => ({
           dispatched: false,
           sessionId: 's1',
@@ -2361,6 +2392,10 @@ describe('registerIpcHandlers', () => {
         (await invoke(IPC_CHANNELS.chatAttachQaSnapshot, { sessionId: 's1', turnId: 't1' })).ok
       ).toBe(true)
       expect((await invoke(IPC_CHANNELS.chatReadQaImage, 'C:/snap/qa-after.png')).ok).toBe(true)
+      expect((await invoke(IPC_CHANNELS.chatReadMedia, 'p1', 'preview.png')).ok).toBe(true)
+      expect((await invoke(IPC_CHANNELS.chatReadMedia, '', 'preview.png')).ok).toBe(false)
+      expect((await invoke(IPC_CHANNELS.chatRevealMedia, 'p1', 'preview.png')).ok).toBe(true)
+      expect((await invoke(IPC_CHANNELS.chatRevealMedia, 'p1', '')).ok).toBe(false)
       expect(
         (
           await invoke(IPC_CHANNELS.chatRequestChanges, {

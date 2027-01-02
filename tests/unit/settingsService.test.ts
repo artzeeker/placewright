@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { AGENT_IDS } from '@shared/contracts'
+import { AGENT_IDS, isAgentId } from '@shared/contracts'
 import { AppDatabase } from '../../src/main/database/database'
 import { SettingsRepository } from '../../src/main/database/settingsRepository'
 import { SettingsService, SETTING_KEYS } from '../../src/main/settings/settingsService'
@@ -156,13 +156,13 @@ describe('SettingsService', () => {
 
   it('persists app preferences and custom ACP agents', () => {
     const updated = service.setAppPreferences({
-      defaultPermissionMode: 'auto-edit',
+      defaultPermissionMode: 'full-auto',
       uiDensity: 'compact',
       editorFontSize: 15,
       startupView: 'chat'
     })
     expect(updated).toMatchObject({
-      defaultPermissionMode: 'auto-edit',
+      defaultPermissionMode: 'full-auto',
       uiDensity: 'compact',
       editorFontSize: 15,
       startupView: 'chat'
@@ -286,10 +286,10 @@ describe('SettingsService', () => {
     service.setAppPreferences({ defaultPermissionMode: 'ask' })
     service.setDefaultEffortForAgent(AGENT_IDS.deepseekHarness, 'high')
     service.setDefaultEffortForAgent(AGENT_IDS.omp, 'max')
-    service.setDefaultPermissionForAgent(AGENT_IDS.omp, 'auto-edit')
+    service.setDefaultPermissionForAgent(AGENT_IDS.omp, 'full-auto')
     expect(service.getDefaultEffortForAgent(AGENT_IDS.deepseekHarness)).toBe('high')
     expect(service.resolvePermissionModeForAgent(AGENT_IDS.deepseekHarness)).toBe('ask')
-    expect(service.resolvePermissionModeForAgent(AGENT_IDS.omp)).toBe('auto-edit')
+    expect(service.resolvePermissionModeForAgent(AGENT_IDS.omp)).toBe('full-auto')
     expect(service.resolveAgentSelection('chat')).toEqual({
       agentId: AGENT_IDS.deepseekHarness,
       modelId: 'dsh-default-model',
@@ -332,6 +332,25 @@ describe('SettingsService', () => {
       agentId: null,
       modelId: null,
       effort: null
+    })
+  })
+
+  it('rejects legacy builtin:direct-api agent IDs and falls back to DeepSeek Harness', () => {
+    expect(isAgentId('builtin:direct-api')).toBe(false)
+    expect(isAgentId('custom:my-agent')).toBe(true)
+    expect(isAgentId('discovered:foo-acp')).toBe(true)
+
+    repository.set(SETTING_KEYS.activeAgentId, 'builtin:direct-api')
+    repository.set(
+      `${SETTING_KEYS.featureAgentPrefix}chat`,
+      JSON.stringify({ agentId: 'builtin:direct-api', modelId: 'gpt-4', effort: 'high' })
+    )
+    expect(service.getActiveAgentId()).toBe(AGENT_IDS.deepseekHarness)
+    expect(service.getSettings().activeAgentId).toBe(AGENT_IDS.deepseekHarness)
+    expect(service.getFeatureAgent('chat')).toEqual({
+      agentId: null,
+      modelId: 'gpt-4',
+      effort: 'high'
     })
   })
 })

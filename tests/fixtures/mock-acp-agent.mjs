@@ -1,5 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
+import { pathToFileURL } from 'node:url'
 
 let buffer = ''
 let nextRequestId = 1000
@@ -26,9 +27,66 @@ function sendUpdate(sessionId, update) {
   })
 }
 
+function sendRequest(method, params) {
+  return new Promise((resolve, reject) => {
+    const id = nextRequestId++
+    pendingRequests.set(id, (msg) => {
+      if (msg.error) reject(new Error(msg.error.message))
+      else resolve(msg.result)
+    })
+    send({ jsonrpc: '2.0', id, method, params })
+  })
+}
+
 async function handlePrompt(message) {
   const { sessionId, prompt } = message.params
   const text = prompt?.[0]?.text ?? ''
+
+  if (text.startsWith('tasks-and-bg')) {
+    sendUpdate(sessionId, {
+      sessionUpdate: 'plan',
+      entries: [
+        { content: 'Read workspace files', status: 'completed', priority: 'low' },
+        { content: 'Apply code patch', status: 'completed', priority: 'medium' },
+        { content: 'Wait for watcher', status: 'in_progress', priority: 'high' }
+      ]
+    })
+    sendUpdate(sessionId, {
+      sessionUpdate: 'agent_message_chunk',
+      content: { type: 'text', text: 'Running background watcher.' }
+    })
+    const created = await sendRequest('terminal/create', {
+      sessionId,
+      command: process.execPath,
+      args: ['-e', 'console.log("bg-ready"); setInterval(() => {}, 1000)']
+    })
+    await sendRequest('terminal/wait_for_exit', {
+      sessionId,
+      terminalId: created.terminalId
+    })
+    await sendRequest('terminal/release', {
+      sessionId,
+      terminalId: created.terminalId
+    })
+    sendUpdate(sessionId, {
+      sessionUpdate: 'plan',
+      entries: [
+        { content: 'Read workspace files', status: 'completed', priority: 'low' },
+        { content: 'Apply code patch', status: 'completed', priority: 'medium' },
+        { content: 'Wait for watcher', status: 'completed', priority: 'high' }
+      ]
+    })
+    sendUpdate(sessionId, {
+      sessionUpdate: 'agent_message_chunk',
+      content: { type: 'text', text: ' Watcher stopped.' }
+    })
+    send({
+      jsonrpc: '2.0',
+      id: message.id,
+      result: { stopReason: 'end_turn' }
+    })
+    return
+  }
 
   if (text.startsWith('echo-mcp')) {
     sendUpdate(sessionId, {
@@ -52,6 +110,83 @@ async function handlePrompt(message) {
         message:
           'Internal error: turn failed: Authentication Fails, Your api key: ****1234 is invalid'
       }
+    })
+    return
+  }
+
+  if (text.includes('Generate a concise chat title')) {
+    const userExcerpt = text.split('User message:')[1] ?? ''
+    const title = userExcerpt.includes('hello agent')
+      ? 'Agent Greeting & Test'
+      : userExcerpt.includes('markdown')
+        ? 'Markdown Formatting Guide'
+        : userExcerpt.includes('rich-media')
+          ? 'Rich Media Preview'
+          : userExcerpt.includes('tasks-and-bg')
+            ? 'Tasks & Background Test'
+            : userExcerpt.includes('run command')
+            ? 'Command Permission Check'
+            : userExcerpt.includes('slow task')
+              ? 'Background Task Test'
+              : 'Project Assistant Chat'
+    sendUpdate(sessionId, {
+      sessionUpdate: 'agent_message_chunk',
+      content: { type: 'text', text: title }
+    })
+    send({
+      jsonrpc: '2.0',
+      id: message.id,
+      result: { stopReason: 'end_turn' }
+    })
+    return
+  }
+
+  if (text.startsWith('rich-media')) {
+    const samplePngBase64 =
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='
+    const previewFileUrl = pathToFileURL(path.join(process.cwd(), 'preview.png')).toString()
+    sendUpdate(sessionId, {
+      sessionUpdate: 'tool_call',
+      toolCallId: 'tool-rm-1',
+      title: 'Inspect preview',
+      name: 'read_file',
+      kind: 'read',
+      status: 'completed',
+      rawInput: { path: 'src/init.luau' }
+    })
+    sendUpdate(sessionId, {
+      sessionUpdate: 'tool_call',
+      toolCallId: 'tool-rm-2',
+      title: 'Check asset',
+      name: 'read_file',
+      kind: 'read',
+      status: 'completed',
+      rawInput: { path: 'preview.png' },
+      content: [{ type: 'content', content: { type: 'image', data: samplePngBase64, mimeType: 'image/png' } }]
+    })
+    sendUpdate(sessionId, {
+      sessionUpdate: 'agent_message_chunk',
+      content: {
+        type: 'text',
+        text: [
+          'Here is the preview:',
+          '',
+          '![Preview](preview.png)',
+          '',
+          `![AbsPreview](${previewFileUrl})`,
+          '',
+          `![InlinePreview](data:image/png;base64,${samplePngBase64})`,
+          '',
+          '> [!TIP] Press Edit to inspect',
+          '',
+          'See [init.luau](src/init.luau#L2) for details.'
+        ].join('\n')
+      }
+    })
+    send({
+      jsonrpc: '2.0',
+      id: message.id,
+      result: { stopReason: 'end_turn' }
     })
     return
   }
@@ -318,6 +453,18 @@ async function handleMessage(message) {
         ]
       }
     })
+    setTimeout(() => {
+      sendUpdate('mock-session', {
+        sessionUpdate: 'available_commands_update',
+        availableCommands: [
+          {
+            name: 'explain',
+            description: 'Explain selected code',
+            input: { hint: 'file or symbol' }
+          }
+        ]
+      })
+    }, 0)
     return
   }
 
@@ -329,6 +476,29 @@ async function handleMessage(message) {
       jsonrpc: '2.0',
       id: message.id,
       result: { configOptions: [] }
+    })
+    return
+  }
+
+  if (message.method === 'session/set_config_option') {
+    const value = String(message.params?.value ?? 'mock-model')
+    send({
+      jsonrpc: '2.0',
+      id: message.id,
+      result: {
+        configOptions: [
+          {
+            id: 'model',
+            name: 'Model',
+            type: 'select',
+            currentValue: value,
+            options: [
+              { value: 'mock-model', name: 'Mock Model' },
+              ...(value !== 'mock-model' ? [{ value, name: value }] : [])
+            ]
+          }
+        ]
+      }
     })
     return
   }

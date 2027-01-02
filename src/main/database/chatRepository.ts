@@ -186,6 +186,19 @@ export class ChatRepository {
       .run(acpSessionId, id)
   }
 
+  clearAcpSessionId(id: string, updatedAt: string): void {
+    this.db
+      .prepare('UPDATE chat_sessions SET acp_session_id = NULL, updated_at = ? WHERE id = ?')
+      .run(updatedAt, id)
+  }
+
+  deletePartsFromSeq(sessionId: string, minSeq: number): number {
+    const result = this.db
+      .prepare('DELETE FROM timeline_parts WHERE session_id = ? AND seq >= ?')
+      .run(sessionId, minSeq)
+    return Number(result.changes)
+  }
+
   updateSessionTitle(id: string, title: string): void {
     this.db
       .prepare('UPDATE chat_sessions SET title = ? WHERE id = ?')

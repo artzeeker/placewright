@@ -27,7 +27,6 @@ import type {
   AssetVisualCritiqueRequest,
   AssetVisualCritiqueResult,
   AgentId,
-  DirectApiProviderId,
   ProceduralParamDef,
   ProceduralParamValues,
   Project,
@@ -118,12 +117,6 @@ export interface AssetsServiceOptions {
   supervisor: ProcessSupervisor
   logger: Logger
   appVersion?: string
-  getDirectApiAuth?: () => {
-    provider: DirectApiProviderId
-    apiKey: string
-    baseUrl: string
-    customModel: string
-  } | null
   robloxUploadService?: RobloxUploadService
   studioService?: StudioService
   emitGenerationEvent?: (event: AssetGenerationEvent) => void
@@ -255,7 +248,6 @@ export class AssetsService {
       supervisor: options.supervisor,
       logger: options.logger,
       appVersion: options.appVersion,
-      getDirectApiAuth: options.getDirectApiAuth,
       emitEvent: options.emitGenerationEvent
     })
   }

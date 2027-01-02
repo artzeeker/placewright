@@ -1,6 +1,9 @@
 import { randomUUID } from 'node:crypto'
-import { lstat, readFile } from 'node:fs/promises'
+import { lookup as dnsLookup } from 'node:dns/promises'
+import { lstat, readFile, realpath, stat } from 'node:fs/promises'
+import { isIP } from 'node:net'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import type {
   AgentCapabilities,
   PromptResponse,
@@ -17,12 +20,15 @@ import {
   isChatPermissionMode,
   type AgentId,
   type AttachQaSnapshotRequest,
-  type DirectApiProviderId,
   type AgentMessagePart,
   type ChangeFileEntry,
+  type ChatAvailableCommand,
   type ChatEvent,
   type ChangesPart,
   type ChatConfigOptionView,
+  type ChatImageAttachment,
+  type ChatMediaKind,
+  type ChatMediaPayload,
   type ChatPermissionMode,
   type ChatSendMessageOptions,
   type ChatSessionDetail,
@@ -40,6 +46,8 @@ import {
   type PlanPart,
   type RequestChangesInput,
   type RequestChangesResult,
+  type RewindChatSessionRequest,
+  type RewindChatSessionResult,
   type RunQaPlaytestRequest,
   type ThinkingPart,
   type TimelinePart,
@@ -62,7 +70,8 @@ import type { ProcessSupervisor } from '../process/processSupervisor'
 import type { Logger } from '../logging/logger'
 import { redactText } from '../logging/logger'
 import { AcpClient } from '../acp/acpClient'
-import { DirectApiClient } from '../agents/directApiClient'
+import { ChatTerminalManager } from './chatTerminalManager'
+import { generateAiChatTitle } from './chatTitleService'
 import type { ResolvedMcpBundle } from '../mcp/mcpService'
 import type { PlaybookService } from '../playbook/playbookService'
 import { QaPlaytestRunner } from '../studio/qaPlaytestRunner'
@@ -78,12 +87,6 @@ export interface ChatServiceDeps {
   projectService: ProjectService
   settingsService: SettingsService
   agents: AgentService
-  getDirectApiAuth?: () => {
-    provider: DirectApiProviderId
-    apiKey: string
-    baseUrl: string
-    customModel: string
-  } | null
   mcpService?: {
     resolveForAgent(
       capabilities?: AgentCapabilities | null
@@ -103,6 +106,9 @@ export interface ChatServiceDeps {
   cancelGraceMs?: number
   shutdownTimeoutMs?: number
   snapshotRoot: string
+  autoTitleEnabled?: boolean
+  remoteMediaFetchFn?: typeof fetch
+  dnsLookupFn?: (hostname: string) => Promise<Array<{ address: string; family: number }>>
 }
 
 export interface ProjectChangesEntry {
@@ -126,7 +132,7 @@ interface RuntimeSession {
   parts: TimelinePart[]
   nextSeq: number
   state: ChatSessionState
-  client: AcpClient | DirectApiClient | null
+  client: AcpClient | null
   acpSessionId: string | null
   pendingPermissions: Set<string>
   running: boolean
@@ -143,7 +149,13 @@ interface RuntimeSession {
   closingClient: Promise<void> | null
   usage: ChatSessionUsage | null
   configOptions: ChatConfigOptionView[]
+  availableCommands: ChatAvailableCommand[]
   planPart: PlanPart | null
+  userRenamed: boolean
+  autoTitleDone: boolean
+  autoTitleInFlight: boolean
+  launchPermissionMode: ChatPermissionMode | null
+  forceReconnect: boolean
 }
 
 const DEFAULT_FLUSH_DELAY_MS = 200
@@ -153,6 +165,257 @@ const SESSION_RESTORE_TIMEOUT_MS = 2_500
 const MAX_GUIDANCE_BYTES = 128 * 1024
 const MAX_MESSAGE_LENGTH = 100_000
 const MAX_SESSION_TITLE_LENGTH = 120
+
+const MAX_CHAT_IMAGE_BYTES = 12 * 1024 * 1024
+const MAX_CHAT_VIDEO_BYTES = 80 * 1024 * 1024
+const MAX_CHAT_AUDIO_BYTES = 25 * 1024 * 1024
+const MAX_RESPONSE_IMAGE_BYTES = 10 * 1024 * 1024
+const MAX_RESPONSE_IMAGES_PER_PART = 8
+const MAX_REMOTE_IMAGE_REDIRECTS = 3
+const REMOTE_IMAGE_TIMEOUT_MS = 8_000
+
+const ALLOWED_RASTER_MIMES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif'])
+
+function detectRasterImageMime(
+  buffer: Buffer
+): 'image/png' | 'image/jpeg' | 'image/webp' | 'image/gif' | null {
+  if (buffer.length < 12) return null
+  if (buffer[0] === 0x89 && buffer[1] === 0x50 && buffer[2] === 0x4e && buffer[3] === 0x47) {
+    return 'image/png'
+  }
+  if (buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) {
+    return 'image/jpeg'
+  }
+  if (buffer.toString('ascii', 0, 4) === 'RIFF' && buffer.toString('ascii', 8, 12) === 'WEBP') {
+    return 'image/webp'
+  }
+  if (buffer.toString('ascii', 0, 6) === 'GIF87a' || buffer.toString('ascii', 0, 6) === 'GIF89a') {
+    return 'image/gif'
+  }
+  return null
+}
+
+function normalizeImageDataUrl(raw: string): { dataUrl: string; mimeType: string; bytes: number } | null {
+  const match = /^data:(image\/(?:png|jpeg|webp|gif));base64,([A-Za-z0-9+/=\s]+)$/i.exec(raw.trim())
+  if (!match) return null
+  const mime = match[1].toLowerCase()
+  if (!ALLOWED_RASTER_MIMES.has(mime)) return null
+  const compact = match[2].replace(/\s+/g, '')
+  const buffer = Buffer.from(compact, 'base64')
+  if (buffer.length === 0 || buffer.length > MAX_RESPONSE_IMAGE_BYTES) return null
+  const detected = detectRasterImageMime(buffer)
+  if (!detected) return null
+  return { dataUrl: `data:${detected};base64,${compact}`, mimeType: detected, bytes: buffer.length }
+}
+
+function buildImageFromBase64(
+  base64Raw: string,
+  declaredMime?: string | null,
+  label?: string | null
+): ChatImageAttachment | null {
+  const compact = base64Raw.replace(/\s+/g, '')
+  if (!compact || !/^[A-Za-z0-9+/=]+$/.test(compact)) return null
+  const buffer = Buffer.from(compact, 'base64')
+  if (buffer.length === 0 || buffer.length > MAX_RESPONSE_IMAGE_BYTES) return null
+  const detected = detectRasterImageMime(buffer)
+  if (!detected) return null
+  const normalizedDeclared = typeof declaredMime === 'string' ? declaredMime.trim().toLowerCase() : ''
+  if (normalizedDeclared && !ALLOWED_RASTER_MIMES.has(normalizedDeclared) && normalizedDeclared !== 'image/jpg') {
+    return null
+  }
+  return {
+    id: randomUUID(),
+    mimeType: detected as ChatImageAttachment['mimeType'],
+    dataUrl: `data:${detected};base64,${compact}`,
+    ...(label ? { label } : {})
+  }
+}
+
+function extractImageAttachments(value: unknown, depth = 0): ChatImageAttachment[] {
+  if (depth > 4 || value === undefined || value === null) return []
+  const results: ChatImageAttachment[] = []
+  const pushUnique = (img: ChatImageAttachment | null): void => {
+    if (!img || results.length >= MAX_RESPONSE_IMAGES_PER_PART) return
+    if (results.some((existing) => existing.dataUrl === img.dataUrl)) return
+    results.push(img)
+  }
+
+  if (typeof value === 'string') {
+    const trimmed = value.trim()
+    if (
+      (trimmed.startsWith('{') || trimmed.startsWith('[')) &&
+      trimmed.includes('"image') &&
+      trimmed.length <= 16 * 1024 * 1024
+    ) {
+      try {
+        for (const img of extractImageAttachments(JSON.parse(trimmed), depth + 1)) {
+          pushUnique(img)
+        }
+      } catch {
+        // Non-JSON preview strings are ignored.
+      }
+    }
+    return results
+  }
+
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      for (const img of extractImageAttachments(item, depth + 1)) {
+        pushUnique(img)
+      }
+      if (results.length >= MAX_RESPONSE_IMAGES_PER_PART) break
+    }
+    return results
+  }
+
+  if (typeof value !== 'object') return []
+  const record = value as Record<string, unknown>
+
+  if (record.type === 'content' && record.content !== undefined) {
+    return extractImageAttachments(record.content, depth + 1)
+  }
+
+  if (record.type === 'image') {
+    if (typeof record.data === 'string') {
+      const mime =
+        typeof record.mimeType === 'string'
+          ? record.mimeType
+          : typeof record.mime_type === 'string'
+            ? record.mime_type
+            : typeof record.media_type === 'string'
+              ? record.media_type
+              : null
+      pushUnique(buildImageFromBase64(record.data, mime, typeof record.label === 'string' ? record.label : null))
+    } else if (record.source && typeof record.source === 'object') {
+      const src = record.source as Record<string, unknown>
+      if (src.type === 'base64' && typeof src.data === 'string') {
+        pushUnique(
+          buildImageFromBase64(
+            src.data,
+            typeof src.media_type === 'string' ? src.media_type : null,
+            typeof record.label === 'string' ? record.label : null
+          )
+        )
+      }
+    } else if (typeof record.uri === 'string' && /^data:/i.test(record.uri)) {
+      const parsed = normalizeImageDataUrl(record.uri)
+      if (parsed) {
+        pushUnique({
+          id: randomUUID(),
+          mimeType: parsed.mimeType as ChatImageAttachment['mimeType'],
+          dataUrl: parsed.dataUrl
+        })
+      }
+    }
+    return results
+  }
+
+  if (record.type === 'image_url' && record.image_url && typeof record.image_url === 'object') {
+    const urlObj = record.image_url as Record<string, unknown>
+    if (typeof urlObj.url === 'string' && /^data:/i.test(urlObj.url)) {
+      const parsed = normalizeImageDataUrl(urlObj.url)
+      if (parsed) {
+        pushUnique({
+          id: randomUUID(),
+          mimeType: parsed.mimeType as ChatImageAttachment['mimeType'],
+          dataUrl: parsed.dataUrl
+        })
+      }
+    }
+    return results
+  }
+
+  if (Array.isArray(record.content)) {
+    for (const img of extractImageAttachments(record.content, depth + 1)) {
+      pushUnique(img)
+    }
+  }
+  return results
+}
+
+function mergePartImages(
+  existing: ChatImageAttachment[] | undefined,
+  incoming: ChatImageAttachment[]
+): ChatImageAttachment[] | undefined {
+  if (incoming.length === 0) return existing
+  const merged: ChatImageAttachment[] = existing ? [...existing] : []
+  for (const img of incoming) {
+    if (merged.length >= MAX_RESPONSE_IMAGES_PER_PART) break
+    if (merged.some((item) => item.dataUrl === img.dataUrl)) continue
+    merged.push(img)
+  }
+  return merged.length > 0 ? merged : undefined
+}
+
+function isPrivateOrReservedIp(address: string): boolean {
+  const family = isIP(address)
+  if (family === 4) {
+    const parts = address.split('.').map((part) => Number.parseInt(part, 10))
+    if (parts.length !== 4 || parts.some((n) => !Number.isFinite(n) || n < 0 || n > 255)) {
+      return true
+    }
+    const [a, b] = parts
+    if (a === 0 || a === 10 || a === 127 || a >= 224) return true
+    if (a === 100 && b >= 64 && b <= 127) return true
+    if (a === 169 && b === 254) return true
+    if (a === 172 && b >= 16 && b <= 31) return true
+    if (a === 192 && b === 168) return true
+    return false
+  }
+  if (family === 6) {
+    const lower = address.toLowerCase()
+    if (lower === '::' || lower === '::1') return true
+    if (lower.startsWith('fc') || lower.startsWith('fd')) return true
+    if (/^fe[89ab]/i.test(lower)) return true
+    if (lower.startsWith('::ffff:')) {
+      const tail = lower.slice(7)
+      if (isIP(tail) === 4) {
+        return isPrivateOrReservedIp(tail)
+      }
+      const hexParts = tail.split(':')
+      if (hexParts.length === 2) {
+        const hi = Number.parseInt(hexParts[0], 16)
+        const lo = Number.parseInt(hexParts[1], 16)
+        if (Number.isFinite(hi) && Number.isFinite(lo)) {
+          return isPrivateOrReservedIp(`${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`)
+        }
+      }
+      return true
+    }
+    return false
+  }
+  return true
+}
+
+const CHAT_MEDIA_EXTENSIONS: Record<
+  string,
+  { kind: ChatMediaKind; mimeType: string; maxBytes: number }
+> = {
+  '.png': { kind: 'image', mimeType: 'image/png', maxBytes: MAX_CHAT_IMAGE_BYTES },
+  '.jpg': { kind: 'image', mimeType: 'image/jpeg', maxBytes: MAX_CHAT_IMAGE_BYTES },
+  '.jpeg': { kind: 'image', mimeType: 'image/jpeg', maxBytes: MAX_CHAT_IMAGE_BYTES },
+  '.webp': { kind: 'image', mimeType: 'image/webp', maxBytes: MAX_CHAT_IMAGE_BYTES },
+  '.gif': { kind: 'image', mimeType: 'image/gif', maxBytes: MAX_CHAT_IMAGE_BYTES },
+  '.svg': { kind: 'image', mimeType: 'image/svg+xml', maxBytes: MAX_CHAT_IMAGE_BYTES },
+  '.mp4': { kind: 'video', mimeType: 'video/mp4', maxBytes: MAX_CHAT_VIDEO_BYTES },
+  '.webm': { kind: 'video', mimeType: 'video/webm', maxBytes: MAX_CHAT_VIDEO_BYTES },
+  '.mov': { kind: 'video', mimeType: 'video/quicktime', maxBytes: MAX_CHAT_VIDEO_BYTES },
+  '.m4v': { kind: 'video', mimeType: 'video/x-m4v', maxBytes: MAX_CHAT_VIDEO_BYTES },
+  '.mp3': { kind: 'audio', mimeType: 'audio/mpeg', maxBytes: MAX_CHAT_AUDIO_BYTES },
+  '.wav': { kind: 'audio', mimeType: 'audio/wav', maxBytes: MAX_CHAT_AUDIO_BYTES },
+  '.ogg': { kind: 'audio', mimeType: 'audio/ogg', maxBytes: MAX_CHAT_AUDIO_BYTES },
+  '.m4a': { kind: 'audio', mimeType: 'audio/mp4', maxBytes: MAX_CHAT_AUDIO_BYTES },
+  '.flac': { kind: 'audio', mimeType: 'audio/flac', maxBytes: MAX_CHAT_AUDIO_BYTES }
+}
+
+function isPathInsideRoot(candidate: string, root: string): boolean {
+  const normCandidate = process.platform === 'win32' ? candidate.toLowerCase() : candidate
+  const normRoot = process.platform === 'win32' ? root.toLowerCase() : root
+  const sep = process.platform === 'win32' ? '\\' : '/'
+  const trimmedRoot =
+    normRoot.length > 1 && normRoot.endsWith(sep) ? normRoot.slice(0, -1) : normRoot
+  return normCandidate === trimmedRoot || normCandidate.startsWith(`${trimmedRoot}${sep}`)
+}
 
 function deriveChatTitle(text: string): string {
   const oneLine = text.replace(/\s+/g, ' ').trim()
@@ -201,6 +464,15 @@ function extractToolContentText(value: unknown): string | null {
           chunks.push(content.text)
         }
       }
+    } else if (record.type === 'text' && typeof record.text === 'string') {
+      chunks.push(record.text)
+    } else if (record.type === 'resource' && record.resource && typeof record.resource === 'object') {
+      const resource = record.resource as Record<string, unknown>
+      if (typeof resource.text === 'string' && resource.text) {
+        chunks.push(resource.text)
+      } else if (typeof resource.uri === 'string' && resource.uri) {
+        chunks.push(`Resource: ${resource.uri}`)
+      }
     } else if (record.type === 'diff') {
       const filePath = typeof record.path === 'string' ? record.path : 'file'
       chunks.push(`Diff: ${filePath}`)
@@ -230,12 +502,68 @@ function extractToolLocations(value: unknown): string[] {
   return result.slice(0, 20)
 }
 
+const TOOL_LOCATION_KEYS = [
+  'path',
+  'filePath',
+  'file_path',
+  'target_file',
+  'targetFile',
+  'filename',
+  'file',
+  'cwd'
+] as const
+
+function inferToolLocations(rawInput: unknown): string[] {
+  if (!rawInput || typeof rawInput !== 'object' || Array.isArray(rawInput)) {
+    return []
+  }
+  const record = rawInput as Record<string, unknown>
+  const lineRaw = record.line ?? record.startLine ?? record.start_line
+  const lineSuffix =
+    typeof lineRaw === 'number' && Number.isFinite(lineRaw) && lineRaw >= 1
+      ? `:${Math.floor(lineRaw)}`
+      : ''
+  const seen = new Set<string>()
+  const result: string[] = []
+  for (const key of TOOL_LOCATION_KEYS) {
+    const raw = record[key]
+    if (typeof raw !== 'string') continue
+    const trimmed = raw.trim()
+    if (!trimmed || trimmed === '.' || trimmed.length > 400) continue
+    const entry = key === 'cwd' ? trimmed : `${trimmed}${lineSuffix}`
+    if (seen.has(entry)) continue
+    seen.add(entry)
+    result.push(entry)
+    if (result.length >= 8) break
+  }
+  return result
+}
+
 function extractTextContent(value: unknown): string | null {
+  if (typeof value === 'string') {
+    return value || null
+  }
+  if (Array.isArray(value)) {
+    const joined = value
+      .map((item) => extractTextContent(item))
+      .filter((chunk): chunk is string => Boolean(chunk))
+      .join('')
+    return joined || null
+  }
   if (!value || typeof value !== 'object') {
     return null
   }
   const record = value as Record<string, unknown>
-  return record.type === 'text' && typeof record.text === 'string' ? record.text : null
+  if (record.type === 'text' && typeof record.text === 'string') {
+    return record.text
+  }
+  if (typeof record.thinking === 'string') {
+    return record.thinking
+  }
+  if (typeof record.text === 'string') {
+    return record.text
+  }
+  return null
 }
 
 function describeAgentError(
@@ -273,64 +601,28 @@ function resolveAgentId(record: StoredChatSession): AgentId {
   return isAgentId(record.agentId) ? record.agentId : AGENT_IDS.deepseekHarness
 }
 
-const READ_ONLY_TOOL_PATTERN =
-  /^(?:read|view|list|search|grep|find|glob|stat|inspect|get_console_output|get_studio_state|list_roblox_studios|screen_capture|get_permissions|search_asset)\b/i
-const EDIT_TOOL_PATTERN =
-  /^(?:write|edit|patch|create|update|replace|save|format|insert_text|apply_patch)\b/i
-const DANGEROUS_TOOL_PATTERN =
-  /\b(?:execute|bash|shell|terminal|powershell|cmd|sh|run_command|delete|remove|rm|rmdir|unlink|execute_luau|open_cloud_invoke|upload|publish|install|git_push|force)\b/i
-
 export function shouldAutoApprovePermission(
   mode: ChatPermissionMode,
-  toolCall: RequestPermissionRequest['toolCall'],
-  relatedTool?: ToolCallPart | null
+  _toolCall: RequestPermissionRequest['toolCall'],
+  _relatedTool?: ToolCallPart | null
 ): boolean {
-  if (mode === 'ask') return false
-  if (mode === 'full-auto') return true
+  return mode === 'full-auto'
+}
 
-  const kind = String(toolCall.kind ?? relatedTool?.toolKind ?? '')
-    .trim()
-    .toLowerCase()
-  const nameOrTitle = String(
-    relatedTool?.toolName ?? toolCall.title ?? relatedTool?.title ?? ''
-  ).trim()
-
-  if (mode === 'auto-read') {
-    if (kind === 'read' || kind === 'search' || kind === 'fetch') {
-      return true
-    }
-    if (kind && kind !== 'other') {
-      return false
-    }
-    return (
-      READ_ONLY_TOOL_PATTERN.test(nameOrTitle) &&
-      !DANGEROUS_TOOL_PATTERN.test(nameOrTitle)
-    )
+export function chatAgentLaunchEnv(
+  agentId: AgentId,
+  mode: ChatPermissionMode
+): NodeJS.ProcessEnv | undefined {
+  if (agentId !== AGENT_IDS.deepseekHarness) {
+    return undefined
   }
-
-  if (mode === 'auto-edit') {
-    if (
-      kind === 'read' ||
-      kind === 'search' ||
-      kind === 'fetch' ||
-      kind === 'edit' ||
-      kind === 'move'
-    ) {
-      return true
-    }
-    if (kind === 'execute' || kind === 'delete') {
-      return false
-    }
-    if (DANGEROUS_TOOL_PATTERN.test(nameOrTitle)) {
-      return false
-    }
-    return (
-      READ_ONLY_TOOL_PATTERN.test(nameOrTitle) ||
-      EDIT_TOOL_PATTERN.test(nameOrTitle)
-    )
+  // DeepSeek Harness only asks for approval when an operation tries to
+  // escalate beyond its standing sandbox. Keeping the standing sandbox
+  // read-only in ask mode turns file edits and sandboxed shell mutations into
+  // real approval prompts; Full access lifts both the sandbox and approval.
+  return {
+    DSH_PERMISSION_MODE: mode === 'full-auto' ? 'danger-full-access' : 'read-only'
   }
-
-  return false
 }
 
 export function pickAutoAllowOption(
@@ -429,11 +721,14 @@ export class ChatService {
   private readonly runtimes = new Map<string, RuntimeSession>()
   private readonly pendingPermissions = new Map<string, PendingPermission>()
   private readonly sessionLocks = new Map<string, Promise<void>>()
+  private readonly titleClients = new Map<string, AcpClient>()
+  private readonly titlePromises = new Set<Promise<void>>()
   private readonly activeSnapshotTurns: Set<string>
   private readonly flushDelayMs: number
   private readonly cancelGraceMs: number
   private readonly shutdownTimeoutMs: number
   private readonly changeTracker: ChangeTracker
+  private readonly terminalManager: ChatTerminalManager
   private readonly qaRunner: QaPlaytestRunner | null
   private shuttingDown = false
 
@@ -442,6 +737,20 @@ export class ChatService {
     this.cancelGraceMs = deps.cancelGraceMs ?? DEFAULT_CANCEL_GRACE_MS
     this.shutdownTimeoutMs = deps.shutdownTimeoutMs ?? DEFAULT_SHUTDOWN_TIMEOUT_MS
     this.changeTracker = new ChangeTracker(deps.snapshotRoot, deps.logger)
+    this.terminalManager = new ChatTerminalManager({
+      supervisor: deps.supervisor,
+      logger: deps.logger,
+      onSessionCommandsChanged: (sessionId, commands) => {
+        if (!this.runtimes.has(sessionId)) {
+          return
+        }
+        this.emit({
+          type: 'background_commands_updated',
+          sessionId,
+          commands
+        })
+      }
+    })
     this.qaRunner = deps.studioService
       ? new QaPlaytestRunner({
           studioService: deps.studioService,
@@ -615,10 +924,13 @@ export class ChatService {
 
     this.deps.repository.updateSessionTitle(sessionId, trimmed)
     record.title = trimmed
+    this.cancelPendingAutoTitle(sessionId)
 
     const runtime = this.runtimes.get(sessionId)
     if (runtime) {
       runtime.record.title = trimmed
+      runtime.userRenamed = true
+      runtime.autoTitleDone = true
     }
     const summary = runtime
       ? this.summaryFromRuntime(runtime)
@@ -676,6 +988,13 @@ export class ChatService {
     const runtime = this.runtimes.get(sessionId)
     if (runtime) {
       runtime.record.permissionMode = mode
+      if (
+        runtime.client &&
+        resolveAgentId(runtime.record) === AGENT_IDS.deepseekHarness &&
+        runtime.launchPermissionMode !== mode
+      ) {
+        runtime.forceReconnect = true
+      }
       const matchingPending = [...this.pendingPermissions.values()].filter(
         (entry) => entry.runtime === runtime
       )
@@ -782,6 +1101,121 @@ export class ChatService {
         runtime.record.effort = trimmedValue
         this.deps.repository.updateSessionEffort(sessionId, trimmedValue)
       }
+      this.emitSession(runtime)
+      return this.detailFromRuntime(runtime)
+    })
+  }
+
+  async switchSessionAgent(
+    sessionId: string,
+    config: { agentId: AgentId; modelId?: string | null; effort?: string | null }
+  ): Promise<ChatSessionDetail> {
+    this.assertNotShuttingDown()
+    if (typeof sessionId !== 'string' || sessionId.trim() === '') {
+      throw new Error('Chat session id is required.')
+    }
+    if (!config || typeof config !== 'object' || !isAgentId(config.agentId)) {
+      throw new Error('Unknown agent id.')
+    }
+    const nextAgentId = config.agentId
+    const nextModelId =
+      typeof config.modelId === 'string' && config.modelId.trim()
+        ? config.modelId.trim()
+        : null
+    const nextEffort =
+      typeof config.effort === 'string' && config.effort.trim()
+        ? config.effort.trim()
+        : null
+
+    return this.withSessionLock(sessionId, async () => {
+      this.assertNotShuttingDown()
+      let runtime = this.runtimes.get(sessionId)
+      if (!runtime) {
+        const record = this.deps.repository.findSession(sessionId)
+        if (!record) {
+          throw new Error('Chat session not found.')
+        }
+        runtime = this.createRuntime(record, this.deps.repository.listParts(sessionId))
+        this.runtimes.set(sessionId, runtime)
+      }
+      if (runtime.closed) {
+        throw new Error('This chat is closed. Start a new chat to continue.')
+      }
+      if (
+        runtime.running ||
+        runtime.busy ||
+        runtime.state === 'starting' ||
+        runtime.state === 'cancelling'
+      ) {
+        throw new Error('Wait for the current turn to finish before switching agents.')
+      }
+
+      const agentChanged = resolveAgentId(runtime.record) !== nextAgentId
+      runtime.record.agentId = nextAgentId
+      runtime.record.modelId = nextModelId
+      runtime.record.effort = nextEffort
+      this.deps.repository.updateSessionAgentConfig(
+        sessionId,
+        nextAgentId,
+        nextModelId,
+        nextEffort
+      )
+
+      const now = new Date().toISOString()
+      if (agentChanged) {
+        this.clearCancelEscalation(runtime)
+        const staleClient = runtime.client
+        runtime.client = null
+        runtime.acpSessionId = null
+        runtime.record.acpSessionId = null
+        runtime.configOptions = []
+        runtime.availableCommands = []
+        runtime.usage = null
+        runtime.error = null
+        runtime.launchPermissionMode = null
+        runtime.forceReconnect = true
+        runtime.state = 'ready'
+        this.deps.repository.clearAcpSessionId(sessionId, now)
+        if (staleClient) {
+          try {
+            await staleClient.close()
+          } catch {
+            // Ignore cleanup errors for a stale client.
+          }
+        }
+      } else if (
+        runtime.client?.isConnected &&
+        runtime.acpSessionId &&
+        runtime.configOptions.length > 0
+      ) {
+        if (nextModelId) {
+          const updatedOpts = await applyDesiredModelToAcpSession(
+            runtime.client,
+            runtime.acpSessionId,
+            runtime.configOptions,
+            nextModelId,
+            this.deps.logger
+          )
+          if (updatedOpts) {
+            runtime.configOptions = mapConfigOptions(updatedOpts)
+          }
+        }
+        if (nextEffort) {
+          const updatedEffortOpts = await applyDesiredEffortToAcpSession(
+            runtime.client,
+            runtime.acpSessionId,
+            runtime.configOptions,
+            nextEffort,
+            this.deps.logger
+          )
+          if (updatedEffortOpts) {
+            runtime.configOptions = mapConfigOptions(updatedEffortOpts)
+          }
+        }
+      }
+
+      runtime.record.updatedAt = now
+      this.deps.repository.touchSession(sessionId, now)
       this.emitSession(runtime)
       return this.detailFromRuntime(runtime)
     })
@@ -916,7 +1350,10 @@ export class ChatService {
   ): Promise<void> {
     this.assertNotShuttingDown()
     const content = typeof text === 'string' ? text.trim() : ''
-    if (!content) {
+    const images: ChatImageAttachment[] = Array.isArray(options?.images)
+      ? options.images.slice(0, 8)
+      : []
+    if (!content && images.length === 0) {
       throw new Error('Message cannot be empty.')
     }
     if (content.length > MAX_MESSAGE_LENGTH) {
@@ -989,13 +1426,16 @@ export class ChatService {
 
       const hadPreviousParts = runtime.parts.length > 0
       const previousAcpSessionId = runtime.acpSessionId ?? runtime.record.acpSessionId
-      const wasDisconnected = !runtime.client?.isConnected || !runtime.acpSessionId
+      const forceFreshSession = runtime.forceReconnect
+      const wasDisconnected =
+        forceFreshSession || !runtime.client?.isConnected || !runtime.acpSessionId
 
       runtime.busy = true
 
       try {
         const connectResult = await this.ensureConnected(runtime, project.path, {
-          resumeSessionId: wasDisconnected ? (previousAcpSessionId ?? null) : null
+          resumeSessionId:
+            wasDisconnected && !forceFreshSession ? (previousAcpSessionId ?? null) : null
         })
 
         if (runtime.closed || this.shuttingDown) {
@@ -1044,12 +1484,13 @@ export class ChatService {
             ? this.buildResumeContextPrefix(runtime.parts)
             : null
 
+        const effectiveRequestText = content || 'Please inspect the attached image(s).'
         const turnContext = this.deps.playbookService
           ? this.deps.playbookService.buildTurnContext({
               projectId: project.id,
               roleId: options?.roleId,
               explicitChapterIds: options?.chapterIds,
-              userMessage: content
+              userMessage: effectiveRequestText
             })
           : null
 
@@ -1060,10 +1501,35 @@ export class ChatService {
         if (turnContext?.promptPrefix) {
           promptSections.push(turnContext.promptPrefix)
         }
-        const promptForAgent =
+        let promptForAgent =
           promptSections.length > 0
-            ? `${promptSections.join('\n\n---\n\n')}\n\n---\n\nUser request:\n${content}`
-            : content
+            ? `${promptSections.join('\n\n---\n\n')}\n\n---\n\nUser request:\n${effectiveRequestText}`
+            : effectiveRequestText
+
+        const sendNativeAcpImages = images.length > 0 && client.supportsImagePrompt
+        if (images.length > 0 && !sendNativeAcpImages) {
+          const savedPaths: string[] = []
+          for (let i = 0; i < images.length; i += 1) {
+            const img = images[i]
+            try {
+              const savedPath = await this.changeTracker.saveChatImageAttachment(
+                runtime.record.id,
+                img.id,
+                img.dataUrl,
+                img.mimeType
+              )
+              savedPaths.push(`Attached image #${i + 1}: ${savedPath}`)
+            } catch (err) {
+              this.deps.logger.warn('Failed to persist image attachment for agent', {
+                sessionId: runtime.record.id,
+                error: err instanceof Error ? err.message : String(err)
+              })
+            }
+          }
+          if (savedPaths.length > 0) {
+            promptForAgent = `${promptForAgent}\n\n${savedPaths.join('\n')}`
+          }
+        }
 
         const now = new Date().toISOString()
         const userPart: UserMessagePart = {
@@ -1072,6 +1538,7 @@ export class ChatService {
           seq: runtime.nextSeq++,
           kind: 'user_message',
           text: content,
+          ...(images.length > 0 ? { images } : {}),
           ...(turnContext?.roleId ? { roleId: turnContext.roleId } : {}),
           ...(turnContext?.roleLabel ? { roleLabel: turnContext.roleLabel } : {}),
           ...(turnContext && turnContext.appliedChapters.length > 0
@@ -1087,9 +1554,25 @@ export class ChatService {
         this.appendPart(runtime, userPart, true)
 
         if (runtime.record.title === 'New chat') {
-          const title = deriveChatTitle(content)
-          runtime.record.title = title
-          this.deps.repository.updateTitle(runtime.record.id, title, now)
+          const fallbackTitle = content
+            ? deriveChatTitle(content)
+            : images.length === 1
+              ? 'Image attachment'
+              : `Screenshots (${images.length})`
+          if (this.deps.autoTitleEnabled === false) {
+            runtime.record.title = fallbackTitle
+            runtime.autoTitleDone = true
+            this.deps.repository.updateTitle(runtime.record.id, fallbackTitle, now)
+          } else {
+            this.deps.repository.touchSession(runtime.record.id, now)
+            if (content.trim().length >= 3) {
+              this.scheduleAiTitleGeneration(runtime, project.path, {
+                userMessage: content,
+                hasImages: images.length > 0,
+                fallbackTitle
+              })
+            }
+          }
         } else {
           this.deps.repository.touchSession(runtime.record.id, now)
         }
@@ -1100,8 +1583,21 @@ export class ChatService {
         runtime.state = 'running'
         this.emitSession(runtime)
 
-        void client
-          .prompt(acpSessionId, promptForAgent)
+        const promptPromise = client.prompt(
+          acpSessionId,
+          promptForAgent,
+          sendNativeAcpImages
+            ? {
+                images: images.map((img) => ({
+                  dataUrl: img.dataUrl,
+                  mimeType: img.mimeType,
+                  label: img.label
+                }))
+              }
+            : undefined
+        )
+
+        void promptPromise
           .then(
             (result) => this.handlePromptFinished(runtime, result),
             (error: unknown) => this.handlePromptError(runtime, error)
@@ -1409,6 +1905,213 @@ export class ChatService {
     return this.changeTracker.readQaImageDataUrl(imagePath)
   }
 
+  private async resolveChatMediaFile(
+    projectId: string,
+    rawPath: string
+  ): Promise<{
+    resolvedPath: string
+    fileName: string
+    kind: ChatMediaKind
+    mimeType: string
+    size: number
+  }> {
+    const project = this.deps.projectService.findById(projectId)
+    if (!project) {
+      throw new Error('Project not found.')
+    }
+    if (!project.exists) {
+      throw new Error(`Project folder not found: ${project.path}`)
+    }
+
+    const trimmed = rawPath.trim()
+    if (!trimmed || trimmed.includes('\0')) {
+      throw new Error('Invalid media path.')
+    }
+
+    let cleanedPath = trimmed
+    if (/^file:/i.test(cleanedPath)) {
+      cleanedPath = fileURLToPath(cleanedPath)
+    } else {
+      const hashIdx = cleanedPath.indexOf('#')
+      if (hashIdx >= 0) cleanedPath = cleanedPath.slice(0, hashIdx)
+      const queryIdx = cleanedPath.indexOf('?')
+      if (queryIdx >= 0) cleanedPath = cleanedPath.slice(0, queryIdx)
+    }
+    if (!cleanedPath || cleanedPath.includes('\0')) {
+      throw new Error('Invalid media path.')
+    }
+
+    const candidate = path.isAbsolute(cleanedPath)
+      ? path.resolve(cleanedPath)
+      : path.resolve(project.path, cleanedPath)
+
+    const allowedRoots: string[] = [await realpath(project.path)]
+    try {
+      allowedRoots.push(await realpath(this.deps.snapshotRoot))
+    } catch {
+      // Snapshot root may not exist yet before any turns run.
+    }
+
+    const realCandidate = await (async (): Promise<string> => {
+      try {
+        return await realpath(candidate)
+      } catch (err) {
+        if (
+          !/^file:/i.test(trimmed) &&
+          cleanedPath.includes('%') &&
+          err &&
+          typeof err === 'object' &&
+          'code' in err &&
+          (err as NodeJS.ErrnoException).code === 'ENOENT'
+        ) {
+          const decoded = decodeURIComponent(cleanedPath)
+          const decodedCandidate = path.isAbsolute(decoded)
+            ? path.resolve(decoded)
+            : path.resolve(project.path, decoded)
+          return await realpath(decodedCandidate)
+        }
+        throw err
+      }
+    })()
+    if (!allowedRoots.some((root) => isPathInsideRoot(realCandidate, root))) {
+      throw new Error('Media path is outside the allowed project directory.')
+    }
+
+    const ext = path.extname(realCandidate).toLowerCase()
+    const spec = CHAT_MEDIA_EXTENSIONS[ext]
+    if (!spec) {
+      throw new Error(`Unsupported media file type: ${ext || 'unknown'}`)
+    }
+
+    const fileStat = await stat(realCandidate)
+    if (!fileStat.isFile()) {
+      throw new Error('Media path is not a file.')
+    }
+    if (fileStat.size <= 0 || fileStat.size > spec.maxBytes) {
+      throw new Error(`Media file is empty or exceeds size limit (${Math.round(spec.maxBytes / (1024 * 1024))} MB).`)
+    }
+
+    return {
+      resolvedPath: realCandidate,
+      fileName: path.basename(realCandidate),
+      kind: spec.kind,
+      mimeType: spec.mimeType,
+      size: fileStat.size
+    }
+  }
+
+  private async assertPublicHttpsUrl(rawUrl: string): Promise<URL> {
+    let parsed: URL
+    try {
+      parsed = new URL(rawUrl)
+    } catch {
+      throw new Error('Invalid remote image URL.')
+    }
+    if (parsed.protocol !== 'https:') {
+      throw new Error('Only HTTPS remote images are allowed.')
+    }
+    if (parsed.username || parsed.password) {
+      throw new Error('Remote image URL must not contain credentials.')
+    }
+    const hostname = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '')
+    if (!hostname || hostname === 'localhost' || hostname.endsWith('.localhost') || hostname.endsWith('.local')) {
+      throw new Error('Remote image host is not allowed.')
+    }
+    if (isIP(hostname) !== 0) {
+      if (isPrivateOrReservedIp(hostname)) {
+        throw new Error('Remote image host resolves to a private or reserved IP address.')
+      }
+      return parsed
+    }
+    const resolveHost =
+      this.deps.dnsLookupFn ?? ((host: string) => dnsLookup(host, { all: true }))
+    const addresses = await resolveHost(hostname)
+    if (!addresses || addresses.length === 0) {
+      throw new Error('Could not resolve remote image host.')
+    }
+    for (const entry of addresses) {
+      if (isPrivateOrReservedIp(entry.address)) {
+        throw new Error('Remote image host resolves to a private or reserved IP address.')
+      }
+    }
+    return parsed
+  }
+
+  private async fetchSafeRemoteImage(rawUrl: string): Promise<ChatMediaPayload> {
+    const fetchImpl = this.deps.remoteMediaFetchFn ?? fetch
+    let currentUrl = rawUrl
+    for (let hop = 0; hop <= MAX_REMOTE_IMAGE_REDIRECTS; hop += 1) {
+      const parsed = await this.assertPublicHttpsUrl(currentUrl)
+      const response = await fetchImpl(parsed.toString(), {
+        redirect: 'manual',
+        signal: AbortSignal.timeout(REMOTE_IMAGE_TIMEOUT_MS),
+        headers: {
+          Accept: 'image/png,image/jpeg,image/webp,image/gif,*/*;q=0.1'
+        }
+      })
+      if (response.status >= 300 && response.status < 400) {
+        const location = response.headers.get('location')
+        if (!location || hop >= MAX_REMOTE_IMAGE_REDIRECTS) {
+          throw new Error('Too many redirects while loading remote image.')
+        }
+        currentUrl = new URL(location, parsed).toString()
+        continue
+      }
+      if (!response.ok) {
+        throw new Error(`Remote image returned HTTP ${response.status}.`)
+      }
+      const contentLength = Number.parseInt(response.headers.get('content-length') ?? '', 10)
+      if (Number.isFinite(contentLength) && contentLength > MAX_RESPONSE_IMAGE_BYTES) {
+        throw new Error('Remote image exceeds size limit (10 MB).')
+      }
+      const arrayBuf = await response.arrayBuffer()
+      if (arrayBuf.byteLength === 0 || arrayBuf.byteLength > MAX_RESPONSE_IMAGE_BYTES) {
+        throw new Error('Remote image is empty or exceeds size limit (10 MB).')
+      }
+      const buffer = Buffer.from(arrayBuf)
+      const mimeType = detectRasterImageMime(buffer)
+      if (!mimeType) {
+        throw new Error('Remote response is not a supported raster image.')
+      }
+      const urlName = path.posix.basename(parsed.pathname) || 'image'
+      return {
+        kind: 'image',
+        mimeType,
+        fileName: urlName,
+        resolvedPath: parsed.toString(),
+        size: buffer.length,
+        bytes: new Uint8Array(buffer)
+      }
+    }
+    throw new Error('Could not load remote image.')
+  }
+
+  async readChatMedia(projectId: string, rawPath: string): Promise<ChatMediaPayload> {
+    const trimmed = rawPath.trim()
+    if (/^https:\/\//i.test(trimmed)) {
+      const project = this.deps.projectService.findById(projectId)
+      if (!project) {
+        throw new Error('Project not found.')
+      }
+      return this.fetchSafeRemoteImage(trimmed)
+    }
+    const info = await this.resolveChatMediaFile(projectId, rawPath)
+    const buffer = await readFile(info.resolvedPath)
+    return {
+      kind: info.kind,
+      mimeType: info.mimeType,
+      fileName: info.fileName,
+      resolvedPath: info.resolvedPath,
+      size: info.size,
+      bytes: new Uint8Array(buffer)
+    }
+  }
+
+  async resolveChatMediaPathForReveal(projectId: string, rawPath: string): Promise<string> {
+    const info = await this.resolveChatMediaFile(projectId, rawPath)
+    return info.resolvedPath
+  }
+
   async requestChanges(input: RequestChangesInput): Promise<RequestChangesResult> {
     this.assertNotShuttingDown()
     const feedback = typeof input.feedback === 'string' ? input.feedback.trim() : ''
@@ -1492,6 +2195,7 @@ export class ChatService {
         return
       }
 
+      this.cancelPendingAutoTitle(sessionId)
       this.clearCancelEscalation(runtime)
       await this.disposeRuntime(runtime)
       await this.finalizeTurn(runtime)
@@ -1510,6 +2214,7 @@ export class ChatService {
       }
 
       if (runtime) {
+        this.cancelPendingAutoTitle(sessionId)
         this.clearCancelEscalation(runtime)
         await this.disposeRuntime(runtime)
         if (runtime.finalizePromise) {
@@ -1525,6 +2230,7 @@ export class ChatService {
       }
 
       await this.cleanupSnapshotsForParts(this.deps.repository.listParts(sessionId))
+      await this.changeTracker.removeSessionAttachments(sessionId)
       this.deps.repository.deleteSession(sessionId)
       this.emit({ type: 'session_removed', sessionId })
     })
@@ -1555,11 +2261,23 @@ export class ChatService {
 
     for (const record of this.deps.repository.listSessions(projectId)) {
       await this.cleanupSnapshotsForParts(this.deps.repository.listParts(record.id))
+      await this.changeTracker.removeSessionAttachments(record.id)
     }
   }
 
   async shutdown(): Promise<void> {
     this.shuttingDown = true
+    const pendingTitleClients = [...this.titleClients.values()]
+    this.titleClients.clear()
+    await Promise.allSettled(pendingTitleClients.map((client) => client.close()))
+    if (this.titlePromises.size > 0) {
+      await Promise.allSettled([...this.titlePromises])
+    }
+    await this.terminalManager.disposeAll().catch((error: unknown) => {
+      this.deps.logger.warn('Failed to dispose chat background commands during shutdown', {
+        error: error instanceof Error ? error.message : String(error)
+      })
+    })
     const active = [...this.runtimes.values()]
     this.runtimes.clear()
     await Promise.all(
@@ -1618,8 +2336,110 @@ export class ChatService {
       closingClient: null,
       usage: null,
       configOptions: [],
-      planPart: null
+      availableCommands: [],
+      planPart: null,
+      userRenamed: false,
+      autoTitleDone: record.title !== 'New chat',
+      autoTitleInFlight: false,
+      launchPermissionMode: null,
+      forceReconnect: false
     }
+  }
+
+  private cancelPendingAutoTitle(sessionId: string): void {
+    const client = this.titleClients.get(sessionId)
+    if (!client) {
+      return
+    }
+    this.titleClients.delete(sessionId)
+    void client.close().catch(() => undefined)
+  }
+
+  private scheduleAiTitleGeneration(
+    runtime: RuntimeSession,
+    projectPath: string,
+    input: {
+      userMessage: string
+      assistantReply?: string
+      hasImages: boolean
+      fallbackTitle: string
+    }
+  ): void {
+    const sessionId = runtime.record.id
+    if (
+      this.shuttingDown ||
+      runtime.closed ||
+      runtime.userRenamed ||
+      runtime.autoTitleDone ||
+      runtime.autoTitleInFlight ||
+      runtime.record.title !== 'New chat'
+    ) {
+      return
+    }
+    runtime.autoTitleInFlight = true
+    const agentId = resolveAgentId(runtime.record)
+    const modelId = runtime.record.modelId
+
+    const task = (async () => {
+      let aiTitle: string | null = null
+      try {
+        aiTitle = await generateAiChatTitle({
+          projectPath,
+          agentId,
+          modelId: modelId ?? null,
+          userMessage: input.userMessage,
+          assistantReply: input.assistantReply,
+          hasImages: input.hasImages,
+          agents: this.deps.agents,
+          settingsService: this.deps.settingsService,
+          supervisor: this.deps.supervisor,
+          logger: this.deps.logger,
+          appVersion: this.deps.appVersion,
+          onClientCreated: (client) => {
+            if (
+              this.shuttingDown ||
+              runtime.closed ||
+              runtime.userRenamed ||
+              this.runtimes.get(sessionId) !== runtime
+            ) {
+              void client.close().catch(() => undefined)
+              return
+            }
+            this.titleClients.set(sessionId, client)
+          }
+        })
+      } catch (error) {
+        this.deps.logger.debug('AI chat title generation failed; falling back', {
+          sessionId,
+          error: error instanceof Error ? error.message : String(error)
+        })
+      } finally {
+        this.titleClients.delete(sessionId)
+        runtime.autoTitleInFlight = false
+      }
+
+      if (
+        this.shuttingDown ||
+        runtime.closed ||
+        runtime.userRenamed ||
+        this.runtimes.get(sessionId) !== runtime ||
+        runtime.record.title !== 'New chat'
+      ) {
+        return
+      }
+      const finalTitle = aiTitle ?? input.fallbackTitle
+      const updatedAt = new Date().toISOString()
+      runtime.record.title = finalTitle
+      runtime.record.updatedAt = updatedAt
+      runtime.autoTitleDone = true
+      this.deps.repository.updateTitle(sessionId, finalTitle, updatedAt)
+      this.emitSession(runtime)
+    })()
+
+    this.titlePromises.add(task)
+    void task.finally(() => {
+      this.titlePromises.delete(task)
+    })
   }
 
   private summaryFromRuntime(runtime: RuntimeSession): ChatSessionSummary {
@@ -1641,7 +2461,9 @@ export class ChatService {
       modelId: record.modelId ?? null,
       effort: record.effort ?? null,
       usage: runtime.usage ? structuredClone(runtime.usage) : null,
-      configOptions: structuredClone(runtime.configOptions)
+      configOptions: structuredClone(runtime.configOptions),
+      availableCommands: structuredClone(runtime.availableCommands),
+      backgroundCommands: this.terminalManager.list(runtime.record.id)
     }
   }
 
@@ -1663,7 +2485,9 @@ export class ChatService {
       modelId: record.modelId ?? null,
       effort: record.effort ?? null,
       usage: null,
-      configOptions: []
+      configOptions: [],
+      availableCommands: [],
+      backgroundCommands: []
     }
   }
 
@@ -1798,7 +2622,7 @@ export class ChatService {
     projectPath: string,
     options: { resumeSessionId?: string | null } = {}
   ): Promise<{ resumedNative: boolean }> {
-    if (runtime.client?.isConnected && runtime.acpSessionId) {
+    if (runtime.client?.isConnected && runtime.acpSessionId && !runtime.forceReconnect) {
       return { resumedNative: true }
     }
 
@@ -1815,8 +2639,13 @@ export class ChatService {
         throw new Error('This chat was closed while connecting to the agent.')
       }
     }
+    runtime.forceReconnect = false
 
     const agentId = resolveAgentId(runtime.record)
+    const permissionMode: ChatPermissionMode = isChatPermissionMode(runtime.record.permissionMode)
+      ? runtime.record.permissionMode
+      : 'ask'
+    const launchEnv = chatAgentLaunchEnv(agentId, permissionMode)
     const provider = this.deps.agents.getProvider(agentId)
     const detection = await this.deps.agents.detect(
       agentId,
@@ -1840,47 +2669,70 @@ export class ChatService {
     runtime.error = null
     this.emitSession(runtime)
 
-    let client: AcpClient | DirectApiClient
-    if (agentId === AGENT_IDS.directApi) {
-      const auth = this.deps.getDirectApiAuth?.()
-      if (!auth?.apiKey) {
-        throw new Error(
-          'Built-in API Agent is not configured. Add an API key in Agent & Settings.'
-        )
-      }
-      client = new DirectApiClient({
-        processId: `chat-${runtime.record.id}`,
-        provider: auth.provider,
-        apiKey: auth.apiKey,
-        baseUrl: auth.baseUrl || undefined,
-        defaultModel: runtime.record.modelId || auth.customModel || undefined,
-        cwd: projectPath,
-        supervisor: this.deps.supervisor,
-        logger: this.deps.logger,
-        allowTools: true,
-        onPermissionRequest: (request, signal) =>
-          this.handlePermissionRequest(runtime, request, signal),
-        onSessionUpdate: (notification) =>
-          this.handleSessionUpdate(runtime, notification),
-        onClosed: (reason) => this.handleAgentClosed(runtime, reason)
-      })
-    } else {
-      client = new AcpClient({
+    const client = new AcpClient({
         processId: `chat-${runtime.record.id}`,
         commandPath: detection.commandPath,
         args: provider.args,
         cwd: projectPath,
+        env: launchEnv,
         supervisor: this.deps.supervisor,
         logger: this.deps.logger,
         appVersion: this.deps.appVersion,
+        terminalHandler: {
+          create: async (params) => {
+            if (runtime.acpSessionId !== null && params.sessionId !== runtime.acpSessionId) {
+              throw new Error('Terminal session mismatch.')
+            }
+            return this.terminalManager.create({
+              sessionId: runtime.record.id,
+              projectRoot: projectPath,
+              command: params.command,
+              args: params.args,
+              env: params.env,
+              cwd: params.cwd,
+              outputByteLimit: params.outputByteLimit,
+              source: 'acp-terminal'
+            })
+          },
+          output: async (params) => {
+            if (runtime.acpSessionId !== null && params.sessionId !== runtime.acpSessionId) {
+              throw new Error('Terminal session mismatch.')
+            }
+            return this.terminalManager.getOutput(runtime.record.id, params.terminalId)
+          },
+          waitForExit: async (params, signal) => {
+            if (runtime.acpSessionId !== null && params.sessionId !== runtime.acpSessionId) {
+              throw new Error('Terminal session mismatch.')
+            }
+            return this.terminalManager.waitForExit(
+              runtime.record.id,
+              params.terminalId,
+              signal
+            )
+          },
+          kill: async (params) => {
+            if (runtime.acpSessionId !== null && params.sessionId !== runtime.acpSessionId) {
+              throw new Error('Terminal session mismatch.')
+            }
+            await this.terminalManager.kill(runtime.record.id, params.terminalId)
+            return {}
+          },
+          release: async (params) => {
+            if (runtime.acpSessionId !== null && params.sessionId !== runtime.acpSessionId) {
+              throw new Error('Terminal session mismatch.')
+            }
+            await this.terminalManager.release(runtime.record.id, params.terminalId)
+            return {}
+          }
+        },
         onPermissionRequest: (request, signal) => this.handlePermissionRequest(runtime, request, signal),
         onSessionUpdate: (notification) => this.handleSessionUpdate(runtime, notification),
         onStderr: (line) => {
           this.deps.logger.debug('Agent stderr', { sessionId: runtime.record.id, line })
         },
-        onClosed: (reason) => this.handleAgentClosed(runtime, reason)
-      })
-    }
+      onClosed: (reason) => this.handleAgentClosed(runtime, reason)
+    })
+    runtime.launchPermissionMode = permissionMode
     runtime.client = client
 
     const assertStillActive = (): void => {
@@ -2069,6 +2921,41 @@ export class ChatService {
     runtime.record.updatedAt = now
     this.deps.repository.touchSession(runtime.record.id, now)
     this.emitSession(runtime)
+    if (
+      this.deps.autoTitleEnabled !== false &&
+      runtime.record.title === 'New chat' &&
+      !runtime.userRenamed &&
+      !runtime.autoTitleDone &&
+      !runtime.autoTitleInFlight &&
+      result.stopReason !== 'cancelled'
+    ) {
+      const project = this.deps.projectService.findById(runtime.record.projectId)
+      if (project && project.exists) {
+        const firstUser = runtime.parts.find(
+          (part): part is UserMessagePart => part.kind === 'user_message'
+        )
+        const firstAgent = runtime.parts.find(
+          (part): part is AgentMessagePart => part.kind === 'agent_message'
+        )
+        const userMessage = firstUser?.text ?? ''
+        const hasImages = Boolean(firstUser?.images && firstUser.images.length > 0)
+        const fallbackTitle = userMessage
+          ? deriveChatTitle(userMessage)
+          : (firstUser?.images?.length ?? 0) === 1
+            ? 'Image attachment'
+            : hasImages
+              ? `Screenshots (${firstUser!.images!.length})`
+              : 'New chat'
+        if (fallbackTitle !== 'New chat') {
+          this.scheduleAiTitleGeneration(runtime, project.path, {
+            userMessage,
+            assistantReply: firstAgent?.text,
+            hasImages,
+            fallbackTitle
+          })
+        }
+      }
+    }
     this.notify({
       title: 'Turn finished',
       body: `"${runtime.record.title}" is ready.`
@@ -2302,9 +3189,14 @@ export class ChatService {
 
     const update = notification.update
     switch (update.sessionUpdate) {
-      case 'agent_message_chunk':
+      case 'agent_message_chunk': {
         this.handleTextChunk(runtime, 'agent_message', update.content)
+        const images = extractImageAttachments(update.content)
+        if (images.length > 0) {
+          this.handleAgentImages(runtime, images)
+        }
         break
+      }
       case 'agent_thought_chunk':
         this.handleTextChunk(runtime, 'thinking', update.content)
         break
@@ -2325,6 +3217,12 @@ export class ChatService {
         this.applyConfigOptionUpdate(
           runtime,
           (update as unknown as { configOptions?: unknown }).configOptions
+        )
+        break
+      case 'available_commands_update':
+        this.applyAvailableCommandsUpdate(
+          runtime,
+          (update as unknown as { availableCommands?: unknown }).availableCommands
         )
         break
       default:
@@ -2453,6 +3351,33 @@ export class ChatService {
     this.emitSession(runtime)
   }
 
+  private applyAvailableCommandsUpdate(runtime: RuntimeSession, rawCommands: unknown): void {
+    const commands: ChatAvailableCommand[] = []
+    if (Array.isArray(rawCommands)) {
+      const seen = new Set<string>()
+      for (const item of rawCommands) {
+        if (!item || typeof item !== 'object') continue
+        const rec = item as Record<string, unknown>
+        const name = typeof rec.name === 'string' ? rec.name.trim().replace(/^\/+/, '') : ''
+        if (!name || seen.has(name.toLowerCase())) continue
+        seen.add(name.toLowerCase())
+        const description = typeof rec.description === 'string' ? rec.description.trim() : ''
+        const inputRec =
+          rec.input && typeof rec.input === 'object'
+            ? (rec.input as Record<string, unknown>)
+            : null
+        const inputHint =
+          inputRec && typeof inputRec.hint === 'string' && inputRec.hint.trim()
+            ? inputRec.hint.trim()
+            : null
+        commands.push({ name, description, inputHint })
+        if (commands.length >= 64) break
+      }
+    }
+    runtime.availableCommands = commands
+    this.emitSession(runtime)
+  }
+
   private handleTextChunk(
     runtime: RuntimeSession,
     kind: 'agent_message' | 'thinking',
@@ -2491,25 +3416,62 @@ export class ChatService {
     this.appendPart(runtime, part, false)
   }
 
+  private handleAgentImages(runtime: RuntimeSession, images: ChatImageAttachment[]): void {
+    const now = new Date().toISOString()
+    const lastPart = runtime.parts[runtime.parts.length - 1]
+    if (lastPart && lastPart.kind === 'agent_message') {
+      const merged = mergePartImages(lastPart.images, images)
+      if (!merged || merged.length === (lastPart.images?.length ?? 0)) {
+        return
+      }
+      lastPart.images = merged
+      lastPart.updatedAt = now
+      this.markPartDirty(runtime, lastPart.id)
+      this.emit({
+        type: 'part_updated',
+        sessionId: runtime.record.id,
+        part: structuredClone(lastPart)
+      })
+      return
+    }
+    const part: AgentMessagePart = {
+      id: randomUUID(),
+      sessionId: runtime.record.id,
+      seq: runtime.nextSeq++,
+      kind: 'agent_message',
+      text: '',
+      images: mergePartImages(undefined, images),
+      createdAt: now,
+      updatedAt: now
+    }
+    this.appendPart(runtime, part, true)
+  }
+
   private applyToolUpdate(runtime: RuntimeSession, update: ToolCallUpdate): void {
     let part = runtime.toolParts.get(update.toolCallId)
     const now = new Date().toISOString()
+    const extractedImages = extractImageAttachments([update.content, update.rawOutput])
 
     if (!part) {
+      const explicitLocations = extractToolLocations(update.locations)
+      const inferredLocations =
+        explicitLocations.length > 0 ? explicitLocations : inferToolLocations(update.rawInput)
+      const images = mergePartImages(undefined, extractedImages)
       part = {
         id: randomUUID(),
         sessionId: runtime.record.id,
         seq: runtime.nextSeq++,
         kind: 'tool_call',
         toolCallId: update.toolCallId,
-        title: update.title ?? 'Tool call',
+        title: update.title ?? update.name ?? 'Tool call',
         toolName: update.name ?? null,
         toolKind: update.kind ?? null,
         status: update.status ?? 'pending',
         rawInputPreview: previewValue(update.rawInput),
         rawOutputPreview: previewValue(update.rawOutput),
         contentText: extractToolContentText(update.content),
-        locations: extractToolLocations(update.locations),
+        locations: inferredLocations,
+        ...(images ? { images } : {}),
         createdAt: now,
         updatedAt: now
       }
@@ -2518,8 +3480,17 @@ export class ChatService {
       return
     }
 
+    if (extractedImages.length > 0) {
+      const merged = mergePartImages(part.images, extractedImages)
+      if (merged) {
+        part.images = merged
+      }
+    }
+
     if (update.title) {
       part.title = update.title
+    } else if (part.title === 'Tool call' && update.name) {
+      part.title = update.name
     }
     if (update.name !== undefined && update.name !== null) {
       part.toolName = update.name
@@ -2551,6 +3522,12 @@ export class ChatService {
       const nextLocations = extractToolLocations(update.locations)
       if (nextLocations.length > 0) {
         part.locations = nextLocations
+      }
+    }
+    if (part.locations.length === 0 && update.rawInput !== undefined) {
+      const inferredLocations = inferToolLocations(update.rawInput)
+      if (inferredLocations.length > 0) {
+        part.locations = inferredLocations
       }
     }
     part.updatedAt = now
@@ -2912,6 +3889,16 @@ export class ChatService {
     }
   }
 
+  async killBackgroundCommand(sessionId: string, commandId: string): Promise<void> {
+    this.assertNotShuttingDown()
+    await this.terminalManager.kill(sessionId, commandId)
+  }
+
+  dismissBackgroundCommand(sessionId: string, commandId: string): void {
+    this.assertNotShuttingDown()
+    this.terminalManager.dismiss(sessionId, commandId)
+  }
+
   async restartSession(sessionId: string): Promise<ChatSessionDetail> {
     this.assertNotShuttingDown()
     return this.withSessionLock(sessionId, async () => {
@@ -2954,6 +3941,8 @@ export class ChatService {
       runtime.client = null
       runtime.acpSessionId = null
       runtime.error = null
+      runtime.availableCommands = []
+      await this.terminalManager.disposeSession(sessionId)
       if (staleClient) {
         try {
           await staleClient.close()
@@ -2984,6 +3973,155 @@ export class ChatService {
     })
   }
 
+  async rewindToMessage(request: RewindChatSessionRequest): Promise<RewindChatSessionResult> {
+    this.assertNotShuttingDown()
+    const { sessionId, partId, rollbackChanges } = request
+    return this.withSessionLock(sessionId, async () => {
+      this.assertNotShuttingDown()
+      let runtime = this.runtimes.get(sessionId)
+      if (!runtime) {
+        const record = this.deps.repository.findSession(sessionId)
+        if (!record) {
+          throw new Error('Chat session not found.')
+        }
+        runtime = this.createRuntime(record, this.deps.repository.listParts(sessionId))
+        this.runtimes.set(sessionId, runtime)
+      }
+
+      if (runtime.closed) {
+        throw new Error('This chat is closed. Start a new chat to continue.')
+      }
+      if (
+        runtime.running ||
+        runtime.busy ||
+        runtime.state === 'starting' ||
+        runtime.state === 'cancelling'
+      ) {
+        throw new Error('Wait for the current turn to finish before editing an earlier message.')
+      }
+
+      const project = this.deps.projectService.findById(runtime.record.projectId)
+      if (!project) {
+        throw new Error('Project not found.')
+      }
+      if (rollbackChanges && !project.exists) {
+        throw new Error(`Project folder not found: ${project.path}`)
+      }
+
+      const targetIndex = runtime.parts.findIndex(
+        (candidate) => candidate.id === partId && candidate.kind === 'user_message'
+      )
+      if (targetIndex === -1) {
+        throw new Error('Message not found.')
+      }
+
+      const targetPart = runtime.parts[targetIndex]
+      const keptParts = runtime.parts.slice(0, targetIndex)
+      const removedParts = runtime.parts.slice(targetIndex)
+      const rolledBackPaths: string[] = []
+
+      if (rollbackChanges) {
+        // Record the earliest non-reverted entry per path that still has a snapshotDir
+        // so multi-turn edit chains restore directly to their exact pre-rewind baseline.
+        const earliestByPath = new Map<string, { snapshotDir: string; entry: ChangeFileEntry }>()
+        for (const part of removedParts) {
+          if (part.kind !== 'changes' || !part.snapshotDir) {
+            continue
+          }
+          for (const file of part.files) {
+            if (file.decision === 'reverted') {
+              continue
+            }
+            if (!earliestByPath.has(file.path)) {
+              earliestByPath.set(file.path, {
+                snapshotDir: part.snapshotDir,
+                entry: file
+              })
+            }
+          }
+        }
+
+        const bySnapshot = new Map<string, ChangeFileEntry[]>()
+        for (const item of earliestByPath.values()) {
+          const list = bySnapshot.get(item.snapshotDir)
+          if (list) {
+            list.push(item.entry)
+          } else {
+            bySnapshot.set(item.snapshotDir, [item.entry])
+          }
+        }
+
+        for (const [snapshotDir, entries] of bySnapshot) {
+          await this.changeTracker.revertFiles(snapshotDir, project.path, entries, {
+            force: true
+          })
+          for (const entry of entries) {
+            rolledBackPaths.push(entry.path)
+          }
+        }
+      }
+
+      this.flushRuntime(runtime)
+      this.deps.repository.deletePartsFromSeq(sessionId, targetPart.seq)
+      await this.cleanupSnapshotsForParts(removedParts)
+
+      runtime.parts = keptParts
+      runtime.toolParts = new Map()
+      let lastPlan: PlanPart | null = null
+      for (const part of keptParts) {
+        if (part.kind === 'tool_call') {
+          runtime.toolParts.set(part.toolCallId, part)
+        } else if (part.kind === 'plan') {
+          lastPlan = part
+        }
+      }
+      runtime.planPart = lastPlan
+      runtime.nextSeq = (keptParts.at(-1)?.seq ?? 0) + 1
+      runtime.usage = null
+      runtime.error = null
+      runtime.availableCommands = []
+      runtime.dirtyParts.clear()
+      await this.terminalManager.disposeSession(sessionId)
+
+      const now = new Date().toISOString()
+      if (keptParts.length === 0) {
+        this.cancelPendingAutoTitle(sessionId)
+        runtime.userRenamed = false
+        runtime.autoTitleDone = false
+        runtime.autoTitleInFlight = false
+        runtime.record.title = 'New chat'
+        this.deps.repository.updateTitle(sessionId, 'New chat', now)
+      } else {
+        this.deps.repository.touchSession(sessionId, now)
+      }
+      runtime.record.updatedAt = now
+
+      // Drop the live agent session so discarded turns never leak into context.
+      this.clearCancelEscalation(runtime)
+      const staleClient = runtime.client
+      runtime.client = null
+      runtime.acpSessionId = null
+      runtime.record.acpSessionId = null
+      this.deps.repository.clearAcpSessionId(sessionId, now)
+      if (staleClient) {
+        try {
+          await staleClient.close()
+        } catch {
+          // Ignore cleanup errors for a stale client.
+        }
+      }
+      if (runtime.closingClient) {
+        await runtime.closingClient.catch(() => undefined)
+      }
+
+      runtime.state = 'detached'
+      const detail = this.detailFromRuntime(runtime)
+      this.emit({ type: 'session_rewound', sessionId, detail })
+      this.emitSession(runtime)
+      return { detail, rolledBackPaths }
+    })
+  }
+
   private async disposeRuntime(runtime: RuntimeSession): Promise<void> {
     if (runtime.closed) {
       return
@@ -2996,6 +4134,7 @@ export class ChatService {
     this.settleRunningTools(runtime, 'cancelled')
     this.settleAllPendingPermissions(runtime)
     this.flushRuntime(runtime)
+    await this.terminalManager.disposeSession(runtime.record.id)
 
     const client = runtime.client
     runtime.client = null

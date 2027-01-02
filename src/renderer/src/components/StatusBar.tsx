@@ -1,31 +1,34 @@
-import type { AgentDetection, AppInfo, AppUpdateStatus } from '@shared/contracts'
+import { useEffect, useRef, useState } from 'react'
+import type { AppInfo, AppUpdateStatus } from '@shared/contracts'
 import type { StudioChromeState } from '../hooks/useStudioChromeState'
-import { agentStatusLabel, agentStatusTone } from '../lib/format'
 import { Icon } from './Icon'
 import type { AppView, SettingsTab } from './TopTabBar'
 
 interface StatusBarProps {
   view: AppView
   inProject: boolean
-  activeAgent: AgentDetection | null
   gitBranch: string | null
   gitDirtyCount: number
-  pendingChangesCount: number
   codeDirty: boolean
   mcpReadyCount: number
   mcpTotalCount: number
   appInfo: AppInfo | null
   updateStatus: AppUpdateStatus | null
+  updateBusy?: boolean
   studioChrome: StudioChromeState
   studioOpen?: boolean
+  contextOpen?: boolean
   mcpOpen?: boolean
   onOpenStudio: () => void
+  onOpenContext?: () => void
   onOpenMcp: () => void
   onOpenSettings: (tab?: SettingsTab) => void
   onOpenEnvironment: () => void
   onOpenGit: () => void
-  onOpenDiff: () => void
   onOpenEditor: () => void
+  onCheckForUpdates: () => void
+  onDownloadUpdate: () => void
+  onInstallUpdate: () => void
   onToggleLeftPane: () => void
   onToggleRightPane: () => void
 }
@@ -33,29 +36,33 @@ interface StatusBarProps {
 export function StatusBar({
   view,
   inProject,
-  activeAgent,
   gitBranch,
   gitDirtyCount,
-  pendingChangesCount,
   codeDirty,
   mcpReadyCount,
   mcpTotalCount,
   appInfo,
   updateStatus,
+  updateBusy = false,
   studioChrome,
   studioOpen = false,
+  contextOpen = false,
   mcpOpen = false,
   onOpenStudio,
+  onOpenContext,
   onOpenMcp,
   onOpenSettings,
   onOpenEnvironment,
   onOpenGit,
-  onOpenDiff,
   onOpenEditor,
+  onCheckForUpdates,
+  onDownloadUpdate,
+  onInstallUpdate,
   onToggleLeftPane,
   onToggleRightPane
 }: StatusBarProps): React.JSX.Element {
-  const agentTone = agentStatusTone(activeAgent?.status)
+  const [updatePopoverOpen, setUpdatePopoverOpen] = useState(false)
+  const versionWrapRef = useRef<HTMLDivElement>(null)
   const {
     environmentStatus,
     environmentLabel,
@@ -64,16 +71,78 @@ export function StatusBar({
     isPlaying
   } = studioChrome
 
-  const showUpdateItem =
-    updateStatus?.phase === 'available' ||
-    updateStatus?.phase === 'downloading' ||
-    updateStatus?.phase === 'downloaded'
-  const updateLabel =
-    updateStatus?.phase === 'downloaded'
-      ? 'Restart'
-      : updateStatus?.phase === 'downloading'
-        ? `Updating ${updateStatus.downloadPercent ?? 0}%`
-        : 'Update'
+  useEffect(() => {
+    if (!updatePopoverOpen) {
+      return undefined
+    }
+    const onPointerDown = (event: MouseEvent): void => {
+      if (
+        versionWrapRef.current &&
+        event.target instanceof Node &&
+        !versionWrapRef.current.contains(event.target)
+      ) {
+        setUpdatePopoverOpen(false)
+      }
+    }
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        setUpdatePopoverOpen(false)
+      }
+    }
+    window.addEventListener('mousedown', onPointerDown)
+    window.addEventListener('keydown', onKeyDown)
+    return () => {
+      window.removeEventListener('mousedown', onPointerDown)
+      window.removeEventListener('keydown', onKeyDown)
+    }
+  }, [updatePopoverOpen])
+
+  const phase = updateStatus?.phase ?? 'idle'
+  const currentVersion = updateStatus?.currentVersion ?? appInfo?.version ?? null
+  const availableVersion = updateStatus?.availableVersion ?? null
+  const pct = updateStatus?.downloadPercent ?? 0
+  const supported = updateStatus?.supported ?? false
+  const isChecking = phase === 'checking'
+  const isDownloading = phase === 'downloading'
+  const isDownloaded = phase === 'downloaded'
+  const isAvailable = phase === 'available'
+  const isError = phase === 'error'
+
+  const versionButtonClass = [
+    'statusbar__version',
+    isDownloaded ? 'statusbar__version--ready' : '',
+    isAvailable || isDownloading ? 'statusbar__version--accent' : '',
+    isChecking ? 'statusbar__version--checking' : '',
+    isError ? 'statusbar__version--warning' : ''
+  ]
+    .filter(Boolean)
+    .join(' ')
+
+  const versionTitle = isDownloaded
+    ? `Roblue ${availableVersion ? `v${availableVersion}` : 'update'} is ready — click to restart & install`
+    : isDownloading
+      ? `Downloading update… ${pct}%`
+      : isAvailable
+        ? `Roblue ${availableVersion ? `v${availableVersion}` : 'update'} available — click to update`
+        : isChecking
+          ? 'Checking for updates…'
+          : currentVersion
+            ? `Roblue v${currentVersion} — Click to check for updates`
+            : 'Check for updates'
+
+  const handleVersionClick = (): void => {
+    const nextOpen = !updatePopoverOpen
+    setUpdatePopoverOpen(nextOpen)
+    if (
+      nextOpen &&
+      supported &&
+      !updateBusy &&
+      (phase === 'idle' || phase === 'not-available' || phase === 'error')
+    ) {
+      onCheckForUpdates()
+    }
+  }
 
   return (
     <footer className="statusbar" data-testid="app-status-bar" aria-label="Status bar">
@@ -89,19 +158,6 @@ export function StatusBar({
             <Icon name="git" size={11} />
             <span className="statusbar__label">{gitBranch}</span>
             {gitDirtyCount > 0 ? <span className="statusbar__count">{gitDirtyCount}</span> : null}
-          </button>
-        ) : null}
-
-        {inProject && pendingChangesCount > 0 ? (
-          <button
-            type="button"
-            className="statusbar__item statusbar__item--accent"
-            data-testid="statusbar-changes"
-            title={`${pendingChangesCount} pending AI change${pendingChangesCount === 1 ? '' : 's'} to review`}
-            onClick={onOpenDiff}
-          >
-            <span className="status-dot status-dot--accent" aria-hidden="true" />
-            <span>{pendingChangesCount} pending</span>
           </button>
         ) : null}
 
@@ -160,7 +216,7 @@ export function StatusBar({
             type="button"
             className="statusbar__item statusbar__item--warning"
             data-testid="statusbar-unsaved"
-            title="You have unsaved editor changes"
+            title="Resume unsaved editor changes"
             onClick={onOpenEditor}
           >
             <span className="status-dot status-dot--warning" aria-hidden="true" />
@@ -168,16 +224,19 @@ export function StatusBar({
           </button>
         ) : null}
 
-        <button
-          type="button"
-          className="statusbar__item"
-          data-testid="statusbar-agent"
-          title={`${activeAgent?.name ?? 'Agent'}: ${agentStatusLabel(activeAgent?.status)}`}
-          onClick={() => onOpenSettings('agents')}
-        >
-          <span className={`status-dot status-dot--${agentTone}`} aria-hidden="true" />
-          <span className="statusbar__label">{activeAgent?.name ?? 'Agent'}</span>
-        </button>
+        {inProject && onOpenContext ? (
+          <button
+            type="button"
+            className={`statusbar__item ${contextOpen ? 'is-active' : ''}`}
+            data-testid="statusbar-context"
+            aria-expanded={contextOpen}
+            title="Workspace context (Playbook, Guidance, Permission Audit)"
+            onClick={onOpenContext}
+          >
+            <Icon name="sparkles" size={11} />
+            <span>Context</span>
+          </button>
+        ) : null}
 
         {mcpTotalCount > 0 || inProject ? (
           <button
@@ -190,19 +249,6 @@ export function StatusBar({
           >
             <Icon name="plug" size={11} />
             <span>MCP {mcpReadyCount}</span>
-          </button>
-        ) : null}
-
-        {showUpdateItem ? (
-          <button
-            type="button"
-            className="statusbar__item statusbar__item--accent"
-            data-testid="statusbar-update"
-            title="Open updates settings"
-            onClick={() => onOpenSettings('updates')}
-          >
-            <Icon name="download" size={11} />
-            <span>{updateLabel}</span>
           </button>
         ) : null}
 
@@ -230,7 +276,160 @@ export function StatusBar({
           </>
         ) : null}
 
-        {appInfo?.version ? <span className="statusbar__version">v{appInfo.version}</span> : null}
+        {currentVersion || updateStatus ? (
+          <div className="statusbar__version-wrap" ref={versionWrapRef}>
+            <button
+              type="button"
+              className={versionButtonClass}
+              data-testid="statusbar-version"
+              aria-expanded={updatePopoverOpen}
+              aria-haspopup="dialog"
+              title={versionTitle}
+              onClick={handleVersionClick}
+            >
+              {isDownloaded ? (
+                <>
+                  <span className="status-dot status-dot--success" aria-hidden="true" />
+                  <span>Update ready</span>
+                </>
+              ) : isDownloading ? (
+                <>
+                  <Icon name="download" size={11} />
+                  <span>Updating {pct}%</span>
+                </>
+              ) : isAvailable ? (
+                <>
+                  <Icon name="download" size={11} />
+                  <span>{availableVersion ? `v${availableVersion} available` : 'Update available'}</span>
+                </>
+              ) : isChecking ? (
+                <>
+                  <Icon name="refresh" size={11} className="statusbar__spin" />
+                  <span>Checking…</span>
+                </>
+              ) : isError ? (
+                <>
+                  <span className="status-dot status-dot--warning" aria-hidden="true" />
+                  <span>v{currentVersion ?? '—'}</span>
+                </>
+              ) : (
+                <span>v{currentVersion ?? '—'}</span>
+              )}
+            </button>
+
+            {updatePopoverOpen ? (
+              <div
+                className="statusbar-update-popover"
+                role="dialog"
+                aria-label="App updates"
+                data-testid="statusbar-update-popover"
+              >
+                <div className="statusbar-update-popover__head">
+                  <strong>Roblue v{currentVersion ?? '—'}</strong>
+                  <span className="statusbar-update-popover__phase">
+                    {isDownloaded
+                      ? 'Ready to install'
+                      : isDownloading
+                        ? `${pct}%`
+                        : isAvailable
+                          ? 'Update available'
+                          : isChecking
+                            ? 'Checking…'
+                            : isError
+                              ? 'Check failed'
+                              : !supported
+                                ? 'Dev / Manual'
+                                : 'Up to date'}
+                  </span>
+                </div>
+
+                <p className="statusbar-update-popover__body">
+                  {isDownloaded
+                    ? `Version ${availableVersion ? `v${availableVersion}` : 'update'} is downloaded and ready to install.`
+                    : isDownloading
+                      ? `Downloading ${availableVersion ? `v${availableVersion}` : 'update'}… ${pct}%`
+                      : isAvailable
+                        ? `Version ${availableVersion ? `v${availableVersion}` : 'update'} is available to download.`
+                        : isChecking
+                          ? 'Checking for the latest Roblue release…'
+                          : isError
+                            ? (updateStatus?.error ?? 'Could not check for updates.')
+                            : !supported
+                              ? (updateStatus?.reason ?? 'Auto-updates are unavailable in this build.')
+                              : 'You are running the latest version.'}
+                </p>
+
+                {isDownloading ? (
+                  <div className="statusbar-update-popover__progress" aria-hidden="true">
+                    <div
+                      className="statusbar-update-popover__progress-fill"
+                      style={{ width: `${pct}%` }}
+                    />
+                  </div>
+                ) : null}
+
+                {updateStatus?.releaseNotes && (isAvailable || isDownloaded) ? (
+                  <pre className="statusbar-update-popover__notes">
+                    {updateStatus.releaseNotes.slice(0, 280)}
+                  </pre>
+                ) : null}
+
+                <div className="statusbar-update-popover__actions">
+                  {isDownloaded ? (
+                    <button
+                      type="button"
+                      className="btn btn--primary btn--small"
+                      disabled={updateBusy}
+                      onClick={() => {
+                        setUpdatePopoverOpen(false)
+                        onInstallUpdate()
+                      }}
+                    >
+                      Restart &amp; update
+                    </button>
+                  ) : isAvailable ? (
+                    <button
+                      type="button"
+                      className="btn btn--primary btn--small"
+                      disabled={updateBusy}
+                      onClick={() => onDownloadUpdate()}
+                    >
+                      Download &amp; install
+                    </button>
+                  ) : isDownloading ? (
+                    <button type="button" className="btn btn--secondary btn--small" disabled>
+                      Downloading… {pct}%
+                    </button>
+                  ) : isChecking ? (
+                    <button type="button" className="btn btn--secondary btn--small" disabled>
+                      Checking…
+                    </button>
+                  ) : supported ? (
+                    <button
+                      type="button"
+                      className="btn btn--secondary btn--small"
+                      disabled={updateBusy}
+                      onClick={() => onCheckForUpdates()}
+                    >
+                      {phase === 'idle' ? 'Check for updates' : 'Check again'}
+                    </button>
+                  ) : null}
+
+                  <button
+                    type="button"
+                    className="statusbar-update-popover__link"
+                    onClick={() => {
+                      setUpdatePopoverOpen(false)
+                      onOpenSettings('updates')
+                    }}
+                  >
+                    Settings…
+                  </button>
+                </div>
+              </div>
+            ) : null}
+          </div>
+        ) : null}
       </div>
     </footer>
   )

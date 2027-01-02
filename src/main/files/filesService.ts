@@ -17,6 +17,7 @@ import path from 'node:path'
 import type {
   FileNode,
   FileSearchMatch,
+  FileSearchOptions,
   FileSearchResult,
   Project,
   ProjectFileTree,
@@ -33,6 +34,69 @@ const MAX_SEARCH_RESULTS_CAP = 2000
 const MAX_SEARCH_FILES = 20_000
 const SEARCH_PREVIEW_CHARS = 200
 const MAX_SEARCH_QUERY_LENGTH = 1024
+const MAX_GLOB_PATTERNS = 20
+const MAX_GLOB_LENGTH = 200
+
+function escapeRegex(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+function globToRegExp(rawPattern: string): { regex: RegExp; matchBaseOnly: boolean } {
+  const normalized = rawPattern.replace(/\\/g, '/').replace(/^\.\//, '')
+  const matchBaseOnly = !normalized.includes('/')
+  let source = '^'
+  for (let i = 0; i < normalized.length; i += 1) {
+    const ch = normalized[i]
+    if (ch === '*') {
+      if (normalized[i + 1] === '*') {
+        if (normalized[i + 2] === '/') {
+          source += '(?:.*/)?'
+          i += 2
+        } else {
+          source += '.*'
+          i += 1
+        }
+      } else {
+        source += '[^/]*'
+      }
+    } else if (ch === '?') {
+      source += '[^/]'
+    } else {
+      source += escapeRegex(ch)
+    }
+  }
+  source += '$'
+  return {
+    regex: new RegExp(source, process.platform === 'win32' ? 'i' : ''),
+    matchBaseOnly
+  }
+}
+
+function compileGlobPatterns(
+  raw: string | undefined
+): Array<{ regex: RegExp; matchBaseOnly: boolean }> {
+  if (!raw || !raw.trim()) {
+    return []
+  }
+  return raw
+    .split(',')
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .slice(0, MAX_GLOB_PATTERNS)
+    .map((part) => part.slice(0, MAX_GLOB_LENGTH))
+    .map(globToRegExp)
+}
+
+function matchesGlobPatterns(
+  relativePath: string,
+  patterns: ReadonlyArray<{ regex: RegExp; matchBaseOnly: boolean }>
+): boolean {
+  const normalized = relativePath.replace(/\\/g, '/')
+  const baseName = normalized.slice(normalized.lastIndexOf('/') + 1)
+  return patterns.some((entry) =>
+    entry.regex.test(normalized) || (entry.matchBaseOnly && entry.regex.test(baseName))
+  )
+}
 const EXCLUDED_DIRECTORIES = new Set(['.git', 'node_modules'])
 const LIST_EXCLUDED_DIRECTORIES = new Set([
   '.git',
@@ -279,7 +343,7 @@ export class FilesService {
   async search(
     projectId: string,
     query: string,
-    options: { caseSensitive?: boolean; maxResults?: number } = {}
+    options: FileSearchOptions = {}
   ): Promise<FileSearchResult> {
     if (typeof query !== 'string' || query.trim().length === 0) {
       throw new Error('Search query cannot be empty.')
@@ -298,12 +362,28 @@ export class FilesService {
     }
 
     const caseSensitive = options?.caseSensitive === true
+    const wholeWord = options?.wholeWord === true
+    const useRegex = options?.regex === true
+    const includePatterns = compileGlobPatterns(options?.include)
+    const excludePatterns = compileGlobPatterns(options?.exclude)
     const rawMaxResults = options?.maxResults
     const maxResults =
       typeof rawMaxResults === 'number' && Number.isFinite(rawMaxResults)
         ? Math.min(MAX_SEARCH_RESULTS_CAP, Math.max(1, Math.trunc(rawMaxResults)))
         : DEFAULT_MAX_SEARCH_RESULTS
     const needle = caseSensitive ? query : query.toLowerCase()
+    let lineMatcher: RegExp | null = null
+    if (useRegex || wholeWord) {
+      const basePattern = useRegex ? query : escapeRegex(query)
+      const wrapped = wholeWord ? `(?<![A-Za-z0-9_])(?:${basePattern})(?![A-Za-z0-9_])` : basePattern
+      try {
+        lineMatcher = new RegExp(wrapped, caseSensitive ? 'g' : 'gi')
+      } catch (err) {
+        throw new Error(
+          `Invalid regular expression: ${err instanceof Error ? err.message : String(err)}`
+        )
+      }
+    }
 
     const matches: FileSearchMatch[] = []
     let truncated = false
@@ -314,6 +394,12 @@ export class FilesService {
       absolutePath: string,
       relativePath: string
     ): Promise<void> => {
+      if (includePatterns.length > 0 && !matchesGlobPatterns(relativePath, includePatterns)) {
+        return
+      }
+      if (excludePatterns.length > 0 && matchesGlobPatterns(relativePath, excludePatterns)) {
+        return
+      }
       let info
       try {
         info = await lstat(absolutePath)
@@ -351,25 +437,46 @@ export class FilesService {
       const lines = text.split(/\r?\n/)
       for (let index = 0; index < lines.length; index += 1) {
         const rawLine = lines[index]
-        const haystack = caseSensitive ? rawLine : rawLine.toLowerCase()
-        let fromIndex = 0
-        while (!stop) {
-          const hit = haystack.indexOf(needle, fromIndex)
-          if (hit < 0) {
-            break
+        if (lineMatcher) {
+          lineMatcher.lastIndex = 0
+          let match: RegExpExecArray | null
+          while (!stop && (match = lineMatcher.exec(rawLine)) !== null) {
+            matches.push({
+              path: relativePath,
+              line: index + 1,
+              column: match.index + 1,
+              preview: rawLine.trim().slice(0, SEARCH_PREVIEW_CHARS)
+            })
+            if (matches.length > maxResults) {
+              truncated = true
+              stop = true
+              break
+            }
+            if (match[0].length === 0) {
+              lineMatcher.lastIndex += 1
+            }
           }
-          matches.push({
-            path: relativePath,
-            line: index + 1,
-            column: hit + 1,
-            preview: rawLine.trim().slice(0, SEARCH_PREVIEW_CHARS)
-          })
-          if (matches.length > maxResults) {
-            truncated = true
-            stop = true
-            break
+        } else {
+          const haystack = caseSensitive ? rawLine : rawLine.toLowerCase()
+          let fromIndex = 0
+          while (!stop) {
+            const hit = haystack.indexOf(needle, fromIndex)
+            if (hit < 0) {
+              break
+            }
+            matches.push({
+              path: relativePath,
+              line: index + 1,
+              column: hit + 1,
+              preview: rawLine.trim().slice(0, SEARCH_PREVIEW_CHARS)
+            })
+            if (matches.length > maxResults) {
+              truncated = true
+              stop = true
+              break
+            }
+            fromIndex = hit + Math.max(1, needle.length)
           }
-          fromIndex = hit + Math.max(1, needle.length)
         }
         if (stop) {
           return

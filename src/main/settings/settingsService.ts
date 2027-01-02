@@ -3,7 +3,6 @@ import {
   AGENT_FEATURES,
   AGENT_IDS,
   DEFAULT_THEME_PREFERENCE,
-  DIRECT_API_PROVIDERS,
   isAgentFeature,
   isAgentId,
   isChatPermissionMode,
@@ -16,7 +15,6 @@ import {
   type AppPreferencesUpdate,
   type ChatPermissionMode,
   type CustomAgentConfig,
-  type DirectApiProviderId,
   type FeatureAgentConfig,
   type RobloxCreatorType,
   type Settings,
@@ -49,9 +47,6 @@ export const SETTING_KEYS = {
   robloxOpenCloudCreatorId: 'roblox.openCloud.creatorId',
   rojoPluginSyncedVersion: 'setup.rojoPluginSyncedVersion',
   githubOAuthClientId: 'github.oauthClientId',
-  directApiProvider: 'directApi.provider',
-  directApiBaseUrl: 'directApi.baseUrl',
-  directApiCustomModel: 'directApi.customModel',
   roblueMcpEnabled: 'mcp.roblueServer.enabled'
 } as const
 
@@ -310,58 +305,6 @@ export class SettingsService {
       throw new Error('Invalid GitHub OAuth App Client ID.')
     }
     this.repository.set(SETTING_KEYS.githubOAuthClientId, cleaned)
-  }
-
-  getDirectApiConfig(): {
-    provider: DirectApiProviderId
-    baseUrl: string
-    customModel: string
-  } {
-    const rawProvider = this.repository.get(SETTING_KEYS.directApiProvider)?.trim()
-    const provider: DirectApiProviderId =
-      rawProvider && (DIRECT_API_PROVIDERS as readonly string[]).includes(rawProvider)
-        ? (rawProvider as DirectApiProviderId)
-        : 'deepseek'
-    return {
-      provider,
-      baseUrl: this.repository.get(SETTING_KEYS.directApiBaseUrl)?.trim() ?? '',
-      customModel: this.repository.get(SETTING_KEYS.directApiCustomModel)?.trim() ?? ''
-    }
-  }
-
-  setDirectApiConfig(patch: {
-    provider?: DirectApiProviderId
-    baseUrl?: string
-    customModel?: string
-  }): void {
-    if (patch.provider !== undefined) {
-      if (!(DIRECT_API_PROVIDERS as readonly string[]).includes(patch.provider)) {
-        throw new Error('Unknown direct API provider.')
-      }
-      this.repository.set(SETTING_KEYS.directApiProvider, patch.provider)
-    }
-    if (patch.baseUrl !== undefined) {
-      const cleaned = patch.baseUrl.trim()
-      if (!cleaned) {
-        this.repository.delete(SETTING_KEYS.directApiBaseUrl)
-      } else {
-        if (!/^https?:\/\//i.test(cleaned) || cleaned.length > 512) {
-          throw new Error('Base URL must start with http:// or https://.')
-        }
-        this.repository.set(SETTING_KEYS.directApiBaseUrl, cleaned.replace(/\/+$/, ''))
-      }
-    }
-    if (patch.customModel !== undefined) {
-      const cleaned = patch.customModel.trim()
-      if (!cleaned) {
-        this.repository.delete(SETTING_KEYS.directApiCustomModel)
-      } else {
-        if (cleaned.length > 160 || /[\r\n\0]/.test(cleaned)) {
-          throw new Error('Invalid model name.')
-        }
-        this.repository.set(SETTING_KEYS.directApiCustomModel, cleaned)
-      }
-    }
   }
 
   getDefaultPermissionMode(): ChatPermissionMode {

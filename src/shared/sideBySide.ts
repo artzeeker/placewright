@@ -15,6 +15,22 @@ export interface SideBySideDiff {
   note: string | null
 }
 
+export type UnifiedDiffRowKind = 'hunk' | 'context' | 'add' | 'delete'
+
+export interface UnifiedDiffRow {
+  kind: UnifiedDiffRowKind
+  header?: string
+  oldNumber: number | null
+  newNumber: number | null
+  text: string
+}
+
+export interface UnifiedDiffResult {
+  rows: UnifiedDiffRow[]
+  truncated: boolean
+  note: string | null
+}
+
 interface DraftLine {
   text: string
 }
@@ -169,6 +185,143 @@ export function buildSideBySideDiff(
   }
 
   flushChanges()
+
+  if (!sawHunk) {
+    return {
+      rows: [],
+      truncated: sawTruncated,
+      note: unifiedDiff.trim() || 'No diff preview is available.'
+    }
+  }
+
+  return {
+    rows,
+    truncated: sawTruncated,
+    note: sawTruncated ? 'Diff truncated — showing available lines.' : null
+  }
+}
+
+/**
+ * Converts a unified diff into vertical single-column rows preserving source
+ * order and both old/new line numbers.
+ */
+export function buildUnifiedDiff(
+  unifiedDiff: string,
+  binary = false
+): UnifiedDiffResult {
+  if (binary) {
+    return {
+      rows: [],
+      truncated: false,
+      note: unifiedDiff.trim() || 'Binary or large file — diff preview unavailable.'
+    }
+  }
+
+  const lines = unifiedDiff.replace(/\r\n/g, '\n').split('\n')
+  while (lines.length > 0 && lines[lines.length - 1] === '') {
+    lines.pop()
+  }
+
+  const rows: UnifiedDiffRow[] = []
+  let oldLine = 0
+  let newLine = 0
+  let sawHunk = false
+  let sawTruncated = false
+  let ignoringMalformedHunk = false
+
+  for (const line of lines) {
+    if (!sawHunk) {
+      if (
+        line.startsWith('===') ||
+        line.startsWith('--- ') ||
+        line.startsWith('+++ ') ||
+        line.trim() === ''
+      ) {
+        continue
+      }
+    }
+
+    if (line.startsWith('@@')) {
+      const match = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@(.*)$/.exec(line)
+      if (!match) {
+        ignoringMalformedHunk = true
+        continue
+      }
+      ignoringMalformedHunk = false
+      oldLine = Number(match[1])
+      newLine = Number(match[2])
+      sawHunk = true
+      rows.push({
+        kind: 'hunk',
+        header: line,
+        oldNumber: null,
+        newNumber: null,
+        text: ''
+      })
+      continue
+    }
+
+    if (!sawHunk) {
+      if (line.startsWith('… diff truncated')) {
+        sawTruncated = true
+      }
+      continue
+    }
+
+    if (line.startsWith('\\')) {
+      continue
+    }
+
+    if (!ignoringMalformedHunk) {
+      if (line.startsWith('-')) {
+        rows.push({
+          kind: 'delete',
+          oldNumber: oldLine++,
+          newNumber: null,
+          text: line.slice(1)
+        })
+        continue
+      }
+
+      if (line.startsWith('+')) {
+        rows.push({
+          kind: 'add',
+          oldNumber: null,
+          newNumber: newLine++,
+          text: line.slice(1)
+        })
+        continue
+      }
+
+      if (line.startsWith(' ')) {
+        rows.push({
+          kind: 'context',
+          oldNumber: oldLine++,
+          newNumber: newLine++,
+          text: line.slice(1)
+        })
+        continue
+      }
+    }
+
+    if (line.startsWith('… diff truncated')) {
+      sawTruncated = true
+      continue
+    }
+
+    if (ignoringMalformedHunk) {
+      continue
+    }
+
+    if (line === '') {
+      rows.push({
+        kind: 'context',
+        oldNumber: oldLine++,
+        newNumber: newLine++,
+        text: ''
+      })
+    }
+  }
 
   if (!sawHunk) {
     return {

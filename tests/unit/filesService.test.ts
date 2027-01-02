@@ -479,6 +479,40 @@ describe('FilesService', () => {
     ])
   })
 
+  it('supports wholeWord, regex, zero-length safety, and include/exclude globs', async () => {
+    writeFileSync(
+      path.join(projectDir, 'src', 'words.luau'),
+      'local cat = 1\nlocal category = 2\nlocal num = 42\n'
+    )
+    writeFileSync(path.join(projectDir, 'src', 'bundle.min.js'), 'cat 42\n')
+
+    const whole = await service.search(projectId, 'cat', { wholeWord: true })
+    expect(whole.matches.map((m) => `${m.path}:${m.line}`)).toEqual([
+      'src/bundle.min.js:1',
+      'src/words.luau:1'
+    ])
+
+    const filtered = await service.search(projectId, 'cat', {
+      wholeWord: true,
+      include: '*.luau, src/**',
+      exclude: '*.min.js'
+    })
+    expect(filtered.matches.map((m) => m.path)).toEqual(['src/words.luau'])
+
+    const regexHits = await service.search(projectId, '\\b\\d{2}\\b', {
+      regex: true,
+      exclude: '*.min.js'
+    })
+    expect(regexHits.matches.map((m) => `${m.path}:${m.line}`)).toEqual(['src/words.luau:3'])
+
+    const zeroLen = await service.search(projectId, '^', { regex: true, include: 'words.luau' })
+    expect(zeroLen.matches.length).toBeGreaterThanOrEqual(3)
+
+    await expect(service.search(projectId, '[unclosed', { regex: true })).rejects.toThrow(
+      /invalid regular expression/i
+    )
+  })
+
   it('rejects empty search queries and unknown projects', async () => {
     await expect(service.search(projectId, '')).rejects.toThrow(/empty/i)
     await expect(service.search(projectId, '   ')).rejects.toThrow(/empty/i)

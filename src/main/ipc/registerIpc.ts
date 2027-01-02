@@ -3,8 +3,6 @@ import { writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { BrowserWindow, dialog, ipcMain, shell } from 'electron'
 import {
-  AGENT_IDS,
-  DIRECT_API_PROVIDERS,
   IPC_CHANNELS,
   isAgentFeature,
   isAgentId,
@@ -22,9 +20,6 @@ import {
   type AgentInstallResult,
   type AgentDetection,
   type AgentModelsResult,
-  type DirectApiProviderId,
-  type DirectApiStatus,
-  type DirectApiUpdateInput,
   type GitHubAuthStatus,
   type GitHubDeviceFlowPollResult,
   type GitHubDeviceFlowStart,
@@ -35,9 +30,13 @@ import {
   type AppInfo,
   type AppPreferencesUpdate,
   type AppUpdateStatus,
+  type ChatImageAttachment,
+  type ChatImageMimeType,
   type ChatPermissionMode,
   type ChatSendMessageOptions,
   type CreateChatSessionOptions,
+  type RewindChatSessionRequest,
+  type RewindChatSessionResult,
   type AttachQaSnapshotRequest,
   type RequestChangesInput,
   type RequestChangesResult,
@@ -1050,88 +1049,6 @@ export function registerIpcHandlers(services: IpcServices): void {
     { mutating: true }
   )
 
-  const buildDirectApiStatus = (): DirectApiStatus => {
-    const cfg = services.settingsService.getDirectApiConfig()
-    const vault = services.secretVault
-    const encryptionAvailable = Boolean(vault?.isAvailable())
-    const keyName = `directApi.key.${cfg.provider}`
-    const hasApiKey = Boolean(vault?.has(keyName))
-    const maskedKeyHint = vault?.getMaskedHint(keyName) ?? null
-    const configuredProviders = vault
-      ? DIRECT_API_PROVIDERS.filter((provider) =>
-          vault.has(`directApi.key.${provider}`)
-        )
-      : []
-    const configured =
-      cfg.provider === 'custom'
-        ? hasApiKey && Boolean(cfg.baseUrl.trim())
-        : hasApiKey
-    return {
-      provider: cfg.provider,
-      baseUrl: cfg.baseUrl,
-      customModel: cfg.customModel,
-      configured,
-      encryptionAvailable,
-      hasApiKey,
-      maskedKeyHint,
-      configuredProviders
-    }
-  }
-
-  handle<DirectApiStatus>(
-    services,
-    IPC_CHANNELS.settingsGetDirectApi,
-    () => buildDirectApiStatus()
-  )
-
-  handle<DirectApiStatus>(
-    services,
-    IPC_CHANNELS.settingsSetDirectApi,
-    (rawInput) => {
-      if (!rawInput || typeof rawInput !== 'object' || Array.isArray(rawInput)) {
-        throw new Error('Direct API settings must be an object.')
-      }
-      const record = rawInput as Record<string, unknown>
-      const input: DirectApiUpdateInput = {
-        ...(typeof record.provider === 'string' &&
-        (DIRECT_API_PROVIDERS as readonly string[]).includes(record.provider)
-          ? { provider: record.provider as DirectApiProviderId }
-          : {}),
-        ...(typeof record.baseUrl === 'string' ? { baseUrl: record.baseUrl } : {}),
-        ...(typeof record.customModel === 'string'
-          ? { customModel: record.customModel }
-          : {}),
-        ...(typeof record.apiKey === 'string' ? { apiKey: record.apiKey } : {}),
-        ...(typeof record.clearApiKey === 'boolean'
-          ? { clearApiKey: record.clearApiKey }
-          : {})
-      }
-      const patch: {
-        provider?: DirectApiProviderId
-        baseUrl?: string
-        customModel?: string
-      } = {}
-      if (input.provider !== undefined) patch.provider = input.provider
-      if (input.baseUrl !== undefined) patch.baseUrl = input.baseUrl
-      if (input.customModel !== undefined) patch.customModel = input.customModel
-      services.settingsService.setDirectApiConfig(patch)
-
-      const activeProvider = services.settingsService.getDirectApiConfig().provider
-      if (input.clearApiKey) {
-        services.secretVault?.delete(`directApi.key.${activeProvider}`)
-      } else if (typeof input.apiKey === 'string' && input.apiKey.trim()) {
-        if (!services.secretVault) {
-          throw new Error('Credential vault is not available.')
-        }
-        services.secretVault.set(`directApi.key.${activeProvider}`, input.apiKey.trim())
-      }
-      services.agentModelsService?.invalidate(AGENT_IDS.directApi)
-      services.environmentService?.invalidate()
-      return buildDirectApiStatus()
-    },
-    { mutating: true }
-  )
-
   handle<GitHubAuthStatus>(
     services,
     IPC_CHANNELS.githubAuthStatus,
@@ -1260,42 +1177,6 @@ export function registerIpcHandlers(services: IpcServices): void {
       const provider = services.agentService.getProvider(agentId)
       if (detection.status !== 'ready' || !detection.commandPath) {
         throw new Error(detection.message ?? `${provider.name} is not available.`)
-      }
-
-      if (agentId === AGENT_IDS.directApi) {
-        const started = Date.now()
-        const models = services.agentModelsService
-          ? await services.agentModelsService.listModels(AGENT_IDS.directApi, cwd, true)
-          : null
-        const durationMs = Math.max(0, Date.now() - started)
-        if (models?.error) {
-          return {
-            ok: false,
-            protocolVersion: 1,
-            agentName: detection.name,
-            agentVersion: detection.version,
-            capabilities: ['mcp.http'],
-            authMethodCount: 0,
-            sessionCreated: false,
-            sessionId: null,
-            configOptionNames: [],
-            error: models.error,
-            durationMs
-          }
-        }
-        return {
-          ok: true,
-          protocolVersion: 1,
-          agentName: detection.name,
-          agentVersion: detection.version,
-          capabilities: ['mcp.http'],
-          authMethodCount: 0,
-          sessionCreated: true,
-          sessionId: 'direct-api-ready',
-          configOptionNames: ['model', 'reasoning_effort'],
-          error: null,
-          durationMs
-        }
       }
 
       return probeAcpConnection({
@@ -1514,20 +1395,59 @@ export function registerIpcHandlers(services: IpcServices): void {
   handle<FileSearchResult>(
     services,
     IPC_CHANNELS.filesSearch,
-    (projectId, query, caseSensitive) => {
+    (projectId, query, rawOptions) => {
       const id = requireString(projectId, 'Project id')
       if (typeof query !== 'string') {
         throw new Error('Search query must be a string.')
       }
-      if (
-        caseSensitive !== undefined &&
-        caseSensitive !== null &&
-        typeof caseSensitive !== 'boolean'
-      ) {
-        throw new Error('caseSensitive must be a boolean.')
+      if (rawOptions === undefined || rawOptions === null) {
+        return services.filesService.search(id, query, { caseSensitive: false })
       }
+      if (typeof rawOptions === 'boolean') {
+        return services.filesService.search(id, query, { caseSensitive: rawOptions })
+      }
+      if (typeof rawOptions !== 'object' || Array.isArray(rawOptions)) {
+        throw new Error('Search options must be a boolean or object.')
+      }
+      const opts = rawOptions as Record<string, unknown>
+      const validateBool = (key: string): boolean | undefined => {
+        const val = opts[key]
+        if (val === undefined || val === null) return undefined
+        if (typeof val !== 'boolean') {
+          throw new Error(`${key} must be a boolean.`)
+        }
+        return val
+      }
+      const validateGlob = (key: string): string | undefined => {
+        const val = opts[key]
+        if (val === undefined || val === null) return undefined
+        if (typeof val !== 'string') {
+          throw new Error(`${key} must be a string.`)
+        }
+        if (val.length > 512) {
+          throw new Error(`${key} filter is too long (max 512 characters).`)
+        }
+        return val
+      }
+      const maxResults =
+        opts.maxResults === undefined || opts.maxResults === null
+          ? undefined
+          : typeof opts.maxResults === 'number' && Number.isFinite(opts.maxResults)
+            ? opts.maxResults
+            : (() => {
+                throw new Error('maxResults must be a finite number.')
+              })()
       return services.filesService.search(id, query, {
-        caseSensitive: caseSensitive === true
+        ...(validateBool('caseSensitive') !== undefined
+          ? { caseSensitive: validateBool('caseSensitive') }
+          : {}),
+        ...(validateBool('wholeWord') !== undefined
+          ? { wholeWord: validateBool('wholeWord') }
+          : {}),
+        ...(validateBool('regex') !== undefined ? { regex: validateBool('regex') } : {}),
+        ...(validateGlob('include') !== undefined ? { include: validateGlob('include') } : {}),
+        ...(validateGlob('exclude') !== undefined ? { exclude: validateGlob('exclude') } : {}),
+        ...(maxResults !== undefined ? { maxResults } : {})
       })
     }
   )
@@ -2279,6 +2199,66 @@ export function registerIpcHandlers(services: IpcServices): void {
         }
         options.effort = record.effort
       }
+      if (record.images !== undefined) {
+        if (!Array.isArray(record.images) || record.images.length > 8) {
+          throw new Error('images must be an array of at most 8 attachments.')
+        }
+        const allowedMimes = new Set<ChatImageMimeType>([
+          'image/png',
+          'image/jpeg',
+          'image/webp',
+          'image/gif'
+        ])
+        const dataUrlPattern =
+          /^data:(image\/(?:png|jpeg|webp|gif));base64,([A-Za-z0-9+/=\s]+)$/i
+        options.images = record.images.map((entry, idx) => {
+          if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+            throw new Error(`Image attachment #${idx + 1} must be an object.`)
+          }
+          const img = entry as Record<string, unknown>
+          const imgId = requireString(img.id, `Image attachment #${idx + 1} id`)
+          if (typeof img.mimeType !== 'string' || !allowedMimes.has(img.mimeType as ChatImageMimeType)) {
+            throw new Error(`Image attachment #${idx + 1} has an unsupported MIME type.`)
+          }
+          const mimeType = img.mimeType as ChatImageMimeType
+          if (typeof img.dataUrl !== 'string') {
+            throw new Error(`Image attachment #${idx + 1} dataUrl must be a string.`)
+          }
+          const match = dataUrlPattern.exec(img.dataUrl)
+          if (!match || match[1].toLowerCase() !== mimeType) {
+            throw new Error(`Image attachment #${idx + 1} must be a valid base64 data URL matching its MIME type.`)
+          }
+          const compact = match[2].replace(/\s+/g, '')
+          const byteLength = Buffer.from(compact, 'base64').length
+          if (byteLength === 0 || byteLength > 10 * 1024 * 1024) {
+            throw new Error(`Image attachment #${idx + 1} exceeds the 10 MB limit.`)
+          }
+          const attachment: ChatImageAttachment = {
+            id: imgId,
+            mimeType,
+            dataUrl: img.dataUrl
+          }
+          if (img.label !== undefined) {
+            if (typeof img.label !== 'string' || img.label.length > 120) {
+              throw new Error(`Image attachment #${idx + 1} label must be a string up to 120 characters.`)
+            }
+            attachment.label = img.label
+          }
+          if (img.width !== undefined) {
+            if (typeof img.width !== 'number' || !Number.isFinite(img.width) || img.width <= 0) {
+              throw new Error(`Image attachment #${idx + 1} width must be a positive number.`)
+            }
+            attachment.width = Math.round(img.width)
+          }
+          if (img.height !== undefined) {
+            if (typeof img.height !== 'number' || !Number.isFinite(img.height) || img.height <= 0) {
+              throw new Error(`Image attachment #${idx + 1} height must be a positive number.`)
+            }
+            attachment.height = Math.round(img.height)
+          }
+          return attachment
+        })
+      }
       await services.chatService.sendMessage(id, text, options)
     },
     { mutating: true }
@@ -3008,6 +2988,28 @@ export function registerIpcHandlers(services: IpcServices): void {
     (imagePath) => services.chatService.readQaImage(requireString(imagePath, 'Image path'))
   )
 
+  handle<import('@shared/contracts').ChatMediaPayload>(
+    services,
+    IPC_CHANNELS.chatReadMedia,
+    (projectId, rawPath) =>
+      services.chatService.readChatMedia(
+        requireString(projectId, 'Project id'),
+        requireString(rawPath, 'Media path')
+      )
+  )
+
+  handle<void>(
+    services,
+    IPC_CHANNELS.chatRevealMedia,
+    async (projectId, rawPath) => {
+      const resolved = await services.chatService.resolveChatMediaPathForReveal(
+        requireString(projectId, 'Project id'),
+        requireString(rawPath, 'Media path')
+      )
+      shell.showItemInFolder(resolved)
+    }
+  )
+
   handle<RequestChangesResult>(
     services,
     IPC_CHANNELS.chatRequestChanges,
@@ -3035,6 +3037,48 @@ export function registerIpcHandlers(services: IpcServices): void {
     (sessionId) => {
       return services.chatService.restartSession(
         requireString(sessionId, 'Chat session id')
+      )
+    },
+    { mutating: true }
+  )
+
+  handle<RewindChatSessionResult>(
+    services,
+    IPC_CHANNELS.chatRewindSession,
+    (rawRequest) => {
+      if (!rawRequest || typeof rawRequest !== 'object' || Array.isArray(rawRequest)) {
+        throw new Error('Rewind request must be an object.')
+      }
+      const record = rawRequest as Record<string, unknown>
+      const req: RewindChatSessionRequest = {
+        sessionId: requireString(record.sessionId, 'Chat session id'),
+        partId: requireString(record.partId, 'Message id'),
+        rollbackChanges: Boolean(record.rollbackChanges)
+      }
+      return services.chatService.rewindToMessage(req)
+    },
+    { mutating: true }
+  )
+
+  handle<void>(
+    services,
+    IPC_CHANNELS.chatKillBackgroundCommand,
+    async (sessionId, commandId) => {
+      await services.chatService.killBackgroundCommand(
+        requireString(sessionId, 'Chat session id'),
+        requireString(commandId, 'Command id')
+      )
+    },
+    { mutating: true }
+  )
+
+  handle<void>(
+    services,
+    IPC_CHANNELS.chatDismissBackgroundCommand,
+    (sessionId, commandId) => {
+      services.chatService.dismissBackgroundCommand(
+        requireString(sessionId, 'Chat session id'),
+        requireString(commandId, 'Command id')
       )
     },
     { mutating: true }
@@ -3153,6 +3197,51 @@ export function registerIpcHandlers(services: IpcServices): void {
       const optionId = requireString(configId, 'Config option id')
       const optionValue = requireString(value, 'Config option value')
       return services.chatService.setConfigOption(id, optionId, optionValue)
+    },
+    { mutating: true }
+  )
+
+  handle<ChatSessionDetail>(
+    services,
+    IPC_CHANNELS.chatSwitchAgent,
+    (sessionId, rawConfig) => {
+      const id = requireString(sessionId, 'Chat session id')
+      if (!rawConfig || typeof rawConfig !== 'object' || Array.isArray(rawConfig)) {
+        throw new Error('Switch agent config must be an object.')
+      }
+      const record = rawConfig as Record<string, unknown>
+      const agentId = requireAgentId(record.agentId)
+      let modelId: string | null | undefined
+      if (record.modelId !== undefined) {
+        if (record.modelId === null) {
+          modelId = null
+        } else if (typeof record.modelId === 'string') {
+          if (record.modelId.length > 256 || record.modelId.includes('\0')) {
+            throw new Error('Invalid model id.')
+          }
+          modelId = record.modelId
+        } else {
+          throw new Error('modelId must be a string or null.')
+        }
+      }
+      let effort: string | null | undefined
+      if (record.effort !== undefined) {
+        if (record.effort === null) {
+          effort = null
+        } else if (typeof record.effort === 'string') {
+          if (record.effort.length > 64 || record.effort.includes('\0')) {
+            throw new Error('Invalid effort value.')
+          }
+          effort = record.effort
+        } else {
+          throw new Error('effort must be a string or null.')
+        }
+      }
+      return services.chatService.switchSessionAgent(id, {
+        agentId,
+        modelId,
+        effort
+      })
     },
     { mutating: true }
   )

@@ -184,12 +184,6 @@ export interface AgentServiceOptions {
   env?: NodeJS.ProcessEnv
   platform?: NodeJS.Platform
   getCustomAgents?: () => CustomAgentConfig[]
-  getDirectApiStatus?: () => {
-    ready: boolean
-    providerName: string
-    model: string | null
-    message: string | null
-  }
   enableAutoDiscovery?: boolean
 }
 
@@ -198,7 +192,6 @@ export class AgentService {
   private readonly env: NodeJS.ProcessEnv
   private readonly platform: NodeJS.Platform
   private readonly getCustomAgentsFn?: () => CustomAgentConfig[]
-  private readonly getDirectApiStatusFn?: AgentServiceOptions['getDirectApiStatus']
   private readonly autoDiscoveryEnabled: boolean
   private readonly discoveredCache = new Map<string, DiscoveredAcpBinary>()
 
@@ -206,7 +199,6 @@ export class AgentService {
     this.env = options.env ?? process.env
     this.platform = options.platform ?? process.platform
     this.getCustomAgentsFn = options.getCustomAgents
-    this.getDirectApiStatusFn = options.getDirectApiStatus
     // Keep unit tests that inject detectors strictly scoped unless they opt in.
     this.autoDiscoveryEnabled =
       options.enableAutoDiscovery ?? options.detectors === undefined
@@ -277,26 +269,13 @@ export class AgentService {
       discovered: true,
       fixedCommandPath: item.commandPath
     }))
-    const directApi = this.getDirectApiStatusFn
-      ? [this.getProvider(AGENT_IDS.directApi)]
-      : []
-    return [...base, ...directApi, ...discovered, ...this.customProviders()]
+    return [...base, ...discovered, ...this.customProviders()]
   }
 
   getProvider(agentId: AgentId): AgentProviderDefinition {
     const builtin = AGENT_PROVIDERS[agentId]
     if (builtin) {
       return builtin
-    }
-    if (agentId === AGENT_IDS.directApi) {
-      const info = AGENT_PROVIDER_INFO[AGENT_IDS.directApi]
-      return {
-        id: AGENT_IDS.directApi,
-        name: info.name,
-        description: info.description,
-        args: [],
-        authenticateMethodId: null
-      }
     }
     const discovered = this.discoveredCache.get(agentId)
     if (discovered) {
@@ -318,23 +297,6 @@ export class AgentService {
   }
 
   async detect(agentId: AgentId, overridePath: string): Promise<AgentDetection> {
-    if (agentId === AGENT_IDS.directApi) {
-      const st = this.getDirectApiStatusFn?.()
-      const info = AGENT_PROVIDER_INFO[AGENT_IDS.directApi]
-      return {
-        id: AGENT_IDS.directApi,
-        name: st?.ready ? `${info.name} (${st.providerName})` : info.name,
-        description: info.description,
-        status: st?.ready ? 'ready' : 'not-found',
-        source: st?.ready ? 'default' : 'none',
-        commandPath: st?.ready ? 'builtin://direct-api' : null,
-        version: st?.model ?? null,
-        message: st?.ready
-          ? null
-          : (st?.message ?? 'Add an API key in Agent & Settings to use Roblue without installing a CLI agent.'),
-        checkedAt: new Date().toISOString()
-      }
-    }
     const detector = this.detectors[agentId]
     if (detector) {
       const result = await detector.detect(overridePath)
@@ -496,10 +458,6 @@ export class AgentService {
         })
       }
     })
-
-    if (this.getDirectApiStatusFn || activeAgentId === AGENT_IDS.directApi) {
-      out.push(await this.detect(AGENT_IDS.directApi, ''))
-    }
 
     return out
   }

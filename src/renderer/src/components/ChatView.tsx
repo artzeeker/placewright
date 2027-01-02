@@ -1,11 +1,10 @@
-import { useEffect } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import type {
   AgentDetection,
   AgentId,
   FeatureAgentConfig,
   Project
 } from '@shared/contracts'
-import { isAgentId } from '@shared/contracts'
 import {
   DRAFT_SESSION_KEY,
   PROMPT_STARTERS,
@@ -13,10 +12,9 @@ import {
 } from '../hooks/useChatWorkspace'
 import { chatStateLabel, chatStateTone } from '../lib/chat'
 import { formatRelativeTime } from '../lib/format'
-import { EffortSelect, ModelSelect } from './AgentModelPicker'
 import { ChatComposer } from './ChatComposer'
+import { ChatModelPopover } from './ChatModelPopover'
 import { ChatTimeline } from './ChatTimeline'
-import { ChatToolsDialog } from './ChatToolsDialog'
 import { Icon } from './Icon'
 import { InfoTip } from './InfoTip'
 import { StatusPill } from './StatusPill'
@@ -28,12 +26,18 @@ interface ChatViewProps {
   agent: AgentDetection | null
   featureAgentConfig?: FeatureAgentConfig
   isActive: boolean
+  leftCollapsed?: boolean
+  rightCollapsed?: boolean
+  onExpandLeft?: () => void
+  onExpandRight?: () => void
   onSelectAgent: (agentId: AgentId) => void
   onSetFeatureAgent?: (config: FeatureAgentConfig) => void
   onGoProjects: () => void
   onGoSettings: () => void
-  onOpenMcp?: () => void
-  onOpenCodeFile?: (relativePath: string) => void
+  onOpenCodeFile?: (relativePath: string, line?: number) => void
+  onOpenChangeDiff?: (sessionId: string, partId: string, filePath: string) => void
+  onOpenDiffModal?: () => void
+  onOpenEditorModal?: () => void
 }
 
 export function ChatView({
@@ -42,14 +46,71 @@ export function ChatView({
   agent,
   featureAgentConfig,
   isActive,
+  leftCollapsed = false,
+  rightCollapsed = false,
+  onExpandLeft,
+  onExpandRight,
   onSelectAgent,
   onSetFeatureAgent,
   onGoProjects,
   onGoSettings,
-  onOpenMcp,
-  onOpenCodeFile
+  onOpenCodeFile,
+  onOpenChangeDiff,
+  onOpenDiffModal,
+  onOpenEditorModal
 }: ChatViewProps): React.JSX.Element {
-  // Keep newly streamed output visible when switching back from Editor or Diff.
+  const [tasksExpanded, setTasksExpanded] = useState(false)
+  const activeSessionKey = chat.detail?.id ?? DRAFT_SESSION_KEY
+
+  useEffect(() => {
+    setTasksExpanded(false)
+  }, [activeSessionKey])
+
+  const handleToggleTasks = useCallback(() => {
+    setTasksExpanded((prev) => !prev)
+  }, [])
+
+  const handleRunSlashCommand = useCallback(
+    (name: string): boolean => {
+      switch (name) {
+        case 'new':
+          void chat.handleNewChat()
+          return true
+        case 'diff':
+          onOpenDiffModal?.()
+          return Boolean(onOpenDiffModal)
+        case 'editor':
+          onOpenEditorModal?.()
+          return Boolean(onOpenEditorModal)
+        case 'context':
+          chat.openToolModal('playbook')
+          return true
+        case 'tasks':
+          setTasksExpanded((prev) => !prev)
+          return true
+        case 'export':
+          void chat.handleExportSession()
+          return true
+        case 'pin':
+          void chat.handleTogglePin()
+          return true
+        case 'rename':
+          chat.handleStartRename()
+          return true
+        case 'stop':
+          void chat.handleCancel()
+          return true
+        case 'clear-queue':
+          chat.handleClearQueue()
+          return true
+        default:
+          return false
+      }
+    },
+    [chat, onOpenDiffModal, onOpenEditorModal]
+  )
+
+  // Keep newly streamed output visible when closing an overlay back to Chat.
   const { scrollTimelineToBottom } = chat
   useEffect(() => {
     if (!isActive) {
@@ -61,6 +122,17 @@ export function ChatView({
   return (
     <div className="view chat-view chat-view--center" data-testid="chat-center-view">
       <header className="chat-header">
+        {leftCollapsed && onExpandLeft ? (
+          <button
+            type="button"
+            className="icon-btn workspace-pane-reopen"
+            aria-label="Expand Sessions pane"
+            title="Show Chat sessions"
+            onClick={onExpandLeft}
+          >
+            <Icon name="panelLeft" size={14} />
+          </button>
+        ) : null}
         <div className="chat-header__left" title={activeProject?.path}>
           {chat.detail ? (
             <>
@@ -75,20 +147,6 @@ export function ChatView({
                 >
                   {chatStateLabel(chat.detail.state)}
                 </StatusPill>
-                {chat.usageDisplay ? (
-                  <>
-                    <span className="chat-panel__sep" aria-hidden="true">
-                      ·
-                    </span>
-                    <span
-                      className="chat-usage"
-                      data-testid="usage-chip"
-                      title={chat.usageDisplay.title}
-                    >
-                      {chat.usageDisplay.text}
-                    </span>
-                  </>
-                ) : null}
               </div>
             </>
           ) : chat.draftNewChat ? (
@@ -104,104 +162,17 @@ export function ChatView({
             <span className="chat-header__placeholder">Chat</span>
           )}
         </div>
-
-        <div className="chat-center-toolbar__chips">
-          {activeProject && activeProject.exists ? (
-            <button
-              type="button"
-              className={`btn btn--ghost btn--small chat-guidance-toggle chat-quiet-chip ${
-                chat.playbookOpen || (chat.playbookConfig?.enabledChapterIds.length ?? 0) > 0
-                  ? 'has-guidance'
-                  : ''
-              }`}
-              data-testid="chat-playbook-toggle"
-              aria-label="Playbook"
-              aria-expanded={chat.playbookOpen}
-              title="Roblox engineering Playbook & Project Mapper"
-              onClick={() =>
-                chat.activeToolModal === 'playbook'
-                  ? chat.closeToolModal()
-                  : chat.openToolModal('playbook')
-              }
-            >
-              <Icon name="sparkles" size={12} />
-              <span>Playbook</span>
-              <span
-                className={`chat-guidance-toggle__badge ${
-                  (chat.playbookConfig?.enabledChapterIds.length ?? 0) > 0 ||
-                  chat.playbookConfig?.autoMatch !== false
-                    ? 'is-present'
-                    : ''
-                }`}
-              >
-                {chat.playbookBadgeText}
-              </span>
-            </button>
-          ) : null}
-          {activeProject && activeProject.exists ? (
-            <button
-              type="button"
-              className={`btn btn--ghost btn--small chat-guidance-toggle chat-quiet-chip ${
-                chat.guidanceOpen || chat.guidance ? 'has-guidance' : ''
-              }`}
-              aria-label="Guidance"
-              aria-expanded={chat.guidanceOpen}
-              title={chat.guidance ? 'View AGENTS.md' : 'No AGENTS.md'}
-              onClick={() =>
-                chat.activeToolModal === 'guidance'
-                  ? chat.closeToolModal()
-                  : chat.openToolModal('guidance')
-              }
-            >
-              <Icon name="file" size={12} />
-              <span>Guidance</span>
-              <span
-                className={`chat-guidance-toggle__badge ${chat.guidance ? 'is-present' : ''}`}
-              >
-                {chat.guidanceBadge}
-              </span>
-            </button>
-          ) : null}
+        {rightCollapsed && onExpandRight ? (
           <button
             type="button"
-            className={`btn btn--ghost btn--small chat-guidance-toggle chat-quiet-chip ${
-              !chat.robloxMcpMissing && chat.activeReadyMcp.length > 0 ? 'has-guidance' : ''
-            }`}
-            data-testid="chat-mcp-indicator"
-            aria-label={`MCP servers: ${chat.mcpBadgeText}`}
-            title={chat.mcpTitle}
-            onClick={onOpenMcp ?? onGoSettings}
+            className="icon-btn workspace-pane-reopen"
+            aria-label="Expand Explorer and Git pane"
+            title="Show Explorer / Git (Ctrl+B)"
+            onClick={onExpandRight}
           >
-            <Icon name="plug" size={12} />
-            <span>MCP</span>
-            <span
-              className={`chat-guidance-toggle__badge ${
-                chat.robloxMcpMissing
-                  ? 'is-warning'
-                  : chat.activeReadyMcp.length > 0
-                    ? 'is-present'
-                    : ''
-              }`}
-            >
-              {chat.mcpBadgeText}
-            </span>
+            <Icon name="panelRight" size={14} />
           </button>
-          {activeProject && activeProject.exists ? (
-            <button
-              type="button"
-              className={`btn btn--ghost btn--small chat-audit-toggle chat-quiet-chip ${
-                chat.auditOpen ? 'is-active' : ''
-              }`}
-              aria-label="Audit"
-              aria-expanded={chat.auditOpen}
-              title="Permission audit log"
-              onClick={chat.handleToggleAudit}
-            >
-              <Icon name="shield" size={12} />
-              <span>Audit</span>
-            </button>
-          ) : null}
-        </div>
+        ) : null}
       </header>
 
       {activeProject && !activeProject.exists ? (
@@ -342,62 +313,17 @@ export function ChatView({
             ) : null}
           </div>
           <div className="chat-empty-pickers">
-            <select
-              className="chat-composer__select"
-              value={chat.newChatAgentId}
-              aria-label="Agent for new chats"
-              onChange={(event) => {
-                if (isAgentId(event.target.value)) {
-                  if (onSetFeatureAgent) {
-                    onSetFeatureAgent({ agentId: event.target.value, modelId: null })
-                  } else {
-                    onSelectAgent(event.target.value)
-                  }
-                }
-              }}
-              disabled={chat.agentOptions.length === 0}
-            >
-              {chat.agentOptions.map((candidate) => (
-                <option key={candidate.id} value={candidate.id}>
-                  {candidate.name}
-                  {candidate.status === 'ready' ? '' : ' (not ready)'}
-                </option>
-              ))}
-            </select>
-            <ModelSelect
-              agentId={chat.newChatAgentId}
+            <ChatModelPopover
+              agents={chat.agentOptions}
+              activeAgentId={chat.newChatAgentId}
               modelId={chat.newChatModelId}
-              projectId={activeProject?.id}
-              disabled={!chat.newChatAgentReady}
-              ariaLabel="Model for new chats"
-              testId="chat-new-model-select"
-              placeholder="Default model"
-              className="chat-composer__select"
-              onChange={(nextModel) => {
-                onSetFeatureAgent?.({
-                  agentId: featureAgentConfig?.agentId ?? chat.newChatAgentId,
-                  modelId: nextModel,
-                  effort: featureAgentConfig?.effort ?? null
-                })
-              }}
-            />
-            <EffortSelect
-              agentId={chat.newChatAgentId}
               effort={chat.newChatEffort}
-              projectId={activeProject?.id}
-              disabled={!chat.newChatAgentReady}
-              hideWhenUnsupported
-              ariaLabel="Effort for new chats"
-              testId="chat-new-effort-select"
-              placeholder="Effort"
-              className="chat-composer__select"
-              onChange={(nextEffort) => {
-                onSetFeatureAgent?.({
-                  agentId: featureAgentConfig?.agentId ?? chat.newChatAgentId,
-                  modelId: featureAgentConfig?.modelId ?? null,
-                  effort: nextEffort
-                })
-              }}
+              projectId={activeProject?.id ?? null}
+              sessionAgentId={null}
+              featureAgentConfig={featureAgentConfig}
+              align="left"
+              onSelectAgent={onSelectAgent}
+              onSetFeatureAgent={onSetFeatureAgent}
             />
           </div>
         </section>
@@ -490,11 +416,11 @@ export function ChatView({
                     onStreamTick={chat.scrollTimelineToBottom}
                     pendingPermissionId={chat.pendingPermissionId}
                     onRespondPermission={chat.handleRespondPermission}
-                    changesLocked={chat.changesLocked}
-                    changeBusy={chat.changeAction !== null}
                     changeErrors={chat.changeErrors}
-                    onChangeAction={chat.handleChangeAction}
-                    onEditMessage={chat.handleEditMessage}
+                    rewinding={chat.rewinding}
+                    onOpenCodeFile={onOpenCodeFile}
+                    onOpenChangeDiff={onOpenChangeDiff}
+                    onRewindAndResend={chat.handleRewindAndResend}
                     onRetryMessage={chat.handleRetryMessage}
                     projectId={activeProject?.id ?? null}
                   />
@@ -533,14 +459,19 @@ export function ChatView({
             roles={chat.rolePresets}
             selectedRoleId={chat.selectedRoleId}
             agentOptions={chat.agentOptions}
-            newChatAgentId={chat.newChatAgentId}
+            newChatAgentId={chat.effectiveDetailAgentId}
             newChatAgentReady={chat.newChatAgentReady}
-            newChatModelId={chat.newChatModelId}
-            newChatEffort={chat.newChatEffort}
+            newChatModelId={chat.effectiveDetailModelId}
+            newChatEffort={chat.effectiveDetailEffort}
+            sessionAgentId={chat.detail && chat.detail.parts.length > 0 ? chat.detail.agentId : null}
+            sessionLocked={chat.changesLocked}
             featureAgentConfig={featureAgentConfig}
             configOptions={chat.detail?.configOptions}
             configBusyId={chat.configBusyId}
             onConfigChange={(option, value) => void chat.handleConfigChange(option, value)}
+            onSwitchSessionAgent={(agentId, modelId, effort) =>
+              void chat.handleSwitchSessionAgent(agentId, modelId, effort)
+            }
             onSelectAgent={onSelectAgent}
             onSetFeatureAgent={onSetFeatureAgent}
             onSelectRole={(roleId) => void chat.handleSelectRole(roleId)}
@@ -548,18 +479,25 @@ export function ChatView({
             onSend={chat.sendText}
             onQueue={chat.handleQueueMessage}
             onRemoveQueued={chat.handleRemoveQueued}
+            onEditQueued={chat.handleEditQueued}
+            onClearQueued={chat.handleClearQueue}
             onCancel={chat.handleCancel}
             onDismissError={chat.handleDismissError}
+            plan={chat.activePlan}
+            tasksExpanded={tasksExpanded}
+            onToggleTasks={handleToggleTasks}
+            backgroundCommands={chat.backgroundCommands}
+            onKillBackgroundCommand={(commandId) => void chat.handleKillBackgroundCommand(commandId)}
+            onDismissBackgroundCommand={(commandId) => void chat.handleDismissBackgroundCommand(commandId)}
+            availableCommands={chat.availableCommands}
+            onRunSlashCommand={handleRunSlashCommand}
+            usage={chat.detail?.usage ?? null}
+            usageDisplay={chat.usageDisplay}
+            contextMeter={chat.contextMeter}
+            lastUserPrompt={chat.lastUserMessageText}
           />
         </section>
       )}
-      {chat.activeToolModal !== null && activeProject && activeProject.exists ? (
-        <ChatToolsDialog
-          chat={chat}
-          activeProject={activeProject}
-          onOpenCodeFile={onOpenCodeFile}
-        />
-      ) : null}
     </div>
   )
 }

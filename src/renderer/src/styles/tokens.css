@@ -8,21 +8,24 @@
 :root[data-theme='dark'] {
   color-scheme: dark;
 
-  /* ---------- Surface Ladder (soft neutral charcoal, restful contrast) ---------- */
-  --surface-void: #111215;
-  --surface-canvas: #181a1f;
-  --surface-sunken: #15171b;
-  --surface-recessed: #131519;
-  --surface-panel: #1f2228;
-  --surface-card-hover: #242830;
-  --surface-elevated: #282c35;
-  --surface-hover: #303540;
-  --surface-active: #383e4b;
-  --surface-scrim: rgba(10, 11, 14, 0.72);
-  --surface-overlay: rgba(20, 22, 27, 0.9);
-  --surface-overlay-strong: rgba(17, 18, 21, 0.95);
-  --surface-glass: rgba(24, 26, 31, 0.78);
-  --surface-glass-strong: rgba(31, 34, 40, 0.9);
+  /* ---------- Surface Ladder (Orca-inspired pure neutral charcoal) ---------- */
+  --surface-void: #222222;
+  --surface-sidebar: #242424;
+  --surface-canvas: #151515;
+  --surface-sunken: #171717;
+  --surface-recessed: #1a1a1a;
+  --surface-panel: #222222;
+  --surface-card-hover: #282828;
+  --surface-elevated: #2b2b2b;
+  --surface-composer: #2b2b2b;
+  --surface-user-bubble: #282828;
+  --surface-hover: #333333;
+  --surface-active: #3c3c3c;
+  --surface-scrim: rgba(0, 0, 0, 0.72);
+  --surface-overlay: rgba(21, 21, 21, 0.92);
+  --surface-overlay-strong: rgba(18, 18, 18, 0.96);
+  --surface-glass: rgba(21, 21, 21, 0.82);
+  --surface-glass-strong: rgba(34, 34, 34, 0.92);
   --surface-subtle-1: rgba(255, 255, 255, 0.025);
   --surface-subtle-2: rgba(255, 255, 255, 0.045);
   --surface-subtle-3: rgba(255, 255, 255, 0.085);
@@ -39,10 +42,10 @@
   --panel-hover: var(--surface-hover);
 
   /* ---------- Borders, Flat Elevation & Glass ---------- */
-  --border-subtle: rgba(255, 255, 255, 0.07);
-  --border: rgba(255, 255, 255, 0.11);
-  --border-strong: rgba(255, 255, 255, 0.17);
-  --border-interactive: rgba(255, 255, 255, 0.25);
+  --border-subtle: rgba(255, 255, 255, 0.065);
+  --border: rgba(255, 255, 255, 0.105);
+  --border-strong: rgba(255, 255, 255, 0.165);
+  --border-interactive: rgba(255, 255, 255, 0.24);
   --rim: none;
   --rim-strong: inset 0 1px 0 rgba(255, 255, 255, 0.07);
 
@@ -58,13 +61,13 @@
   --pattern-grid: rgba(255, 255, 255, 0.035);
   --pattern-grid-major: rgba(255, 255, 255, 0.07);
 
-  /* ---------- Ink Ladder (restful off-white) ---------- */
-  --text: #eaedf2;
-  --text-bright: #f7f9fc;
-  --text-code: #dce0e8;
-  --text-soft: #9ca3b0;
-  --muted: #707786;
-  --faint: #525866;
+  /* ---------- Ink Ladder (pure neutral off-white) ---------- */
+  --text: #e8e8e8;
+  --text-bright: #f5f5f5;
+  --text-code: #dcdcdc;
+  --text-soft: #a3a3a3;
+  --muted: #787878;
+  --faint: #575757;
 
   /* ---------- Primary CTA (Balanced Roblue Blue) ---------- */
   --primary-fill: #3b63f6;
@@ -176,14 +179,14 @@
   --statusbar-height: 26px;
 
   /* ---------- Syntax Highlighting (aligned with Monaco roblue-dark) ---------- */
-  --syntax-fg: #eaedf2;
-  --syntax-comment: #666e7d;
+  --syntax-fg: #e8e8e8;
+  --syntax-comment: #737373;
   --syntax-keyword: #87a5ff;
   --syntax-type: #94baf0;
-  --syntax-title: #dce0e8;
+  --syntax-title: #dcdcdc;
   --syntax-string: #7cc4a0;
   --syntax-number: #dfb879;
-  --syntax-variable: #c7cdd8;
+  --syntax-variable: #cccccc;
   --syntax-deletion: #e3959e;
 }
 
@@ -193,12 +196,15 @@
   color-scheme: light;
 
   --surface-void: #eceef2;
+  --surface-sidebar: #eef0f4;
   --surface-canvas: #f5f6f9;
   --surface-sunken: #f0f2f6;
   --surface-recessed: #eef0f4;
   --surface-panel: #ffffff;
   --surface-card-hover: #f8f9fc;
   --surface-elevated: #f1f3f7;
+  --surface-composer: #ffffff;
+  --surface-user-bubble: #eaedf3;
   --surface-hover: #e7eaf0;
   --surface-active: #dce1ea;
   --surface-scrim: rgba(17, 19, 24, 0.42);

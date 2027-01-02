@@ -17,8 +17,11 @@ import {
   type GitWorkspaceController
 } from '../hooks/useGitWorkspace'
 import { formatRelativeTime } from '../lib/format'
+import { classifyMediaPath } from '../lib/chatRichContent'
+import { buildGitFileTree, type GitTreeNode } from '../lib/gitFileTree'
 import { layoutCommitGraph } from '../lib/gitGraph'
 import { CommitGraph } from './CommitGraph'
+import { FileTypeIcon, FolderTypeIcon } from './FileTypeIcon'
 import { GitBranchesPanel } from './GitBranchesPanel'
 import { GitHubPanel } from './GitHubPanel'
 import { GitRemotesPanel } from './GitRemotesPanel'
@@ -26,8 +29,11 @@ import { Icon, type IconName } from './Icon'
 import { StatusPill } from './StatusPill'
 import '../styles/git-enhancements.css'
 
-const PANE_TABS: Array<{ id: GitPaneTab; label: string; icon: IconName }> = [
+type PaneTabId = GitPaneTab | 'graph'
+
+const PANE_TABS: Array<{ id: PaneTabId; label: string; icon: IconName }> = [
   { id: 'changes', label: 'Changes', icon: 'file' },
+  { id: 'graph', label: 'Graph', icon: 'git' },
   { id: 'history', label: 'History', icon: 'clock' },
   { id: 'branches', label: 'Branches', icon: 'git' },
   { id: 'remotes', label: 'Remotes', icon: 'plug' },
@@ -56,6 +62,7 @@ function splitRelativePath(filePath: string): { name: string; dir: string | null
 
 function GitChangeRow({
   entry,
+  displayName,
   section,
   busy,
   diffOpen,
@@ -65,6 +72,7 @@ function GitChangeRow({
   onOpenCode
 }: {
   entry: GitFileEntry
+  displayName: string
   section: ChangeSection
   busy: boolean
   diffOpen: boolean
@@ -73,13 +81,15 @@ function GitChangeRow({
   onDiscard: (entry: GitFileEntry) => void
   onOpenCode?: (path: string) => void
 }): React.JSX.Element {
+  const isMedia = Boolean(classifyMediaPath(entry.path))
   const displayStatus = sectionStatus(entry, section)
+  const isDeleted = displayStatus === 'deleted' || entry.workTreeStatus === 'D'
+  const canPreviewMedia = isMedia && !isDeleted
   const statusClass = entry.conflicted ? 'conflicted' : displayStatus
   const statusLabel = FILE_STATUS_LABELS[displayStatus]
   const compactCode = entry.conflicted
     ? COMPACT_STATUS_CODES.conflicted
     : (COMPACT_STATUS_CODES[displayStatus] ?? '?')
-  const { name, dir } = splitRelativePath(entry.path)
   const actionLabel =
     section === 'staged' ? 'Unstage' : entry.conflicted ? 'Mark resolved' : 'Stage'
   const canOpenCode =
@@ -87,6 +97,14 @@ function GitChangeRow({
   const canDiscard = section === 'unstaged' && !entry.conflicted
   const untracked = entry.status === 'untracked' || entry.workTreeStatus === '?'
   const pathTitle = entry.originalPath ? `${entry.originalPath} → ${entry.path}` : entry.path
+  const originalBase = entry.originalPath ? splitRelativePath(entry.originalPath).name : null
+  const openEntry = (): void => {
+    if (canPreviewMedia && onOpenCode) {
+      onOpenCode(entry.path)
+      return
+    }
+    onToggleDiff(entry, section)
+  }
   return (
     <div
       className={`git-file git-file--clickable git-file--${statusClass} ${
@@ -95,26 +113,23 @@ function GitChangeRow({
       data-testid={`git-file-${section}-${entry.path}`}
       data-path={entry.path}
       tabIndex={0}
-      aria-label={`Show diff for ${entry.path}`}
+      aria-label={canPreviewMedia ? `Preview ${entry.path}` : `Show diff for ${entry.path}`}
       title={pathTitle}
-      onClick={() => onToggleDiff(entry, section)}
+      onClick={openEntry}
       onKeyDown={(event) => {
         if (
           event.target === event.currentTarget &&
           (event.key === 'Enter' || event.key === ' ')
         ) {
           event.preventDefault()
-          onToggleDiff(entry, section)
+          openEntry()
         }
       }}
     >
       <div className="git-file__path" title={pathTitle}>
-        <span className="git-file__name">{name}</span>
-        {entry.originalPath ? (
-          <span className="git-file__dir">← {entry.originalPath}</span>
-        ) : dir ? (
-          <span className="git-file__dir">{dir}</span>
-        ) : null}
+        <FileTypeIcon path={entry.path} size={13} className="git-file__icon" />
+        <span className="git-file__name">{displayName}</span>
+        {originalBase ? <span className="git-file__dir">← {originalBase}</span> : null}
       </div>
       <div className="git-file__actions" onClick={(event) => event.stopPropagation()}>
         {canOpenCode && onOpenCode ? (
@@ -125,16 +140,16 @@ function GitChangeRow({
               event.stopPropagation()
               onOpenCode(entry.path)
             }}
-            aria-label={`Open in Code: ${entry.path}`}
-            title="Open in Editor"
+            aria-label={isMedia ? `Preview ${entry.path}` : `Open in Code: ${entry.path}`}
+            title={isMedia ? 'Preview media' : 'Open in Editor'}
           >
-            <Icon name="code" size={12} />
+            <Icon name={isMedia ? 'play' : 'code'} size={12} />
           </button>
         ) : null}
         {canDiscard ? (
           <button
             type="button"
-            className="btn btn--ghost btn--small git-file__action git-file__action--danger"
+            className="btn btn--ghost btn--small git-file__action git-file__action--icon git-file__action--danger"
             onClick={(event) => {
               event.stopPropagation()
               onDiscard(entry)
@@ -143,20 +158,24 @@ function GitChangeRow({
             aria-label={`Discard ${entry.path}`}
             title={untracked ? 'Delete untracked file' : 'Discard changes'}
           >
-            Discard
+            <Icon name="undo" size={12} />
           </button>
         ) : null}
         <button
           type="button"
-          className="btn btn--ghost btn--small git-file__action"
+          className="btn btn--ghost btn--small git-file__action git-file__action--icon"
           onClick={(event) => {
             event.stopPropagation()
             onAction(entry.path)
           }}
           disabled={busy}
           aria-label={`${actionLabel} ${entry.path}`}
+          title={actionLabel}
         >
-          {actionLabel}
+          <Icon
+            name={section === 'staged' ? 'minus' : entry.conflicted ? 'check' : 'plus'}
+            size={12}
+          />
         </button>
       </div>
       <span
@@ -178,6 +197,7 @@ interface GitRightPaneProps {
   featureAgentConfig?: FeatureAgentConfig
   onSetFeatureAgent?: (config: FeatureAgentConfig) => void
   onOpenCodeFile?: (relativePath: string) => void
+  onOpenGraph?: () => void
 }
 
 export function GitRightPane({
@@ -187,14 +207,19 @@ export function GitRightPane({
   activeAgentId = '',
   featureAgentConfig,
   onSetFeatureAgent,
-  onOpenCodeFile
+  onOpenCodeFile,
+  onOpenGraph
 }: GitRightPaneProps): React.JSX.Element {
   const { statusResult, status } = git
-  const [stagedOpen, setStagedOpen] = useState(true)
+  const [stagedOpen, setStagedOpen] = useState(false)
   const [unstagedOpen, setUnstagedOpen] = useState(true)
+  const [fileView, setFileView] = useState<'list' | 'tree'>('list')
+  const [collapsedDirs, setCollapsedDirs] = useState<Set<string>>(() => new Set())
   const [moreMenuOpen, setMoreMenuOpen] = useState(false)
   const [stashesModalOpen, setStashesModalOpen] = useState(false)
   const moreWrapRef = useRef<HTMLDivElement>(null)
+  const unstagedTree = useMemo(() => buildGitFileTree(git.unstagedFiles), [git.unstagedFiles])
+  const stagedTree = useMemo(() => buildGitFileTree(git.stagedFiles), [git.stagedFiles])
   const graphLayout = useMemo(
     () => layoutCommitGraph(git.history?.commits ?? []),
     [git.history?.commits]
@@ -203,6 +228,114 @@ export function GitRightPane({
     () => new Map(graphLayout.rows.map((row) => [row.hash, row])),
     [graphLayout.rows]
   )
+
+  function toggleDir(section: ChangeSection, folderPath: string): void {
+    const key = `${section}:${folderPath}`
+    setCollapsedDirs((current) => {
+      const next = new Set(current)
+      if (next.has(key)) {
+        next.delete(key)
+      } else {
+        next.add(key)
+      }
+      return next
+    })
+  }
+
+  function renderChangeRow(
+    entry: GitFileEntry,
+    displayName: string,
+    section: ChangeSection
+  ): React.JSX.Element {
+    const isStaged = section === 'staged'
+    return (
+      <GitChangeRow
+        key={`${section}-${entry.path}`}
+        entry={entry}
+        displayName={displayName}
+        section={section}
+        busy={git.busy}
+        diffOpen={
+          git.diffTarget?.path === entry.path &&
+          Boolean(git.diffTarget.staged) === isStaged
+        }
+        onAction={(path) =>
+          isStaged ? void git.handleUnstage([path]) : void git.handleStage([path])
+        }
+        onToggleDiff={git.handleToggleDiff}
+        onDiscard={(file) => void git.handleDiscard(file)}
+        onOpenCode={onOpenCodeFile}
+      />
+    )
+  }
+
+  function renderListFiles(
+    files: readonly GitFileEntry[],
+    section: ChangeSection
+  ): React.JSX.Element[] {
+    return [...files]
+      .sort((left, right) => left.path.localeCompare(right.path))
+      .map((entry) => renderChangeRow(entry, entry.path, section))
+  }
+
+  function renderTreeNodes(
+    nodes: GitTreeNode[],
+    section: ChangeSection
+  ): React.JSX.Element[] {
+    const isStaged = section === 'staged'
+    const folderActionLabel = isStaged ? 'Unstage' : 'Stage'
+    return nodes.map((node) => {
+      if (node.kind === 'folder') {
+        const key = `${section}:${node.path}`
+        const isCollapsed = collapsedDirs.has(key)
+        return (
+          <div className="git-tree__node" key={`folder-${key}`}>
+            <div className="git-tree__folder">
+              <button
+                type="button"
+                className="git-tree__folder-btn"
+                aria-expanded={!isCollapsed}
+                data-testid={`git-tree-folder-${section}-${node.path}`}
+                title={node.path}
+                onClick={() => toggleDir(section, node.path)}
+              >
+                <Icon name={isCollapsed ? 'chevronRight' : 'chevronDown'} size={12} />
+                <FolderTypeIcon path={node.path} open={!isCollapsed} size={13} />
+                <span className="git-tree__folder-name">{node.name}</span>
+              </button>
+              <div className="git-tree__folder-actions">
+                <button
+                  type="button"
+                  className="btn btn--ghost btn--small git-file__action git-file__action--icon"
+                  disabled={git.busy}
+                  aria-label={`${folderActionLabel} folder ${node.path}`}
+                  title={`${folderActionLabel} folder`}
+                  onClick={(event) => {
+                    event.stopPropagation()
+                    if (isStaged) {
+                      void git.handleUnstage(node.filePaths)
+                    } else {
+                      void git.handleStage(node.filePaths)
+                    }
+                  }}
+                >
+                  <Icon name={isStaged ? 'minus' : 'plus'} size={12} />
+                </button>
+              </div>
+              <span className="git-tree__folder-count">{node.fileCount}</span>
+            </div>
+            {!isCollapsed ? (
+              <div className="git-tree__children">
+                {renderTreeNodes(node.children, section)}
+              </div>
+            ) : null}
+          </div>
+        )
+      }
+      const entry = node.entry
+      return renderChangeRow(entry, node.name, section)
+    })
+  }
 
   useEffect(() => {
     if (!moreMenuOpen) {
@@ -313,6 +446,16 @@ export function GitRightPane({
             <span className="git-track git-track--behind">↓{status.behind}</span>
           ) : null}
           <div className="git-pane__branch-actions">
+            <button
+              type="button"
+              className="icon-btn code-explorer__icon-sm"
+              aria-label={fileView === 'list' ? 'View as tree' : 'View as list'}
+              title={fileView === 'list' ? 'View as tree' : 'View as list'}
+              data-testid="git-view-toggle"
+              onClick={() => setFileView((current) => (current === 'list' ? 'tree' : 'list'))}
+            >
+              <Icon name={fileView === 'list' ? 'tree' : 'list'} size={13} />
+            </button>
             <button
               type="button"
               className="icon-btn code-explorer__icon-sm"
@@ -440,7 +583,13 @@ export function GitRightPane({
             aria-selected={git.tab === item.id}
             title={item.label}
             className={`git-pane__tab ${git.tab === item.id ? 'is-active' : ''}`}
-            onClick={() => git.selectTab(item.id)}
+            onClick={() => {
+              if (item.id === 'graph') {
+                onOpenGraph?.()
+              } else {
+                git.selectTab(item.id)
+              }
+            }}
           >
             <span className="git-pane__tab-icon">
               <Icon name={item.icon} size={13} />
@@ -532,34 +681,30 @@ export function GitRightPane({
                             Changes <span>{status.unstagedCount}</span>
                           </h3>
                         </button>
-                        <button
-                          type="button"
-                          className="btn btn--secondary btn--small"
-                          onClick={git.handleStageAll}
-                          disabled={git.busy || status.unstagedCount === 0}
-                        >
-                          Stage all
-                        </button>
+                        <div className="change-group__actions">
+                          <button
+                            type="button"
+                            className="icon-btn change-group__icon-btn"
+                            aria-label="Stage all"
+                            title="Stage all changes"
+                            onClick={git.handleStageAll}
+                            disabled={git.busy || status.unstagedCount === 0}
+                          >
+                            <Icon name="plus" size={13} />
+                          </button>
+                        </div>
                       </div>
                       {unstagedOpen ? (
                         git.unstagedFiles.length === 0 ? (
                           <p className="git-hint">No unstaged changes.</p>
                         ) : (
-                          git.unstagedFiles.map((entry) => (
-                            <GitChangeRow
-                              key={`unstaged-${entry.path}`}
-                              entry={entry}
-                              section="unstaged"
-                              busy={git.busy}
-                              diffOpen={
-                                git.diffTarget?.path === entry.path && !git.diffTarget.staged
-                              }
-                              onAction={(path) => void git.handleStage([path])}
-                              onToggleDiff={git.handleToggleDiff}
-                              onDiscard={(file) => void git.handleDiscard(file)}
-                              onOpenCode={onOpenCodeFile}
-                            />
-                          ))
+                          <div
+                            className={`git-tree ${fileView === 'list' ? 'git-tree--list' : ''}`}
+                          >
+                            {fileView === 'tree'
+                              ? renderTreeNodes(unstagedTree, 'unstaged')
+                              : renderListFiles(git.unstagedFiles, 'unstaged')}
+                          </div>
                         )
                       ) : null}
                     </section>
@@ -580,32 +725,26 @@ export function GitRightPane({
                         </button>
                         <button
                           type="button"
-                          className="btn btn--secondary btn--small"
+                          className="icon-btn change-group__icon-btn"
+                          aria-label="Unstage all"
+                          title="Unstage all changes"
                           onClick={git.handleUnstageAll}
                           disabled={git.busy || status.stagedCount === 0}
                         >
-                          Unstage all
+                          <Icon name="minus" size={13} />
                         </button>
                       </div>
                       {stagedOpen ? (
                         git.stagedFiles.length === 0 ? (
                           <p className="git-hint">Nothing staged.</p>
                         ) : (
-                          git.stagedFiles.map((entry) => (
-                            <GitChangeRow
-                              key={`staged-${entry.path}`}
-                              entry={entry}
-                              section="staged"
-                              busy={git.busy}
-                              diffOpen={
-                                git.diffTarget?.path === entry.path && git.diffTarget.staged
-                              }
-                              onAction={(path) => void git.handleUnstage([path])}
-                              onToggleDiff={git.handleToggleDiff}
-                              onDiscard={(file) => void git.handleDiscard(file)}
-                              onOpenCode={onOpenCodeFile}
-                            />
-                          ))
+                          <div
+                            className={`git-tree ${fileView === 'list' ? 'git-tree--list' : ''}`}
+                          >
+                            {fileView === 'tree'
+                              ? renderTreeNodes(stagedTree, 'staged')
+                              : renderListFiles(git.stagedFiles, 'staged')}
+                          </div>
                         )
                       ) : null}
                     </section>

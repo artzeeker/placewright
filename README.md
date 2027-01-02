@@ -34,7 +34,7 @@ Roblue unifies project scaffolding, multi-agent AI chat, Luau code editing and r
 
 | Local-First & Safe | Bring Any AI Agent | Full Roblox Loop |
 | :--- | :--- | :--- |
-| Project files are the source of truth. Secrets live in OS-backed `safeStorage`, and every AI edit is reviewable before you accept or commit. | Run installed ACP CLI agents over stdio, install popular agents in one click, or use the built-in Direct API Agent with your own API key. | Scaffold with Rokit & Rojo, edit Luau in Monaco, ship via Git & GitHub, forge 3D assets, and control Studio playtests, console, and captures. |
+| Project files are the source of truth. Secrets live in OS-backed `safeStorage`, and every AI edit is reviewable before you accept or commit. | Run installed ACP CLI agents over stdio and install popular ACP agents in one click. | Scaffold with Rokit & Rojo, edit Luau in Monaco, ship via Git & GitHub, forge 3D assets, and control Studio playtests, console, and captures. |
 
 ## Download
 
@@ -53,7 +53,7 @@ Grab the latest Windows x64 build from [GitHub Releases](https://github.com/artz
 | :--- | :--- |
 | **Studio Shell** | Maximized startup, Roblox Studio–style top tab bar (`Starter`, unified 3-pane `Workspace`, `Assets`, `Studio`, `Settings`), bottom `StatusBar`, `Ctrl+K` Command Palette, Noto Sans Thai typography, dark/light themes, and compact density. |
 | **Projects & Setup** | Local project registry with folder relocation and clone-repo flow; Luau + Rojo scaffold wizard (`.rbxsetup.json` schema v1, pinned Rokit toolchain, Baseplate template, editable `AGENTS.md`); first-run Setup Pipeline with managed tool installers, toolchain updater, and per-project environment checklist. |
-| **AI Chat & Safety** | Project-bound persistent sessions with search, pin, inline rename, Markdown export, message queue, streaming Markdown (copy-code, retry, edit & resend), `@file` autocomplete, Prompt Starters, `AGENTS.md` viewer, ACP `plan` / token usage / `configOptions`, permission modes (`ask`, `auto-read`, `auto-edit`, `full-auto`), SQLite Permission Audit, optional desktop notifications, reconnect/resume, and per-turn baseline snapshots with diff review and accept/revert. |
+| **AI Chat & Safety** | Project-bound persistent sessions with search, pin, inline rename, Markdown export, message queue, streaming Markdown (copy-code, retry, edit & resend), `@file` autocomplete, Prompt Starters, `AGENTS.md` viewer, ACP `plan` / token usage / `configOptions`, permission modes (`Ask for approval`, `Full access`), SQLite Permission Audit, optional desktop notifications, reconnect/resume, and per-turn file change summaries with diff review and revert. |
 | **Code & Review** | Lazy-loaded Monaco Editor 0.58 with custom `roblue-dark` / `roblue-light` themes, native Luau Monarch tokenizer, multi-tab editing, File CRUD, live `fs.watch`, Quick Open (`Ctrl+P`), Workspace Search (`Ctrl+Shift+F`), StyLua formatting, Selene linting, and side-by-side before/after Review. |
 | **Git & GitHub** | Init, staging, commit, amend, **AI commit message drafting**, history & commit graph, branches, remotes, fetch/push/fast-forward pull, stashes, working-tree diffs, discard, conflict continue/abort, **built-in GitHub auth** (OAuth device flow or encrypted PAT), and GitHub CLI (`gh`) publish, PR, and clone flows. |
 | **3D Asset Forge** | Procedural and imported 3D asset workflow with Three.js viewport, OBJ/PNG codecs, mesh splitting, LOD generation, FBX conversion helper, Roblox validation, optional Roblox Open Cloud upload, and catalog sync. |
@@ -65,8 +65,7 @@ You can assign independent **agent, model, and effort** preferences per feature 
 
 | Category | Supported |
 | :--- | :--- |
-| **ACP CLI Agents** | **DeepSeek Harness**, **omp**\*, **Antigravity (`agy`)**, **Claude Code (ACP)**\*, **OpenAI Codex (ACP)**\*, **OpenCode**\*, **Pi (ACP)**\*, **Grok Build**\*, **Gemini CLI**\*, plus auto-discovered and custom ACP launchers. |
-| **Built-in Direct API** | In-process agent (no CLI install needed) supporting **DeepSeek**, **Gemini**, **OpenAI**, **Anthropic**, **OpenRouter**, and custom OpenAI-compatible endpoints. |
+| **ACP CLI Agents** | **DeepSeek Harness**, **Antigravity (`agy`)**\*, **omp**\*, **Claude Code (ACP)**\*, **OpenAI Codex (ACP)**\*, **Grok Build**\*, **OpenCode**, **Pi (ACP)**, **Gemini CLI**, plus auto-discovered and custom ACP launchers. |
 | **Central MCP Hub** | Built-in required **Roblox Studio MCP**, custom `stdio` / `http` / `sse` servers, and remote presets (**GitHub Remote MCP**, **Context7 Docs MCP**). |
 
 <sup>\* Available via the in-app 1-click CLI agent installer (`npm` or `winget`).</sup>
@@ -87,7 +86,7 @@ flowchart LR
   subgraph Main["Main Process"]
     DB["SQLite (node:sqlite, WAL, v1-v8)"]
     Vault["SecretVault (safeStorage)"]
-    Agents["AgentService (ACP stdio + Direct API)"]
+    Agents["AgentService (ACP stdio)"]
     MCP["McpService (Studio + Custom + Remote)"]
     Core["Chat / ChangeTracker / Files / Scaffold / Git"]
     Assets["AssetsService & Open Cloud"]
@@ -110,7 +109,7 @@ flowchart LR
 ## Security
 
 - **Hardened Electron defaults** — context isolation, renderer sandboxing, strict production CSP, and a typed allowlisted preload API.
-- **Encrypted secret storage** — Direct API keys, GitHub tokens, and managed credentials are encrypted via Electron `safeStorage` (`SecretVault`), never written in plaintext to SQLite or logs.
+- **Encrypted secret storage** — GitHub tokens and managed credentials are encrypted via Electron `safeStorage` (`SecretVault`), never written in plaintext to SQLite or logs.
 - **Permission-gated tool execution** — side-effecting agent actions follow your selected permission mode (default `ask`), with rejection enforced and decisions recorded in SQLite Permission Audit.
 - **Local-first source of truth** — project files, SQLite metadata, and chat transcripts stay on your machine. Code syncs to Studio via Rojo; Studio MCP handles inspection, playtesting, and asset workflows.
 

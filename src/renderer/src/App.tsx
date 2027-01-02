@@ -128,11 +128,12 @@ export default function App() {
   const [openEditorSignal, setOpenEditorSignal] = useState(0)
   const [openDiffSignal, setOpenDiffSignal] = useState(0)
   const [openGitSignal, setOpenGitSignal] = useState(0)
+  const [openContextSignal, setOpenContextSignal] = useState(0)
+  const [contextOpen, setContextOpen] = useState(false)
   const [gitSummary, setGitSummary] = useState<{
     branch: string | null
     dirtyCount: number
   }>({ branch: null, dirtyCount: 0 })
-  const [pendingChangesCount, setPendingChangesCount] = useState(0)
 
   const overrideDraftsRef = useRef<Partial<Record<AgentId, string>>>({})
   const allowUnloadRef = useRef(false)
@@ -140,7 +141,6 @@ export default function App() {
   const scaffoldCreatedRef = useRef(false)
   const activeProjectIdRef = useRef(activeProjectId)
   activeProjectIdRef.current = activeProjectId
-  const pendingRequestRef = useRef(0)
   const { confirm, dialog: confirmDialog } = useConfirmDialog()
 
   useEffect(() => {
@@ -492,71 +492,14 @@ export default function App() {
     }
   }, [])
 
-  const refreshPendingChanges = useCallback(async (): Promise<void> => {
-    const id = activeProjectIdRef.current
-    if (!id) {
-      setPendingChangesCount(0)
-      return
-    }
-    const requestId = pendingRequestRef.current + 1
-    pendingRequestRef.current = requestId
-    try {
-      const result = await window.roblue.chat.listChanges(id)
-      if (requestId !== pendingRequestRef.current || activeProjectIdRef.current !== id) {
-        return
-      }
-      if (!result.ok) {
-        setPendingChangesCount(0)
-        return
-      }
-      setPendingChangesCount(
-        result.value.reduce(
-          (total, entry) =>
-            total + entry.part.files.filter((file) => file.decision === 'pending').length,
-          0
-        )
-      )
-    } catch {
-      // Advisory badge; keep previous value.
-    }
-  }, [])
-
   useEffect(() => {
-    pendingRequestRef.current += 1
-    setPendingChangesCount(0)
-    void refreshPendingChanges()
-  }, [activeProjectId, refreshPendingChanges])
-
-  useEffect(() => {
-    let timer: number | null = null
     const unsubscribe = window.roblue.chat.onEvent((event) => {
-      const affectsChanges =
-        ((event.type === 'part_created' || event.type === 'part_updated') &&
-          event.part.kind === 'changes') ||
-        event.type === 'session_removed'
-      const turnFinished =
-        event.type === 'session_updated' && event.session.state === 'ready'
-      if (turnFinished) {
+      if (event.type === 'session_updated' && event.session.state === 'ready') {
         refreshGitSummary(activeProjectIdRef.current || undefined)
       }
-      if (!affectsChanges) {
-        return
-      }
-      if (timer !== null) {
-        window.clearTimeout(timer)
-      }
-      timer = window.setTimeout(() => {
-        timer = null
-        void refreshPendingChanges()
-      }, 150)
     })
-    return () => {
-      if (timer !== null) {
-        window.clearTimeout(timer)
-      }
-      unsubscribe()
-    }
-  }, [refreshPendingChanges, refreshGitSummary])
+    return unsubscribe
+  }, [refreshGitSummary])
 
   const loadProjects = useCallback(async (): Promise<Project[]> => {
     const result = await window.roblue.projects.list()
@@ -1250,7 +1193,6 @@ export default function App() {
         inProject={inProject}
         activeProject={activeProject}
         projects={projects}
-        pendingChangesCount={pendingChangesCount}
         gitDirtyCount={gitSummary.dirtyCount}
         updateAvailable={updateAvailableHint}
         studioChrome={studioChrome}
@@ -1405,7 +1347,6 @@ export default function App() {
                 defaultModelByAgent={settings?.defaultModelByAgent}
                 defaultEffortByAgent={settings?.defaultEffortByAgent}
                 mcpServers={mcpServers}
-                pendingChangesCount={pendingChangesCount}
                 editorFontSize={settings?.editorFontSize ?? 13}
                 autoStartChatProjectId={autoStartChatProjectId}
                 initialChatDraft={requestedChatDraft}
@@ -1416,12 +1357,13 @@ export default function App() {
                 openEditorSignal={openEditorSignal}
                 openDiffSignal={openDiffSignal}
                 openGitSignal={openGitSignal}
+                openContextSignal={openContextSignal}
+                onContextOpenChange={setContextOpen}
                 onSelectAgent={(agentId) => void handleSelectAgent(agentId)}
                 onSetChatFeatureAgent={(cfg) => void handleSetFeatureAgent('chat', cfg)}
                 onSetGitFeatureAgent={(cfg) => void handleSetFeatureAgent('git', cfg)}
                 onGoStarter={() => void handleNavigate('starter')}
                 onGoSettings={() => void handleOpenSettings('agents')}
-                onOpenMcp={() => setMcpOpen(true)}
                 onDirtyChange={setCodeDirty}
                 onAutoStartConsumed={handleAutoStartConsumed}
                 onInitialChatDraftConsumed={handleRequestedChatDraftConsumed}
@@ -1516,19 +1458,29 @@ export default function App() {
       <StatusBar
         view={view}
         inProject={inProject}
-        activeAgent={activeAgent}
         gitBranch={gitSummary.branch}
         gitDirtyCount={gitSummary.dirtyCount}
-        pendingChangesCount={pendingChangesCount}
         codeDirty={codeDirty}
         mcpReadyCount={mcpReadyCount}
         mcpTotalCount={mcpServers.length}
         appInfo={appInfo}
         updateStatus={updateStatus}
+        updateBusy={
+          busyAction === 'update-check' ||
+          busyAction === 'update-download' ||
+          busyAction === 'update-install'
+        }
         studioChrome={studioChrome}
         studioOpen={studioOpen}
+        contextOpen={contextOpen}
         mcpOpen={mcpOpen}
         onOpenStudio={() => setStudioOpen((open) => !open)}
+        onOpenContext={() => {
+          setOpenContextSignal((n) => n + 1)
+          if (view !== 'workspace') {
+            void handleNavigate('workspace')
+          }
+        }}
         onOpenMcp={() => setMcpOpen((open) => !open)}
         onOpenSettings={(tab) => void handleOpenSettings(tab)}
         onOpenEnvironment={() => setEnvironmentOpen(true)}
@@ -1536,14 +1488,13 @@ export default function App() {
           setOpenGitSignal((n) => n + 1)
           void handleNavigate('workspace')
         }}
-        onOpenDiff={() => {
-          setOpenDiffSignal((n) => n + 1)
-          void handleNavigate('workspace')
-        }}
         onOpenEditor={() => {
           setOpenEditorSignal((n) => n + 1)
           void handleNavigate('workspace')
         }}
+        onCheckForUpdates={() => void handleCheckForUpdates()}
+        onDownloadUpdate={() => void handleDownloadUpdate()}
+        onInstallUpdate={() => void handleInstallUpdate()}
         onToggleLeftPane={() => setToggleLeftSignal((n) => n + 1)}
         onToggleRightPane={() => setToggleRightSignal((n) => n + 1)}
       />
@@ -1566,6 +1517,14 @@ export default function App() {
           onOpenMarket={() => setMarketOpen(true)}
           onOpenCompanion={() => setCompanionOpen(true)}
           onOpenMcp={() => setMcpOpen(true)}
+          onOpenDiff={() => {
+            setOpenDiffSignal((n) => n + 1)
+            void handleNavigate('workspace')
+          }}
+          onOpenEditor={() => {
+            setOpenEditorSignal((n) => n + 1)
+            void handleNavigate('workspace')
+          }}
         />
       ) : null}
 

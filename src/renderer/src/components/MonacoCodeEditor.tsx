@@ -20,6 +20,8 @@ export interface MonacoCodeEditorHandle {
   revealLine: (line: number, column?: number) => void
   /** Replace the `selene` marker set for this file's Monaco model. */
   setDiagnostics: (markers: SeleneDiagnostic[]) => void
+  /** Return true if Monaco has an open widget or non-empty selection that Escape should clear first. */
+  hasDismissibleUi: () => boolean
   focus: () => void
 }
 
@@ -221,6 +223,20 @@ export const MonacoCodeEditor = forwardRef<MonacoCodeEditorHandle, MonacoCodeEdi
             return
           }
           monaco.editor.setModelMarkers(model, 'selene', diagnosticMarkers(model, markers))
+        },
+        hasDismissibleUi(): boolean {
+          const editor = editorRef.current
+          if (editor) {
+            const selections = editor.getSelections()
+            if (selections && (selections.length > 1 || selections.some((s) => !s.isEmpty()))) {
+              return true
+            }
+          }
+          return (
+            containerRef.current?.querySelector(
+              '.find-widget.visible, .suggest-widget.visible, .parameter-hints-widget.visible, .rename-box.visible, .monaco-hover'
+            ) !== null
+          )
         },
         focus(): void {
           editorRef.current?.focus()

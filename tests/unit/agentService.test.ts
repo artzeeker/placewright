@@ -348,4 +348,82 @@ describe('AgentService', () => {
       'max'
     ])
   })
+
+  it('extracts Antigravity base models and per-model effort matrices from session/new', () => {
+    const agy = extractModelsFromSessionResponse({
+      configOptions: [
+        {
+          id: 'model',
+          name: 'Model',
+          category: 'model',
+          type: 'select',
+          currentValue: 'gemini-4-neon',
+          options: [
+            { value: 'gemini-4-neon', name: 'Gemini Neon' },
+            { value: 'gemini-4-carbon', name: 'Gemini Carbon' },
+            { value: 'gemini-helium', name: 'Gemini Helium' },
+            { value: 'gemini-4-hydrogen', name: 'Gemini Hydrogen' },
+            { value: 'gemini-pro-orchestrator-neon', name: 'Orchestrator (Neon)' },
+            { value: 'gemini-pro-orchestrator', name: 'Orchestrator (Carbon)' },
+            { value: 'claude-opus-5-5', name: 'Claude Opus 5.5' },
+            { value: 'claude-sonnet-5-5', name: 'Claude Sonnet 5.5' }
+          ]
+        },
+        {
+          id: 'thought_level',
+          name: 'Thinking Level',
+          category: 'thought_level',
+          type: 'select',
+          currentValue: 'high',
+          options: [
+            { value: 'low', name: 'Low' },
+            { value: 'medium', name: 'Medium' },
+            { value: 'high', name: 'High' },
+            { value: 'xhigh', name: 'Extra' }
+          ]
+        }
+      ],
+      models: {
+        currentModelId: 'gemini-4-neon-high',
+        availableModels: [
+          { modelId: 'gemini-4-neon-low', name: 'Gemini Neon (Low)' },
+          { modelId: 'gemini-4-neon-medium', name: 'Gemini Neon (Medium)' },
+          { modelId: 'gemini-4-neon-high', name: 'Gemini Neon (High)' },
+          { modelId: 'gemini-4-neon-xhigh', name: 'Gemini Neon (XHigh)' },
+          { modelId: 'gemini-4-carbon-low', name: 'Gemini Carbon (Low)' },
+          { modelId: 'gemini-4-carbon-medium', name: 'Gemini Carbon (Medium)' },
+          { modelId: 'gemini-4-carbon-high', name: 'Gemini Carbon (High)' },
+          { modelId: 'gemini-pro-orchestrator-neon', name: 'Orchestrator (Neon)' },
+          { modelId: 'gemini-pro-orchestrator', name: 'Orchestrator (Carbon)' }
+        ]
+      }
+    })
+
+    expect(agy.supported).toBe(true)
+    expect(agy.currentModelId).toBe('gemini-4-neon')
+    expect(agy.models.map((m) => m.name)).toEqual([
+      'Gemini Neon',
+      'Gemini Carbon',
+      'Gemini Helium',
+      'Gemini Hydrogen',
+      'Orchestrator (Neon)',
+      'Orchestrator (Carbon)',
+      'Claude Opus 5.5',
+      'Claude Sonnet 5.5'
+    ])
+    expect(agy.effortOptions.map((o) => o.name)).toEqual(['Low', 'Medium', 'High', 'XHigh'])
+    const neon = agy.models.find((m) => m.value === 'gemini-4-neon')
+    expect(neon?.effortOptions?.map((o) => `${o.value}:${o.name}`)).toEqual([
+      'low:Low',
+      'medium:Medium',
+      'high:High',
+      'xhigh:XHigh'
+    ])
+    expect(neon?.defaultEffort).toBe('high')
+    const carbon = agy.models.find((m) => m.value === 'gemini-4-carbon')
+    expect(carbon?.effortOptions?.map((o) => o.value)).toEqual(['low', 'medium', 'high'])
+    const orchestrator = agy.models.find((m) => m.value === 'gemini-pro-orchestrator-neon')
+    expect(orchestrator?.effortOptions).toEqual([])
+    expect(orchestrator?.defaultEffort).toBeNull()
+  })
 })

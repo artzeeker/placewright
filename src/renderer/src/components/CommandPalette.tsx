@@ -27,6 +27,8 @@ interface CommandPaletteProps {
   onOpenMarket?: () => void
   onOpenCompanion?: () => void
   onOpenMcp?: () => void
+  onOpenDiff?: () => void
+  onOpenEditor?: () => void
 }
 
 interface PaletteCommand {
@@ -65,7 +67,9 @@ export function CommandPalette({
   onOpenPromoStudio,
   onOpenMarket,
   onOpenCompanion,
-  onOpenMcp
+  onOpenMcp,
+  onOpenDiff,
+  onOpenEditor
 }: CommandPaletteProps): React.JSX.Element {
   const activeProjectId = activeProject?.id ?? ''
   const environment = useProjectEnvironment(activeProjectId)
@@ -271,7 +275,31 @@ export function CommandPalette({
             icon: 'panelRight' as IconName,
             hint: 'Ctrl B',
             run: onToggleRightPane
-          }
+          },
+          ...(onOpenDiff
+            ? [
+                {
+                  id: 'workspace-quick-diff',
+                  group: 'Workspace',
+                  title: 'Open Quick Diff',
+                  keywords: 'diff changes review staged git unified split',
+                  icon: 'columns' as IconName,
+                  run: onOpenDiff
+                }
+              ]
+            : []),
+          ...(onOpenEditor
+            ? [
+                {
+                  id: 'workspace-quick-editor',
+                  group: 'Workspace',
+                  title: 'Open Quick Editor',
+                  keywords: 'editor code file edit monaco luau',
+                  icon: 'code' as IconName,
+                  run: onOpenEditor
+                }
+              ]
+            : [])
         ]
       : []),
     ...(onOpenMcp

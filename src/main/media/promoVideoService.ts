@@ -6,7 +6,6 @@ import path from 'node:path'
 import { Readable } from 'node:stream'
 import type { ReadableStream as WebReadableStream } from 'node:stream/web'
 import type {
-  DirectApiProviderId,
   FfmpegStatus,
   PromoCopyDraft,
   PromoCopyDraftRequest,
@@ -263,12 +262,6 @@ export interface PromoVideoServiceDeps {
   extractZipFn?: ZipExtractor
   ffmpegCatalogEntry?: ManagedFfmpegCatalogEntry
   allowLocalhostHttp?: boolean
-  getDirectApiAuth?: () => {
-    provider: DirectApiProviderId
-    apiKey: string
-    baseUrl: string
-    customModel: string
-  } | null
   emitProgress?: (event: PromoRenderProgressEvent) => void
 }
 
@@ -497,108 +490,7 @@ export class PromoVideoService {
     if (!project) {
       throw new Error('Project not found.')
     }
-    const fallback = buildFallbackCopy(
-      project.name,
-      request.templateId,
-      request.topic
-    )
-    const auth = this.deps.getDirectApiAuth?.()
-    if (!auth) {
-      return fallback
-    }
-
-    try {
-      const prompt = [
-        'Return strict JSON only with keys: hook, subtitle, caption, hashtags (array of 4-6 strings starting with #).',
-        `Game: ${project.name}`,
-        `Template: ${request.templateId}`,
-        `Topic: ${request.topic}`,
-        ...(request.userNote ? [`Notes: ${request.userNote}`] : []),
-        'Keep hook under 55 chars and subtitle under 65 chars.'
-      ].join('\n')
-
-      const endpoint =
-        auth.provider === 'anthropic'
-          ? 'https://api.anthropic.com/v1/messages'
-          : `${(auth.baseUrl || 'https://api.openai.com/v1').replace(/\/+$/, '')}/chat/completions`
-
-      const response =
-        auth.provider === 'anthropic'
-          ? await this.fetchFn(endpoint, {
-              method: 'POST',
-              headers: {
-                'Content-Type': 'application/json',
-                'x-api-key': auth.apiKey,
-                'anthropic-version': '2023-06-01'
-              },
-              body: JSON.stringify({
-                model: auth.customModel || 'claude-3-5-sonnet-latest',
-                max_tokens: 300,
-                messages: [{ role: 'user', content: prompt }]
-              }),
-              signal: AbortSignal.timeout(15_000)
-            })
-          : await this.fetchFn(endpoint, {
-              method: 'POST',
-              headers: {
-                'Content-Type': 'application/json',
-                Authorization: `Bearer ${auth.apiKey}`
-              },
-              body: JSON.stringify({
-                model: auth.customModel || 'gpt-4o-mini',
-                messages: [{ role: 'user', content: prompt }]
-              }),
-              signal: AbortSignal.timeout(15_000)
-            })
-
-      if (!response.ok) return fallback
-      const json = (await response.json()) as Record<string, unknown>
-      const rawText =
-        auth.provider === 'anthropic'
-          ? String(
-              (
-                (json.content as Array<{ text?: string }> | undefined)?.[0]
-                  ?.text ?? ''
-              )
-            )
-          : String(
-              (
-                (
-                  json.choices as
-                    | Array<{ message?: { content?: string } }>
-                    | undefined
-                )?.[0]?.message?.content ?? ''
-              )
-            )
-      const cleaned = rawText
-        .replace(/^```(?:json)?\s*/i, '')
-        .replace(/\s*```$/i, '')
-        .trim()
-      const parsed = JSON.parse(cleaned) as Partial<PromoCopyDraft>
-      if (typeof parsed.hook === 'string' && parsed.hook.trim()) {
-        return {
-          hook: parsed.hook.trim().slice(0, 80),
-          subtitle:
-            typeof parsed.subtitle === 'string'
-              ? parsed.subtitle.trim().slice(0, 90)
-              : fallback.subtitle,
-          caption:
-            typeof parsed.caption === 'string' && parsed.caption.trim()
-              ? parsed.caption.trim().slice(0, 500)
-              : fallback.caption,
-          hashtags: Array.isArray(parsed.hashtags)
-            ? parsed.hashtags
-                .filter((tag): tag is string => typeof tag === 'string' && tag.trim().length > 0)
-                .map((tag) => (tag.startsWith('#') ? tag.trim() : `#${tag.trim()}`))
-                .slice(0, 8)
-            : fallback.hashtags,
-          source: 'ai'
-        }
-      }
-      return fallback
-    } catch {
-      return fallback
-    }
+    return buildFallbackCopy(project.name, request.templateId, request.topic)
   }
 
   async renderPromo(

@@ -19,6 +19,7 @@ import {
   type SetupToolCheck,
   type StudioVfsGrantsStatus
 } from '@shared/contracts'
+import { AgentBrandIcon } from './AgentBrandIcon'
 import { Icon } from './Icon'
 import { StatusPill, type Tone } from './StatusPill'
 import { agentStatusLabel, agentStatusTone } from '../lib/format'
@@ -1614,6 +1615,11 @@ export function SetupPipeline({
                           />
                           <div className="setup-check-row__body">
                             <div className="setup-check-row__title">
+                              <AgentBrandIcon
+                                agentId={candidate.id}
+                                name={candidate.name}
+                                size={18}
+                              />
                               <strong>{candidate.name}</strong>
                               <StatusPill tone={agentStatusTone(candidate.status)} dot>
                                 {agentStatusLabel(candidate.status)}
@@ -1662,9 +1668,8 @@ export function SetupPipeline({
                     <Icon name="sparkles" size={16} />
                     <span>
                       No CLI agent installed yet? Open <strong>Agent &amp; Settings</strong> after
-                      setup to use the <strong>Built-in API Agent</strong> (just paste an API key)
-                      or install popular agents (omp, OpenCode, Claude Code ACP, Codex ACP, Pi ACP,
-                      Grok, Gemini CLI) in 1 click.
+                      setup to install popular ACP agents (Antigravity, omp, Claude Code ACP,
+                      Codex ACP, Grok) in 1 click.
                     </span>
                   </div>
 

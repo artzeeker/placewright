@@ -152,6 +152,28 @@ test('initializes, stages, commits, inspects history graph, and manages branches
     expect(baseBranch.length).toBeGreaterThan(0)
     await expect(page.getByTestId('git-file-unstaged-README.md')).toBeVisible()
     await expect(page.getByTestId('git-file-unstaged-src/init.luau')).toBeVisible()
+    // Git Changes defaults to a flat list; the toolbar toggles tree view.
+    const gitViewToggle = page.getByTestId('git-view-toggle')
+    await expect(gitViewToggle).toHaveAttribute('title', 'View as tree')
+    await expect(page.getByTestId('git-tree-folder-unstaged-src')).toHaveCount(0)
+    await gitViewToggle.click()
+    await expect(gitViewToggle).toHaveAttribute('title', 'View as list')
+    // Orca-style tree folders and Material file icons inside Git Changes.
+    const unstagedSrcFolder = page.getByTestId('git-tree-folder-unstaged-src')
+    await expect(unstagedSrcFolder).toBeVisible()
+    await expect(
+      page.getByTestId('git-file-unstaged-src/init.luau').locator('[data-file-icon="luau"]')
+    ).toBeVisible()
+    // Ensure unhovered tree filenames are not prematurely clipped by reserved action width.
+    const initNameClipped = await page
+      .getByTestId('git-file-unstaged-src/init.luau')
+      .locator('.git-file__name')
+      .evaluate((el) => el.scrollWidth > el.clientWidth)
+    expect(initNameClipped).toBe(false)
+    await unstagedSrcFolder.click()
+    await expect(page.getByTestId('git-file-unstaged-src/init.luau')).toHaveCount(0)
+    await unstagedSrcFolder.click()
+    await expect(page.getByTestId('git-file-unstaged-src/init.luau')).toBeVisible()
 
     // Collapse and expand Changes and Staged sections, and verify Changes precedes Staged.
     const changesGroup = page.getByTestId('git-group-changes')
@@ -180,39 +202,103 @@ test('initializes, stages, commits, inspects history graph, and manages branches
     }))
     expect(tabOverflow.scrollWidth).toBeLessThanOrEqual(tabOverflow.clientWidth)
 
+    // Changes defaults to expanded, Staged defaults to collapsed.
+    await expect(page.getByTestId('git-toggle-changes')).toHaveAttribute('aria-expanded', 'true')
+    await expect(page.getByTestId('git-toggle-staged')).toHaveAttribute('aria-expanded', 'false')
     await page.getByTestId('git-toggle-changes').click()
     await expect(page.getByTestId('git-file-unstaged-README.md')).toHaveCount(0)
     await page.getByTestId('git-toggle-changes').click()
     await expect(page.getByTestId('git-file-unstaged-README.md')).toBeVisible()
 
     await page.getByTestId('git-toggle-staged').click()
-    await expect(page.getByTestId('git-toggle-staged')).toHaveAttribute('aria-expanded', 'false')
-    await page.getByTestId('git-toggle-staged').click()
     await expect(page.getByTestId('git-toggle-staged')).toHaveAttribute('aria-expanded', 'true')
+    await page.getByTestId('git-toggle-staged').click()
+    await expect(page.getByTestId('git-toggle-staged')).toHaveAttribute('aria-expanded', 'false')
 
-    // Previewing a file diff opens inside the center pane by clicking the row directly.
+    // Previewing a file diff opens Quick Diff modal in Unified mode by default.
     const readmeRow = page.getByTestId('git-file-unstaged-README.md')
     await expect(readmeRow.getByRole('button', { name: 'Diff', exact: true })).toHaveCount(0)
     await readmeRow.locator('.git-file__path').click()
-    await expect(page.getByTestId('git-diff-preview')).toBeVisible({ timeout: 15_000 })
-    await expect(page.getByTestId('git-diff-preview')).toContainText('README.md')
+    const quickDiff = page.getByTestId('quick-diff-modal')
+    await expect(quickDiff).toBeVisible({ timeout: 15_000 })
+    await expect(quickDiff.getByTestId('git-diff-preview')).toContainText('README.md')
+    await expect(quickDiff.getByTestId('diff-mode-unified')).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    )
+    // Switch between Side-by-Side and Unified, and test Stage / Unstage inside Quick Diff.
+    await quickDiff.getByTestId('diff-mode-split').click()
+    await expect(quickDiff.getByTestId('diff-mode-split')).toHaveAttribute('aria-pressed', 'true')
+    await quickDiff.getByTestId('diff-mode-unified').click()
+    await expect(quickDiff.getByTestId('diff-mode-unified')).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    )
+    const stageToggle = quickDiff.getByTestId('quick-diff-stage-toggle')
+    await expect(stageToggle).toHaveText('Stage')
+    await stageToggle.click()
+    await expect(stageToggle).toHaveText('Unstage', { timeout: 10_000 })
+    await stageToggle.click()
+    await expect(stageToggle).toHaveText('Stage', { timeout: 10_000 })
 
-    // Ctrl+W closes the active Git diff preview.
-    await page.keyboard.press('Control+w')
-    await expect(page.getByTestId('git-diff-preview')).toHaveCount(0)
+    // Compact Git Changes header removes the redundant Quick Diff icon button.
+    await expect(page.getByTestId('git-open-diff-modal')).toHaveCount(0)
 
-    // Opening a changed file in Editor from Git switches center pane to Editor.
-    await page.getByRole('button', { name: 'Open in Code: README.md' }).click()
-    await expect(page.locator('.editor-filebar')).toContainText('README.md')
+    // Clicking Edit inside Quick Diff swaps smoothly to Quick Editor using the exact same backdrop element.
+    const backdropHandle = await page.getByTestId('workspace-overlay-backdrop').elementHandle()
+    expect(backdropHandle).not.toBeNull()
+    await quickDiff.getByRole('button', { name: 'Edit', exact: true }).click()
+    const editorModal = page.getByTestId('quick-editor-modal')
+    await expect(editorModal).toBeVisible()
+    await expect(editorModal.locator('.editor-filebar')).toContainText('README.md')
+    const sameBackdrop = await page.getByTestId('workspace-overlay-backdrop').evaluate(
+      (el, prev) => el === prev,
+      backdropHandle
+    )
+    expect(sameBackdrop).toBe(true)
+    await backdropHandle?.dispose()
+    await page.keyboard.press('Escape')
+    await expect(editorModal).toHaveCount(0)
     await expect(page.getByTestId('git-toolbar')).toBeVisible({ timeout: 20_000 })
 
-    // Stage all and create the first commit; verify toast floats with 0px toolbar shift and auto-dismisses.
+    // Re-open Quick Editor directly from Git hover overlay icon.
+    await readmeRow.hover()
+    await readmeRow.getByRole('button', { name: 'Open in Code: README.md' }).click()
+    await expect(editorModal).toBeVisible()
+    await expect(editorModal.locator('.editor-filebar')).toContainText('README.md')
+    await page.keyboard.press('Escape')
+    await expect(editorModal).toHaveCount(0)
+    await expect(page.getByTestId('git-toolbar')).toBeVisible({ timeout: 20_000 })
+
+    // Explorer inherits Git status colors and badges for untracked/modified files and folders.
+    await page.getByTestId('right-tab-explorer').click()
+    const explorerTree = page.getByLabel('Project files').getByRole('tree', { name: 'Files' })
+    await expect(explorerTree.locator('.file-row[title="README.md"]')).toHaveClass(/file-row--git-untracked/)
+    await expect(explorerTree.locator('.file-row[title="src"]')).toHaveClass(/file-row--git-untracked/)
+    await expect(explorerTree.locator('.file-row[title="src"] [data-git-status="untracked"]')).toHaveText('U')
+    await page.getByTestId('right-tab-git').click()
+    await expect(page.getByTestId('git-toolbar')).toBeVisible()
+
+    // Stage all and verify Staged also renders as a collapsible tree with src folder.
+    await expect(page.getByTestId('git-view-toggle')).toHaveAttribute('title', 'View as tree')
+    await page.getByTestId('git-view-toggle').click()
+    await expect(page.getByTestId('git-view-toggle')).toHaveAttribute('title', 'View as list')
     const toolbarBeforeCommit = await page.getByTestId('git-toolbar').boundingBox()
     expect(toolbarBeforeCommit).not.toBeNull()
     await page.getByRole('button', { name: 'Stage all', exact: true }).click()
+    await expect(page.getByTestId('git-toggle-changes')).toHaveAttribute('aria-expanded', 'true')
+    const stagedToggle = page.getByTestId('git-toggle-staged')
+    await expect(stagedToggle).toHaveAttribute('aria-expanded', 'false')
+    await stagedToggle.click()
     await expect(page.getByTestId('git-file-staged-README.md')).toBeVisible({
       timeout: 15_000
     })
+    const stagedSrcFolder = page.getByTestId('git-tree-folder-staged-src')
+    await expect(stagedSrcFolder).toBeVisible()
+    await stagedSrcFolder.click()
+    await expect(page.getByTestId('git-file-staged-src/init.luau')).toHaveCount(0)
+    await stagedSrcFolder.click()
+    await expect(page.getByTestId('git-file-staged-src/init.luau')).toBeVisible()
     await page.getByLabel('Commit', { exact: true }).fill('Initial commit')
     await page.getByRole('button', { name: 'Commit staged changes' }).click()
     await expect(page.getByText('Working tree clean')).toBeVisible({ timeout: 20_000 })
@@ -229,18 +315,36 @@ test('initializes, stages, commits, inspects history graph, and manages branches
       'Initial commit'
     )
 
-    // History shows the commit graph and clicking opens patch details in center pane.
+    // History shows the commit graph and clicking opens patch details in Quick Diff modal.
     await page.getByRole('tab', { name: 'History' }).click()
     const commitRows = page.getByTestId('commit-row')
     await expect(commitRows.first()).toContainText('Initial commit', { timeout: 15_000 })
     await commitRows.first().click()
-    await expect(page.getByTestId('commit-detail')).toContainText('Initial commit')
-    await expect(page.getByTestId('commit-patch')).toContainText('README.md')
+    await expect(quickDiff).toBeVisible()
+    await expect(quickDiff.getByTestId('commit-detail')).toContainText('Initial commit')
+    await expect(quickDiff.getByTestId('commit-patch')).toContainText('README.md')
     await expect(page.locator('.commit-graph').first()).toBeVisible()
 
-    // Ctrl+W closes the open commit detail patch.
+    // Ctrl+W closes the open commit detail modal.
     await page.keyboard.press('Control+w')
-    await expect(page.getByTestId('commit-patch')).toHaveCount(0)
+    await expect(quickDiff).toHaveCount(0)
+
+    // Orca-style Graph view with branch filter, graph lanes, and commit detail panel.
+    await page.getByRole('tab', { name: 'Graph' }).click()
+    const graphModal = page.getByTestId('git-graph-modal')
+    await expect(graphModal).toBeVisible()
+    await expect(graphModal.getByTestId('git-graph-branch-filter')).toHaveValue('all')
+    const graphRows = graphModal.getByTestId('graph-commit-row')
+    await expect(graphRows.first()).toContainText('Initial commit')
+    await expect(graphRows.first().locator('.commit-graph')).toBeVisible()
+    await graphRows.first().click()
+    await expect(graphModal.getByTestId('git-graph-detail')).toContainText('Initial commit')
+    await expect(graphModal.getByTestId('git-graph-detail')).toContainText('README.md')
+    await graphModal.getByTestId('graph-open-diff').click()
+    await expect(quickDiff).toBeVisible()
+    await expect(quickDiff.getByTestId('commit-detail')).toContainText('Initial commit')
+    await page.keyboard.press('Escape')
+    await expect(quickDiff).toHaveCount(0)
 
     // Create and switch to a feature branch, then commit on it.
     await page.getByRole('tab', { name: 'Branches' }).click()
@@ -258,9 +362,9 @@ test('initializes, stages, commits, inspects history graph, and manages branches
       timeout: 15_000
     })
     await page.getByLabel('Commit', { exact: true }).fill('Feature work')
-    await page.getByTestId('git-file-unstaged-feature.txt').getByRole('button', {
-      name: 'Stage feature.txt'
-    }).click()
+    const featureRow = page.getByTestId('git-file-unstaged-feature.txt')
+    await featureRow.hover()
+    await featureRow.getByRole('button', { name: 'Stage feature.txt' }).click()
     await expect(page.getByTestId('git-file-staged-feature.txt')).toBeVisible({
       timeout: 15_000
     })
@@ -316,8 +420,43 @@ test('initializes, stages, commits, inspects history graph, and manages branches
     await expect(initialRow).toContainText(baseBranch)
     await expect(commitRows.filter({ hasText: 'Feature work' })).toContainText('feature/demo')
     await initialRow.click()
-    await expect(page.getByTestId('commit-detail')).toContainText('Initial commit')
-    await expect(page.getByTestId('commit-patch')).toContainText('README.md')
+    await expect(quickDiff).toBeVisible()
+    await expect(quickDiff.getByTestId('commit-detail')).toContainText('Initial commit')
+    await expect(quickDiff.getByTestId('commit-patch')).toContainText('README.md')
+    await page.keyboard.press('Escape')
+    await expect(quickDiff).toHaveCount(0)
+
+    // Untracked image files open in the built-in media player instead of Diff.
+    writeFileSync(
+      path.join(fixture.projectDir, 'diff-preview.png'),
+      Buffer.from(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+        'base64'
+      )
+    )
+    await page.getByRole('tab', { name: 'Changes' }).click()
+    await page.getByRole('button', { name: 'Refresh Git' }).click()
+    const pngRow = page.getByTestId('git-file-unstaged-diff-preview.png')
+    await expect(pngRow).toBeVisible({ timeout: 15_000 })
+    await pngRow.locator('.git-file__path').click()
+    const mediaPreview = page.getByTestId('media-preview-modal')
+    await expect(mediaPreview).toBeVisible({ timeout: 15_000 })
+    await expect(mediaPreview.getByTestId('media-preview-stage').locator('img')).toBeVisible()
+    await expect(mediaPreview).not.toContainText('preview unavailable')
+    await page.keyboard.press('Escape')
+    await expect(mediaPreview).toHaveCount(0)
+
+    // The same media player opens from file clicks in the Explorer tree.
+    await page.getByTestId('right-tab-explorer').click()
+    const explorerMediaRow = page
+      .getByLabel('Project files')
+      .getByRole('tree', { name: 'Files' })
+      .locator('.file-row[title="diff-preview.png"]')
+    await expect(explorerMediaRow).toBeVisible()
+    await explorerMediaRow.click()
+    await expect(mediaPreview).toBeVisible({ timeout: 15_000 })
+    await page.getByTestId('media-preview-close').click()
+    await expect(mediaPreview).toHaveCount(0)
 
     // Initializing Git in the Git pane updates the Starter card badge.
     await page.getByTestId('project-switcher').click()
@@ -456,6 +595,9 @@ test('surfaces merge conflicts and completes the merge after resolving and stagi
 
     writeFileSync(path.join(fixture.projectDir, 'shared.txt'), 'resolved version\n')
     await conflictRow.getByRole('button', { name: 'Mark resolved shared.txt' }).click()
+    const conflictStagedToggle = page.getByTestId('git-toggle-staged')
+    await expect(conflictStagedToggle).toHaveAttribute('aria-expanded', 'false')
+    await conflictStagedToggle.click()
     await expect(page.getByTestId('git-file-staged-shared.txt')).toBeVisible({
       timeout: 15_000
     })

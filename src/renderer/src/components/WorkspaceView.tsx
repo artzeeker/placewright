@@ -9,19 +9,32 @@ import type {
 import { useChatWorkspace } from '../hooks/useChatWorkspace'
 import { useCodeWorkspace } from '../hooks/useCodeWorkspace'
 import { useGitWorkspace } from '../hooks/useGitWorkspace'
+import { AuditPanel } from './AuditPanel'
 import { ChatSessionsPane } from './ChatSessionsPane'
 import { CodeExplorerPane } from './CodeExplorerPane'
-import { AuditPanel } from './AuditPanel'
 import { GitRightPane } from './GitRightPane'
+import { GitGraphModal } from './GitGraphModal'
 import { Icon } from './Icon'
 import { KitsDialog } from './KitsDialog'
+import { MediaPreviewModal } from './MediaPreviewModal'
+import { QuickDiffModal, type DiffSource } from './QuickDiffModal'
+import { QuickEditorModal } from './QuickEditorModal'
 import {
-  WorkspaceCenterPane,
-  type CenterMode,
-  type DiffSource
-} from './WorkspaceCenterPane'
+  persistDiffViewMode,
+  readStoredDiffViewMode,
+  type DiffViewMode
+} from './SideBySideDiff'
+import { WorkspaceCenterPane } from './WorkspaceCenterPane'
+import { classifyMediaPath } from '../lib/chatRichContent'
 
 export type RightPaneTab = 'explorer' | 'git' | 'audit'
+
+type ActiveOverlay =
+  | { kind: 'diff'; source: DiffSource }
+  | { kind: 'editor' }
+  | { kind: 'media'; path: string }
+  | { kind: 'graph' }
+  | null
 
 const LEFT_WIDTH_KEY = 'roblue:ws-sessions-w'
 const RIGHT_WIDTH_KEY = 'roblue:ws-right-w'
@@ -34,8 +47,6 @@ const LEFT_MAX = 380
 const RIGHT_DEFAULT = 300
 const RIGHT_MIN = 240
 const RIGHT_MAX = 500
-
-const centerModeByProject = new Map<string, CenterMode>()
 
 function readStoredNumber(key: string, fallback: number, min: number, max: number): number {
   try {
@@ -75,7 +86,6 @@ export interface WorkspaceViewProps {
   defaultModelByAgent?: Record<string, string>
   defaultEffortByAgent?: Record<string, string>
   mcpServers?: McpServerView[]
-  pendingChangesCount: number
   editorFontSize: number
   autoStartChatProjectId: string | null
   initialChatDraft: string | null
@@ -86,12 +96,13 @@ export interface WorkspaceViewProps {
   openEditorSignal?: number
   openDiffSignal?: number
   openGitSignal?: number
+  openContextSignal?: number
+  onContextOpenChange?: (open: boolean) => void
   onSelectAgent: (agentId: AgentId) => void
   onSetChatFeatureAgent?: (config: FeatureAgentConfig) => void
   onSetGitFeatureAgent?: (config: FeatureAgentConfig) => void
   onGoStarter: () => void
   onGoSettings: () => void
-  onOpenMcp?: () => void
   onDirtyChange?: (dirty: boolean) => void
   onAutoStartConsumed: () => void
   onInitialChatDraftConsumed: () => void
@@ -110,7 +121,6 @@ export function WorkspaceView({
   defaultModelByAgent,
   defaultEffortByAgent,
   mcpServers = [],
-  pendingChangesCount,
   editorFontSize,
   autoStartChatProjectId,
   initialChatDraft,
@@ -121,12 +131,13 @@ export function WorkspaceView({
   openEditorSignal = 0,
   openDiffSignal = 0,
   openGitSignal = 0,
+  openContextSignal = 0,
+  onContextOpenChange,
   onSelectAgent,
   onSetChatFeatureAgent,
   onSetGitFeatureAgent,
   onGoStarter,
   onGoSettings,
-  onOpenMcp,
   onDirtyChange,
   onAutoStartConsumed,
   onInitialChatDraftConsumed,
@@ -135,14 +146,18 @@ export function WorkspaceView({
   onGitSummaryChange
 }: WorkspaceViewProps): React.JSX.Element {
   const projectId = project?.id ?? ''
-  const [centerMode, setCenterMode] = useState<CenterMode>(() =>
-    projectId ? (centerModeByProject.get(projectId) ?? 'chat') : 'chat'
-  )
-  const [diffSource, setDiffSource] = useState<DiffSource>('review')
+  const [activeOverlay, setActiveOverlay] = useState<ActiveOverlay>(null)
+  const [diffViewMode, setDiffViewMode] = useState<DiffViewMode>(() => readStoredDiffViewMode())
   const [rightTab, setRightTab] = useState<RightPaneTab>('explorer')
   const [auditScopePaths, setAuditScopePaths] = useState<string[] | null>(null)
   const [kitsOpen, setKitsOpen] = useState(false)
   const [reviewCloseSignal, setReviewCloseSignal] = useState(0)
+  const [reviewFocusTarget, setReviewFocusTarget] = useState<{
+    sessionId: string
+    partId: string
+    path: string
+    nonce: number
+  } | null>(null)
   const [leftWidth, setLeftWidth] = useState(() =>
     readStoredNumber(LEFT_WIDTH_KEY, LEFT_DEFAULT, LEFT_MIN, LEFT_MAX)
   )
@@ -160,29 +175,35 @@ export function WorkspaceView({
   const lastOpenEditorRef = useRef(openEditorSignal)
   const lastOpenDiffRef = useRef(openDiffSignal)
   const lastOpenGitRef = useRef(openGitSignal)
+  const lastOpenContextRef = useRef(openContextSignal)
   const refreshGitRef = useRef<() => void>(() => undefined)
-
-  const changeCenterMode = useCallback(
-    (next: CenterMode) => {
-      setCenterMode(next)
-      if (projectId) {
-        centerModeByProject.set(projectId, next)
-      }
-    },
-    [projectId]
-  )
+  const pruneCleanTabsRef = useRef<() => void>(() => undefined)
+  const activeOverlayRef = useRef<ActiveOverlay>(activeOverlay)
+  activeOverlayRef.current = activeOverlay
 
   useEffect(() => {
-    if (!projectId) {
-      setCenterMode('chat')
-      return
-    }
-    setCenterMode(centerModeByProject.get(projectId) ?? 'chat')
+    setActiveOverlay(null)
   }, [projectId])
 
+  const changeDiffViewMode = useCallback((mode: DiffViewMode) => {
+    setDiffViewMode(mode)
+    persistDiffViewMode(mode)
+  }, [])
+
+  const closeOverlay = useCallback(() => {
+    if (activeOverlayRef.current?.kind === 'editor') {
+      pruneCleanTabsRef.current()
+    }
+    setActiveOverlay(null)
+  }, [])
+
   const handleFileOpened = useCallback(() => {
-    changeCenterMode('editor')
-  }, [changeCenterMode])
+    setActiveOverlay({ kind: 'editor' })
+  }, [])
+
+  const handleLastTabClosed = useCallback(() => {
+    setActiveOverlay((current) => (current?.kind === 'editor' ? null : current))
+  }, [])
 
   const handleFilesMutated = useCallback(() => {
     refreshGitRef.current()
@@ -194,28 +215,37 @@ export function WorkspaceView({
     setRightTab('explorer')
   }, [])
 
-  const handleDiffOpened = useCallback(
-    (kind: 'working' | 'commit') => {
-      changeCenterMode('diff')
-      setDiffSource(kind === 'commit' ? 'commit' : 'git')
-    },
-    [changeCenterMode]
-  )
+  const handleDiffOpened = useCallback((kind: 'working' | 'commit') => {
+    if (activeOverlayRef.current?.kind === 'editor') {
+      pruneCleanTabsRef.current()
+    }
+    setActiveOverlay({ kind: 'diff', source: kind === 'commit' ? 'commit' : 'git' })
+  }, [])
 
   const handleActivateChat = useCallback(() => {
-    changeCenterMode('chat')
-  }, [changeCenterMode])
+    closeOverlay()
+  }, [closeOverlay])
+
+  const handleOpenMedia = useCallback((filePath: string) => {
+    if (activeOverlayRef.current?.kind === 'editor') {
+      pruneCleanTabsRef.current()
+    }
+    setActiveOverlay({ kind: 'media', path: filePath })
+  }, [])
 
   const code = useCodeWorkspace({
     project,
-    editorActive: centerMode === 'editor',
+    editorActive: activeOverlay?.kind === 'editor',
     onDirtyChange,
     initialFilePath: initialCodeFile,
     onInitialFilePathHandled: onInitialCodeFileHandled,
     onFileOpened: handleFileOpened,
+    onMediaFileOpened: handleOpenMedia,
     onFilesMutated: handleFilesMutated,
-    onSearchShortcut: handleSearchShortcut
+    onSearchShortcut: handleSearchShortcut,
+    onLastTabClosed: handleLastTabClosed
   })
+  pruneCleanTabsRef.current = code.pruneCleanTabs
 
   const git = useGitWorkspace({
     project,
@@ -249,16 +279,15 @@ export function WorkspaceView({
     onInitialDraftConsumed: onInitialChatDraftConsumed
   })
 
-  // Unified Ctrl+W across all Workspace center tabs (Chat, Editor, Diff).
+  // Unified Ctrl+W across Quick Editor, Quick Diff, and active Chat.
   const ctrlWStateRef = useRef({
     projectId,
-    centerMode,
-    diffSource,
+    activeOverlay,
     chat,
     code,
     git
   })
-  ctrlWStateRef.current = { projectId, centerMode, diffSource, chat, code, git }
+  ctrlWStateRef.current = { projectId, activeOverlay, chat, code, git }
 
   useEffect(() => {
     const onKeyDownCapture = (event: KeyboardEvent): void => {
@@ -270,35 +299,50 @@ export function WorkspaceView({
       if (!current.projectId) {
         return
       }
+      if (
+        document.querySelector('[role="alertdialog"]') ||
+        document.querySelector('[data-testid="quick-open-dialog"]')
+      ) {
+        return
+      }
       event.preventDefault()
       event.stopPropagation()
-      if (document.querySelector('[role="alertdialog"]')) {
-        return
-      }
-      if (current.centerMode === 'chat') {
-        if (current.chat.selectedSessionId || current.chat.draftNewChat) {
-          current.chat.handleCloseActiveChat()
-        }
-        return
-      }
-      if (current.centerMode === 'editor') {
+
+      if (current.activeOverlay?.kind === 'editor') {
         if (current.code.activePath) {
           void current.code.handleCloseTab(current.code.activePath)
+        } else {
+          setActiveOverlay(null)
         }
         return
       }
-      if (current.centerMode === 'diff') {
-        if (current.diffSource === 'git') {
-          if (current.git.diffTarget) {
-            current.git.handleClearDiff()
-          }
-        } else if (current.diffSource === 'commit') {
-          if (current.git.selectedCommitHash) {
-            current.git.handleClearCommitDetail()
-          }
-        } else {
+
+      if (current.activeOverlay?.kind === 'diff') {
+        if (document.querySelector('.review-qa-lightbox')) {
           setReviewCloseSignal((n) => n + 1)
+          return
         }
+        if (current.activeOverlay.source === 'git') {
+          current.git.handleClearDiff()
+        } else if (current.activeOverlay.source === 'commit') {
+          current.git.handleClearCommitDetail()
+        }
+        setActiveOverlay(null)
+        return
+      }
+
+      if (current.activeOverlay?.kind === 'media') {
+        setActiveOverlay(null)
+        return
+      }
+
+      if (current.activeOverlay?.kind === 'graph') {
+        setActiveOverlay(null)
+        return
+      }
+
+      if (current.chat.selectedSessionId || current.chat.draftNewChat) {
+        current.chat.handleCloseActiveChat()
       }
     }
     window.addEventListener('keydown', onKeyDownCapture, true)
@@ -348,24 +392,29 @@ export function WorkspaceView({
   useEffect(() => {
     if (openChatSignal !== lastOpenChatRef.current) {
       lastOpenChatRef.current = openChatSignal
-      changeCenterMode('chat')
+      handleActivateChat()
     }
-  }, [openChatSignal, changeCenterMode])
+  }, [openChatSignal, handleActivateChat])
 
   useEffect(() => {
     if (openEditorSignal !== lastOpenEditorRef.current) {
       lastOpenEditorRef.current = openEditorSignal
-      changeCenterMode('editor')
+      setActiveOverlay({ kind: 'editor' })
     }
-  }, [openEditorSignal, changeCenterMode])
+  }, [openEditorSignal])
 
   useEffect(() => {
     if (openDiffSignal !== lastOpenDiffRef.current) {
       lastOpenDiffRef.current = openDiffSignal
-      changeCenterMode('diff')
-      setDiffSource('review')
+      if (activeOverlayRef.current?.kind === 'editor') {
+        pruneCleanTabsRef.current()
+      }
+      setActiveOverlay({
+        kind: 'diff',
+        source: 'git'
+      })
     }
-  }, [openDiffSignal, changeCenterMode])
+  }, [openDiffSignal])
 
   useEffect(() => {
     if (openGitSignal !== lastOpenGitRef.current) {
@@ -377,10 +426,65 @@ export function WorkspaceView({
   }, [openGitSignal])
 
   useEffect(() => {
-    if (initialChatDraft) {
-      changeCenterMode('chat')
+    onContextOpenChange?.(chat.activeToolModal !== null)
+  }, [chat.activeToolModal, onContextOpenChange])
+
+  useEffect(() => {
+    if (openContextSignal !== lastOpenContextRef.current) {
+      lastOpenContextRef.current = openContextSignal
+      if (chat.activeToolModal !== null) {
+        chat.closeToolModal()
+      } else {
+        if (activeOverlayRef.current?.kind === 'editor') {
+          pruneCleanTabsRef.current()
+        }
+        setActiveOverlay(null)
+        chat.openToolModal('playbook')
+      }
     }
-  }, [initialChatDraft, changeCenterMode])
+  }, [openContextSignal, chat])
+
+  const handleOpenDiffModal = useCallback(() => {
+    if (activeOverlayRef.current?.kind === 'editor') {
+      pruneCleanTabsRef.current()
+    }
+    setActiveOverlay({
+      kind: 'diff',
+      source: 'git'
+    })
+  }, [])
+
+  const handleOpenEditorModal = useCallback(() => {
+    setActiveOverlay({ kind: 'editor' })
+  }, [])
+
+  const handleOpenGraph = useCallback(() => {
+    if (activeOverlayRef.current?.kind === 'editor') {
+      pruneCleanTabsRef.current()
+    }
+    setActiveOverlay({ kind: 'graph' })
+  }, [])
+
+  const handleOpenChangeDiff = useCallback(
+    (sessionId: string, partId: string, filePath: string) => {
+      if (classifyMediaPath(filePath)) {
+        handleOpenMedia(filePath)
+        return
+      }
+      if (activeOverlayRef.current?.kind === 'editor') {
+        pruneCleanTabsRef.current()
+      }
+      setReviewFocusTarget({ sessionId, partId, path: filePath, nonce: Date.now() })
+      setActiveOverlay({ kind: 'diff', source: 'review' })
+    },
+    [handleOpenMedia]
+  )
+
+  useEffect(() => {
+    if (initialChatDraft) {
+      handleActivateChat()
+    }
+  }, [initialChatDraft, handleActivateChat])
 
   useEffect(() => {
     return () => {
@@ -389,38 +493,41 @@ export function WorkspaceView({
     }
   }, [])
 
-  const startResize = useCallback((side: 'left' | 'right', event: React.MouseEvent) => {
-    event.preventDefault()
-    dragCleanupRef.current?.()
-    const startX = event.clientX
-    const startLeft = leftWidth
-    const startRight = rightWidth
-    document.body.classList.add('is-resizing-panes')
+  const startResize = useCallback(
+    (side: 'left' | 'right', event: React.MouseEvent) => {
+      event.preventDefault()
+      dragCleanupRef.current?.()
+      const startX = event.clientX
+      const startLeft = leftWidth
+      const startRight = rightWidth
+      document.body.classList.add('is-resizing-panes')
 
-    const onMove = (moveEvent: MouseEvent): void => {
-      const delta = moveEvent.clientX - startX
-      if (side === 'left') {
-        const next = Math.min(Math.max(startLeft + delta, LEFT_MIN), LEFT_MAX)
-        setLeftWidth(next)
-        persist(LEFT_WIDTH_KEY, String(Math.round(next)))
-      } else {
-        const next = Math.min(Math.max(startRight - delta, RIGHT_MIN), RIGHT_MAX)
-        setRightWidth(next)
-        persist(RIGHT_WIDTH_KEY, String(Math.round(next)))
+      const onMove = (moveEvent: MouseEvent): void => {
+        const delta = moveEvent.clientX - startX
+        if (side === 'left') {
+          const next = Math.min(Math.max(startLeft + delta, LEFT_MIN), LEFT_MAX)
+          setLeftWidth(next)
+          persist(LEFT_WIDTH_KEY, String(Math.round(next)))
+        } else {
+          const next = Math.min(Math.max(startRight - delta, RIGHT_MIN), RIGHT_MAX)
+          setRightWidth(next)
+          persist(RIGHT_WIDTH_KEY, String(Math.round(next)))
+        }
       }
-    }
 
-    const onUp = (): void => {
-      document.body.classList.remove('is-resizing-panes')
-      window.removeEventListener('mousemove', onMove)
-      window.removeEventListener('mouseup', onUp)
-      dragCleanupRef.current = null
-    }
+      const onUp = (): void => {
+        document.body.classList.remove('is-resizing-panes')
+        window.removeEventListener('mousemove', onMove)
+        window.removeEventListener('mouseup', onUp)
+        dragCleanupRef.current = null
+      }
 
-    dragCleanupRef.current = onUp
-    window.addEventListener('mousemove', onMove)
-    window.addEventListener('mouseup', onUp)
-  }, [leftWidth, rightWidth])
+      dragCleanupRef.current = onUp
+      window.addEventListener('mousemove', onMove)
+      window.addEventListener('mouseup', onUp)
+    },
+    [leftWidth, rightWidth]
+  )
 
   const handleReviewFilesChanged = useCallback(() => {
     void code.refreshCleanTabs()
@@ -428,12 +535,34 @@ export function WorkspaceView({
   }, [code, git])
 
   const handleOpenCodeFile = useCallback(
-    (relativePath: string) => {
-      changeCenterMode('editor')
-      void code.openFile(relativePath)
+    (relativePath: string, line?: number) => {
+      if (classifyMediaPath(relativePath)) {
+        handleOpenMedia(relativePath)
+        return
+      }
+      setActiveOverlay({ kind: 'editor' })
+      if (typeof line === 'number' && Number.isFinite(line) && line >= 1) {
+        code.openFileAtLocation(relativePath, line, 1)
+      } else {
+        void code.openFile(relativePath)
+      }
     },
-    [changeCenterMode, code]
+    [code, handleOpenMedia]
   )
+
+  const handleOpenActiveEditorDiff = useCallback(() => {
+    const activeFile = code.activePath
+    if (!activeFile) {
+      return
+    }
+    const matching = git.status?.files.find((entry) => entry.path === activeFile)
+    if (!matching) {
+      return
+    }
+    git.handleSelectDiff(matching.path, Boolean(matching.staged && !matching.unstaged))
+    pruneCleanTabsRef.current()
+    setActiveOverlay({ kind: 'diff', source: 'git' })
+  }, [code.activePath, git])
 
   if (!project) {
     return (
@@ -462,6 +591,9 @@ export function WorkspaceView({
   }
 
   const gitDirtyCount = git.status?.isRepo ? git.status.files.length : 0
+  const canOpenDiffForActiveFile = Boolean(
+    code.activePath && git.status?.files.some((entry) => entry.path === code.activePath)
+  )
 
   return (
     <div className="workspace-view" ref={containerRef} data-testid="workspace-view">
@@ -488,34 +620,21 @@ export function WorkspaceView({
         <WorkspaceCenterPane
           project={project}
           chat={chat}
-          code={code}
-          git={git}
           agent={agent}
           featureAgentConfig={featureAgentConfig}
-          centerMode={centerMode}
-          diffSource={diffSource}
-          reviewCloseSignal={reviewCloseSignal}
-          pendingChangesCount={pendingChangesCount}
+          isChatActive={activeOverlay === null}
           leftCollapsed={leftCollapsed}
           rightCollapsed={rightCollapsed}
-          editorFontSize={editorFontSize}
-          onChangeCenterMode={changeCenterMode}
-          onChangeDiffSource={setDiffSource}
           onExpandLeft={expandLeft}
           onExpandRight={expandRight}
-          onReviewFilesChanged={handleReviewFilesChanged}
-          onFocusChat={handleActivateChat}
           onSelectAgent={onSelectAgent}
           onSetChatFeatureAgent={onSetChatFeatureAgent}
           onGoStarter={onGoStarter}
           onGoSettings={onGoSettings}
-          onOpenMcp={onOpenMcp}
           onOpenCodeFile={handleOpenCodeFile}
-          onAuditPaths={(paths) => {
-            setAuditScopePaths(paths)
-            setRightTab('audit')
-            if (rightCollapsed) expandRight()
-          }}
+          onOpenChangeDiff={handleOpenChangeDiff}
+          onOpenDiffModal={handleOpenDiffModal}
+          onOpenEditorModal={handleOpenEditorModal}
         />
       </div>
 
@@ -578,7 +697,13 @@ export function WorkspaceView({
                 aria-label="Open Game Kits"
                 title="Drop-in Luau Game Kits"
                 data-testid="open-kits-btn"
-                onClick={() => setKitsOpen(true)}
+                onClick={() => {
+                  if (activeOverlayRef.current?.kind === 'editor') {
+                    pruneCleanTabsRef.current()
+                  }
+                  setActiveOverlay(null)
+                  setKitsOpen(true)
+                }}
               >
                 <Icon name="sparkles" size={13} />
               </button>
@@ -594,7 +719,11 @@ export function WorkspaceView({
             </div>
             <div className="workspace-pane__body">
               {rightTab === 'explorer' ? (
-                <CodeExplorerPane project={project} code={code} />
+                <CodeExplorerPane
+                  project={project}
+                  code={code}
+                  gitFiles={git.status?.isRepo ? git.status.files : undefined}
+                />
               ) : rightTab === 'audit' ? (
                 <AuditPanel
                   project={project}
@@ -602,7 +731,7 @@ export function WorkspaceView({
                   onClearScope={() => setAuditScopePaths(null)}
                   onOpenLocation={(filePath, line, column) => {
                     code.openFileAtLocation(filePath, line, column)
-                    changeCenterMode('editor')
+                    setActiveOverlay({ kind: 'editor' })
                   }}
                   onSendToChat={(prompt) => {
                     chat.handleInsertPrompt(prompt)
@@ -618,11 +747,79 @@ export function WorkspaceView({
                   featureAgentConfig={gitFeatureAgentConfig}
                   onSetFeatureAgent={onSetGitFeatureAgent}
                   onOpenCodeFile={handleOpenCodeFile}
+                  onOpenGraph={handleOpenGraph}
                 />
               )}
             </div>
           </aside>
         </>
+      ) : null}
+
+      {activeOverlay !== null ? (
+        <div
+          className="workspace-overlay-backdrop"
+          data-testid="workspace-overlay-backdrop"
+          onMouseDown={(event) => {
+            if (
+              event.target === event.currentTarget &&
+              !(activeOverlay.kind === 'editor' && code.saving) &&
+              !document.querySelector('[role="alertdialog"]') &&
+              !document.querySelector('[data-testid="quick-open-dialog"]') &&
+              !document.querySelector('.review-qa-lightbox')
+            ) {
+              closeOverlay()
+            }
+          }}
+        >
+          <div className="workspace-overlay-frame">
+            {activeOverlay.kind === 'diff' ? (
+              <QuickDiffModal
+                project={project}
+                git={git}
+                source={activeOverlay.source}
+                diffViewMode={diffViewMode}
+                reviewCloseSignal={reviewCloseSignal}
+                reviewFocusTarget={reviewFocusTarget}
+                onChangeSource={(nextSource) =>
+                  setActiveOverlay({ kind: 'diff', source: nextSource })
+                }
+                onChangeDiffViewMode={changeDiffViewMode}
+                onClose={closeOverlay}
+                onReviewFilesChanged={handleReviewFilesChanged}
+                onOpenInEditor={handleOpenCodeFile}
+                onOpenMediaFile={handleOpenMedia}
+                onAuditPaths={(paths) => {
+                  setAuditScopePaths(paths)
+                  setRightTab('audit')
+                  if (rightCollapsed) expandRight()
+                }}
+                onOpenRequestedChat={(sessionId, draftPrompt) => {
+                  chat.handleSelectSession(sessionId)
+                  if (draftPrompt) {
+                    chat.handleInsertPrompt(draftPrompt)
+                  }
+                  handleActivateChat()
+                }}
+              />
+            ) : activeOverlay.kind === 'editor' ? (
+              <QuickEditorModal
+                code={code}
+                editorFontSize={editorFontSize}
+                canOpenDiffForActiveFile={canOpenDiffForActiveFile}
+                onOpenActiveFileDiff={handleOpenActiveEditorDiff}
+                onClose={closeOverlay}
+              />
+            ) : activeOverlay.kind === 'media' ? (
+              <MediaPreviewModal
+                project={project}
+                path={activeOverlay.path}
+                onClose={closeOverlay}
+              />
+            ) : (
+              <GitGraphModal git={git} onClose={closeOverlay} />
+            )}
+          </div>
+        </div>
       ) : null}
 
       {kitsOpen ? (

@@ -1,14 +1,11 @@
 import { randomUUID } from 'node:crypto'
 import {
-  AGENT_IDS,
   type AgentId,
   type AiCommitDraft,
   type AiCommitExecuteRequest,
-  type DirectApiProviderId,
   type GitStatusResult
 } from '@shared/contracts'
 import { AcpClient } from '../acp/acpClient'
-import { DirectApiClient } from '../agents/directApiClient'
 import {
   pickAutoAuthenticateMethod,
   type AgentService
@@ -35,12 +32,6 @@ export interface AiCommitServiceOptions {
   supervisor: ProcessSupervisor
   logger: Logger
   appVersion?: string
-  getDirectApiAuth?: () => {
-    provider: DirectApiProviderId
-    apiKey: string
-    baseUrl: string
-    customModel: string
-  } | null
 }
 
 export function sanitizeCommitDraft(raw: string): {
@@ -82,7 +73,6 @@ export class AiCommitService {
   private readonly supervisor: ProcessSupervisor
   private readonly logger: Logger
   private readonly appVersion: string
-  private readonly getDirectApiAuth?: AiCommitServiceOptions['getDirectApiAuth']
 
   constructor(options: AiCommitServiceOptions) {
     this.projectService = options.projectService
@@ -92,7 +82,6 @@ export class AiCommitService {
     this.supervisor = options.supervisor
     this.logger = options.logger
     this.appVersion = options.appVersion ?? '0.1.0'
-    this.getDirectApiAuth = options.getDirectApiAuth
   }
 
   async draftCommitMessage(
@@ -190,69 +179,32 @@ export class AiCommitService {
       .join('\n')
 
     const collected: string[] = []
-    let client: AcpClient | DirectApiClient
-    if (selectedAgentId === AGENT_IDS.directApi) {
-      const auth = this.getDirectApiAuth?.()
-      if (!auth?.apiKey) {
-        throw new Error(
-          'Built-in API Agent is not configured. Add an API key in Agent & Settings.'
-        )
+    const client = new AcpClient({
+      processId: `ai-commit-${randomUUID()}`,
+      commandPath: detection.commandPath,
+      args: provider.args,
+      cwd: project.path,
+      supervisor: this.supervisor,
+      logger: this.logger,
+      appVersion: this.appVersion,
+      // Drafting is strictly read-only; refuse any tool execution requests.
+      onPermissionRequest: async () => ({
+        outcome: { outcome: 'cancelled' }
+      }),
+      onSessionUpdate: (notification) => {
+        const update = notification.update as unknown as {
+          sessionUpdate?: string
+          content?: { type?: string; text?: string }
+        }
+        if (
+          update?.sessionUpdate === 'agent_message_chunk' &&
+          update.content?.type === 'text' &&
+          typeof update.content.text === 'string'
+        ) {
+          collected.push(update.content.text)
+        }
       }
-      client = new DirectApiClient({
-        processId: `ai-commit-${randomUUID()}`,
-        provider: auth.provider,
-        apiKey: auth.apiKey,
-        baseUrl: auth.baseUrl || undefined,
-        defaultModel: selectedModelId || auth.customModel || undefined,
-        cwd: project.path,
-        supervisor: this.supervisor,
-        logger: this.logger,
-        allowTools: false,
-        onPermissionRequest: async () => ({
-          outcome: { outcome: 'cancelled' }
-        }),
-        onSessionUpdate: (notification) => {
-          const update = notification.update as unknown as {
-            sessionUpdate?: string
-            content?: { type?: string; text?: string }
-          }
-          if (
-            update?.sessionUpdate === 'agent_message_chunk' &&
-            update.content?.type === 'text' &&
-            typeof update.content.text === 'string'
-          ) {
-            collected.push(update.content.text)
-          }
-        }
-      })
-    } else {
-      client = new AcpClient({
-        processId: `ai-commit-${randomUUID()}`,
-        commandPath: detection.commandPath,
-        args: provider.args,
-        cwd: project.path,
-        supervisor: this.supervisor,
-        logger: this.logger,
-        appVersion: this.appVersion,
-        // Drafting is strictly read-only; refuse any tool execution requests.
-        onPermissionRequest: async () => ({
-          outcome: { outcome: 'cancelled' }
-        }),
-        onSessionUpdate: (notification) => {
-          const update = notification.update as unknown as {
-            sessionUpdate?: string
-            content?: { type?: string; text?: string }
-          }
-          if (
-            update?.sessionUpdate === 'agent_message_chunk' &&
-            update.content?.type === 'text' &&
-            typeof update.content.text === 'string'
-          ) {
-            collected.push(update.content.text)
-          }
-        }
-      })
-    }
+    })
 
     try {
       const init = await client.initialize({ timeoutMs: DRAFT_TIMEOUT_MS })

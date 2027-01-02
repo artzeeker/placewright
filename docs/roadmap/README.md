@@ -4,7 +4,7 @@ This roadmap captures high-value features inspired by the `rolab.gg` comparison,
 
 - **Local-first & private** — projects, SQLite state, and caches stay on the user's machine with zero cloud lock-in, no credit billing, and no stored `.ROBLOSECURITY` cookies.
 - **Code-first (Rojo + Git)** — files in `src/` remain the source of truth synced via Rojo, with `.rbxlx` tracked alongside code in Git.
-- **Bring your own AI** — reuse installed ACP agents and the built-in Direct API agent already supported by Roblue.
+- **Bring your own AI** — reuse installed ACP agents already supported by Roblue.
 - **User stays in control** — no auto-publish, no unapproved uploads, no unapproved script insertion.
 
 > **Status tracking:** Live implementation status (`open`, `in-progress`, `in-review`, `closed`) lives on **GitHub Issues** and **Orca Workspace Cards** — do **not** edit status checkboxes in this file from feature branches, to prevent merge conflicts across parallel worktrees.

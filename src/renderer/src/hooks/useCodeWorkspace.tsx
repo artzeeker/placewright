@@ -11,6 +11,7 @@ import type {
   FileChangedEvent,
   FileNode,
   FileSearchMatch,
+  FileSearchOptions,
   FileSearchResult,
   Project,
   ProjectFileTree,
@@ -18,15 +19,18 @@ import type {
   SeleneLintResult,
   TextFileContent
 } from '@shared/contracts'
+import { FileTypeIcon } from '../components/FileTypeIcon'
 import { Icon } from '../components/Icon'
 import type { MonacoCodeEditorHandle } from '../components/MonacoCodeEditor'
 import { useConfirmDialog } from '../components/ConfirmDialog'
+import { classifyMediaPath } from '../lib/chatRichContent'
 import { languageForPath, languageLabelForPath } from '../lib/languages'
 import {
   featureBlockedMessage,
   isFeatureEnabled,
   useProjectEnvironment
 } from '../lib/environment'
+import { collectSubtreeDirectoryPaths } from '../lib/explorerGitStatus'
 import { pushToast } from '../lib/toast'
 
 export type ExplorerMode = 'files' | 'search'
@@ -268,8 +272,10 @@ export interface UseCodeWorkspaceOptions {
   initialFilePath?: string | null
   onInitialFilePathHandled?: () => void
   onFileOpened?: () => void
+  onMediaFileOpened?: (relativePath: string) => void
   onFilesMutated?: () => void
   onSearchShortcut?: () => void
+  onLastTabClosed?: () => void
 }
 
 export function useCodeWorkspace({
@@ -279,8 +285,10 @@ export function useCodeWorkspace({
   initialFilePath,
   onInitialFilePathHandled,
   onFileOpened,
+  onMediaFileOpened,
   onFilesMutated,
-  onSearchShortcut
+  onSearchShortcut,
+  onLastTabClosed
 }: UseCodeWorkspaceOptions) {
   const projectId = project?.id ?? ''
   const projectExists = project?.exists ?? false
@@ -307,12 +315,17 @@ export function useCodeWorkspace({
   const [crudForm, setCrudForm] = useState<CrudFormState | null>(null)
   const [crudBusy, setCrudBusy] = useState(false)
   const [crudError, setCrudError] = useState<string | null>(null)
-  const [explorerMode, setExplorerMode] = useState<ExplorerMode>('files')
+  const [searchOpen, setSearchOpen] = useState(false)
   const [quickOpenOpen, setQuickOpenOpen] = useState(false)
   const [quickOpenQuery, setQuickOpenQuery] = useState('')
   const [quickOpenIndex, setQuickOpenIndex] = useState(0)
   const [searchQuery, setSearchQuery] = useState('')
   const [searchCaseSensitive, setSearchCaseSensitive] = useState(false)
+  const [searchWholeWord, setSearchWholeWord] = useState(false)
+  const [searchRegex, setSearchRegex] = useState(false)
+  const [searchInclude, setSearchInclude] = useState('')
+  const [searchExclude, setSearchExclude] = useState('')
+  const [searchFiltersOpen, setSearchFiltersOpen] = useState(false)
   const [searchResults, setSearchResults] = useState<FileSearchResult | null>(null)
   const [searchLoading, setSearchLoading] = useState(false)
   const [searchError, setSearchError] = useState<string | null>(null)
@@ -341,6 +354,12 @@ export function useCodeWorkspace({
     () => filterQuickOpenPaths(allFiles, quickOpenQuery),
     [allFiles, quickOpenQuery]
   )
+  const searchFileMatches = useMemo(() => {
+    if (!searchOpen || !searchQuery.trim()) {
+      return []
+    }
+    return filterQuickOpenPaths(allFiles, searchQuery)
+  }, [allFiles, searchOpen, searchQuery])
   const highlightedQuickIndex =
     quickOpenResults.length === 0
       ? -1
@@ -368,7 +387,7 @@ export function useCodeWorkspace({
   const openQuickOpenRef = useRef<() => void>(() => undefined)
   const handleFileChangeEventRef = useRef<(event: FileChangedEvent) => void>(() => undefined)
   const performSearchRef = useRef<
-    ((rawQuery: string, caseSensitive: boolean) => Promise<void>) | null
+    ((rawQuery: string, options: FileSearchOptions) => Promise<void>) | null
   >(null)
 
   const tabsRef = useRef(tabs)
@@ -390,10 +409,14 @@ export function useCodeWorkspace({
   onInitialFilePathHandledRef.current = onInitialFilePathHandled
   const onFileOpenedRef = useRef(onFileOpened)
   onFileOpenedRef.current = onFileOpened
+  const onMediaFileOpenedRef = useRef(onMediaFileOpened)
+  onMediaFileOpenedRef.current = onMediaFileOpened
   const onFilesMutatedRef = useRef(onFilesMutated)
   onFilesMutatedRef.current = onFilesMutated
   const onSearchShortcutRef = useRef(onSearchShortcut)
   onSearchShortcutRef.current = onSearchShortcut
+  const onLastTabClosedRef = useRef(onLastTabClosed)
+  onLastTabClosedRef.current = onLastTabClosed
 
   const openFileRef = useRef<
     ((path: string, options?: { forceReload?: boolean }) => Promise<void>) | null
@@ -476,6 +499,47 @@ export function useCodeWorkspace({
     )
   }, [])
 
+  const pruneCleanTabs = useCallback((): void => {
+    const editor = editorRef.current
+    const currentActive = activePathRef.current
+    const liveValue = editor && currentActive ? editor.getValue() : undefined
+    const liveDirty = editor && currentActive ? editor.isDirty() : undefined
+
+    const remaining: EditorTab[] = []
+    for (const tab of tabsRef.current) {
+      const isCurrent = tab.path === currentActive
+      const dirtyNow = isCurrent && liveDirty !== undefined ? liveDirty : tab.dirty
+      if (!dirtyNow) {
+        liveDraftsRef.current.delete(tab.path)
+        continue
+      }
+      const draftNow = isCurrent && liveValue !== undefined ? liveValue : tab.draftContent
+      if (isCurrent && liveValue !== undefined) {
+        liveDraftsRef.current.set(tab.path, liveValue)
+      }
+      remaining.push({ ...tab, draftContent: draftNow, dirty: true })
+    }
+
+    const nextActive =
+      currentActive && remaining.some((tab) => tab.path === currentActive)
+        ? currentActive
+        : (remaining[0]?.path ?? null)
+
+    tabsRef.current = remaining
+    activePathRef.current = nextActive
+    setTabs(remaining)
+    setActivePath(nextActive)
+    if (!nextActive) {
+      setConflict(null)
+      setSaveNotice(null)
+    }
+
+    const pid = projectIdRef.current
+    if (pid) {
+      projectEditorCache.set(pid, { tabs: remaining, activePath: nextActive })
+    }
+  }, [])
+
   async function activateTab(path: string): Promise<void> {
     if (savingRef.current) {
       return
@@ -498,6 +562,10 @@ export function useCodeWorkspace({
     }
     const path = formatFilePath(rawPath)
     if (!path || savingRef.current) {
+      return
+    }
+    if (classifyMediaPath(path) && onMediaFileOpenedRef.current) {
+      onMediaFileOpenedRef.current(path)
       return
     }
     onFileOpenedRef.current?.()
@@ -916,6 +984,9 @@ export function useCodeWorkspace({
       setConflict(null)
       setSaveNotice(null)
     }
+    if (nextTabs.length === 0) {
+      onLastTabClosedRef.current?.()
+    }
   }
 
   const expandPath = useCallback((path: string, includeSelf: boolean): void => {
@@ -982,12 +1053,19 @@ export function useCodeWorkspace({
     )
   }
 
-  function beginCreate(kind: 'createFile' | 'createFolder'): void {
+  function beginCreate(kind: 'createFile' | 'createFolder', targetDir?: string): void {
     if (savingRef.current || !tree) {
       return
     }
-    const active = activePathRef.current
-    const baseDir = active ? parentDirectory(active) : ''
+    const baseDir =
+      targetDir !== undefined
+        ? formatFilePath(targetDir).replace(/^\/+|\/+$/g, '')
+        : activePathRef.current
+          ? parentDirectory(activePathRef.current)
+          : ''
+    if (baseDir) {
+      expandPath(baseDir, true)
+    }
     setCrudError(null)
     setCrudForm({ kind, value: baseDir ? `${baseDir}/` : '' })
   }
@@ -1428,7 +1506,7 @@ export function useCodeWorkspace({
     }
   }
 
-  async function performSearch(rawQuery: string, caseSensitive: boolean): Promise<void> {
+  async function performSearch(rawQuery: string, options: FileSearchOptions): Promise<void> {
     const pid = projectIdRef.current
     const query = rawQuery.trim()
     const requestId = searchRequestRef.current + 1
@@ -1442,7 +1520,7 @@ export function useCodeWorkspace({
     setSearchLoading(true)
     setSearchError(null)
     try {
-      const result = await window.roblue.files.search(pid, query, caseSensitive)
+      const result = await window.roblue.files.search(pid, query, options)
       if (projectIdRef.current !== pid || searchRequestRef.current !== requestId) {
         return
       }
@@ -1469,7 +1547,13 @@ export function useCodeWorkspace({
       window.clearTimeout(searchTimerRef.current)
       searchTimerRef.current = null
     }
-    void performSearch(searchQuery, searchCaseSensitive)
+    void performSearch(searchQuery, {
+      caseSensitive: searchCaseSensitive,
+      wholeWord: searchWholeWord,
+      regex: searchRegex,
+      include: searchInclude,
+      exclude: searchExclude
+    })
   }
 
   function handleOpenSearchMatch(match: FileSearchMatch): void {
@@ -1615,13 +1699,26 @@ export function useCodeWorkspace({
     }
   }
 
-  const handleTreeToggle = useCallback((path: string): void => {
+  const handleTreeToggle = useCallback((node: FileNode, recursive = false): void => {
     setExpanded((previous) => {
       const next = new Set(previous)
-      if (next.has(path)) {
-        next.delete(path)
+      if (recursive && node.kind === 'directory') {
+        const subtreePaths = collectSubtreeDirectoryPaths(node)
+        if (next.has(node.path)) {
+          for (const dirPath of subtreePaths) {
+            next.delete(dirPath)
+          }
+        } else {
+          for (const dirPath of subtreePaths) {
+            next.add(dirPath)
+          }
+        }
+        return next
+      }
+      if (next.has(node.path)) {
+        next.delete(node.path)
       } else {
-        next.add(path)
+        next.add(node.path)
       }
       return next
     })
@@ -1654,8 +1751,31 @@ export function useCodeWorkspace({
   }, [])
 
   const focusSearch = useCallback((): void => {
-    setExplorerMode('search')
+    setSearchOpen(true)
     setSearchFocusTick((tick) => tick + 1)
+  }, [])
+
+  const toggleSearch = useCallback((): void => {
+    setSearchOpen((prev) => {
+      const next = !prev
+      if (next) {
+        setSearchFocusTick((tick) => tick + 1)
+      }
+      return next
+    })
+  }, [])
+
+  const closeSearch = useCallback((): void => {
+    setSearchOpen(false)
+    setSearchQuery('')
+    setSearchResults(null)
+    setSearchError(null)
+    setSearchLoading(false)
+    searchRequestRef.current += 1
+    if (searchTimerRef.current !== null) {
+      window.clearTimeout(searchTimerRef.current)
+      searchTimerRef.current = null
+    }
   }, [])
 
   openFileRef.current = openFile
@@ -1731,12 +1851,17 @@ export function useCodeWorkspace({
     setCrudForm(null)
     setCrudBusy(false)
     setCrudError(null)
-    setExplorerMode('files')
+    setSearchOpen(false)
     setQuickOpenOpen(false)
     setQuickOpenQuery('')
     setQuickOpenIndex(0)
     setSearchQuery('')
     setSearchCaseSensitive(false)
+    setSearchWholeWord(false)
+    setSearchRegex(false)
+    setSearchInclude('')
+    setSearchExclude('')
+    setSearchFiltersOpen(false)
     setSearchResults(null)
     setSearchError(null)
     setSearchLoading(false)
@@ -1843,7 +1968,7 @@ export function useCodeWorkspace({
   }, [quickOpenOpen])
 
   useEffect(() => {
-    if (!projectId || !projectExists) {
+    if (!projectId || !projectExists || !searchOpen) {
       searchRequestRef.current += 1
       setSearchResults(null)
       setSearchError(null)
@@ -1865,7 +1990,13 @@ export function useCodeWorkspace({
     searchTimerRef.current = window.setTimeout(() => {
       searchTimerRef.current = null
       if (projectIdRef.current === projectId) {
-        void performSearchRef.current?.(searchQuery, searchCaseSensitive)
+        void performSearchRef.current?.(searchQuery, {
+          caseSensitive: searchCaseSensitive,
+          wholeWord: searchWholeWord,
+          regex: searchRegex,
+          include: searchInclude,
+          exclude: searchExclude
+        })
       }
     }, SEARCH_DEBOUNCE_MS)
     return () => {
@@ -1874,10 +2005,20 @@ export function useCodeWorkspace({
         searchTimerRef.current = null
       }
     }
-  }, [searchQuery, searchCaseSensitive, projectId, projectExists])
+  }, [
+    searchOpen,
+    searchQuery,
+    searchCaseSensitive,
+    searchWholeWord,
+    searchRegex,
+    searchInclude,
+    searchExclude,
+    projectId,
+    projectExists
+  ])
 
   useEffect(() => {
-    if (explorerMode !== 'search') {
+    if (!searchOpen) {
       return
     }
     const input = searchInputRef.current
@@ -1888,7 +2029,7 @@ export function useCodeWorkspace({
     if (searchFocusTick > 0) {
       input.select()
     }
-  }, [explorerMode, searchFocusTick])
+  }, [searchOpen, searchFocusTick])
 
   useEffect(() => {
     if (!pendingReveal || activePath !== pendingReveal.path) {
@@ -1951,6 +2092,9 @@ export function useCodeWorkspace({
       const modifier = event.ctrlKey || event.metaKey
       const key = event.key.toLowerCase()
       if (modifier && !event.altKey && key === 's') {
+        if (!editorActiveRef.current) {
+          return
+        }
         event.preventDefault()
         void saveRef.current?.()
         return
@@ -1977,7 +2121,7 @@ export function useCodeWorkspace({
         }
         event.preventDefault()
         event.stopPropagation()
-        setExplorerMode('search')
+        setSearchOpen(true)
         setSearchFocusTick((tick) => tick + 1)
         onSearchShortcutRef.current?.()
         return
@@ -2110,7 +2254,7 @@ export function useCodeWorkspace({
                   onMouseEnter={() => setQuickOpenIndex(index)}
                   onClick={() => openQuickOpenFile(filePath)}
                 >
-                  <Icon name="file" size={13} />
+                  <FileTypeIcon path={filePath} size={14} />
                   <span className="quick-open__path">
                     {directory ? <span className="quick-open__dir">{directory}/</span> : null}
                     <span className="quick-open__name">{baseName(filePath)}</span>
@@ -2149,8 +2293,10 @@ export function useCodeWorkspace({
     effectiveExpanded,
     filterText,
     setFilterText,
-    explorerMode,
-    setExplorerMode,
+    searchOpen,
+    setSearchOpen,
+    toggleSearch,
+    closeSearch,
     tabs,
     activeTab,
     activePath,
@@ -2178,6 +2324,17 @@ export function useCodeWorkspace({
     setSearchQuery,
     searchCaseSensitive,
     setSearchCaseSensitive,
+    searchWholeWord,
+    setSearchWholeWord,
+    searchRegex,
+    setSearchRegex,
+    searchInclude,
+    setSearchInclude,
+    searchExclude,
+    setSearchExclude,
+    searchFiltersOpen,
+    setSearchFiltersOpen,
+    searchFileMatches,
     searchResults,
     searchLoading,
     searchError,
@@ -2206,6 +2363,8 @@ export function useCodeWorkspace({
     handleEditorDirtyChange,
     handleCursorChange,
     handleEditorBeforeDispose,
+    captureActiveDraft,
+    pruneCleanTabs,
     beginCreate,
     cancelCrud,
     submitCrud,

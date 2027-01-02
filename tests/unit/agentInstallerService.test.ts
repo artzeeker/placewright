@@ -66,6 +66,13 @@ describe('AgentInstallerService', () => {
     const service = makeService()
     const list = await service.listInstallable()
     expect(list.length).toBe(INSTALLABLE_AGENTS.length)
+    expect(list.find((a) => a.id === AGENT_IDS.antigravity)).toMatchObject({
+      method: 'winget',
+      packageName: 'Google.AntigravityCLI',
+      installed: false,
+      ready: false,
+      requiresNode: false
+    })
     expect(list.find((a) => a.id === AGENT_IDS.omp)).toMatchObject({
       method: 'npm',
       installed: true,
@@ -79,11 +86,9 @@ describe('AgentInstallerService', () => {
       ready: false,
       requiresNode: false
     })
-    expect(list.find((a) => a.id === AGENT_IDS.opencode)).toMatchObject({
-      method: 'npm',
-      packageName: '@opencode/cli',
-      requiresNode: true
-    })
+    expect(list.find((a) => a.id === AGENT_IDS.opencode)).toBeUndefined()
+    expect(list.find((a) => a.id === AGENT_IDS.piAcp)).toBeUndefined()
+    expect(list.find((a) => a.id === AGENT_IDS.gemini)).toBeUndefined()
   })
 
   it('builds npm install -g and winget install commands cleanly', () => {
@@ -95,14 +100,18 @@ describe('AgentInstallerService', () => {
     const ompCmd = service.buildInstallCommand(ompSpec)
     expect(ompCmd?.args).toEqual(['install', '-g', '@oh-my-pi/pi-coding-agent'])
 
-    const piSpec = INSTALLABLE_AGENTS.find((a) => a.id === AGENT_IDS.piAcp)!
-    const piCmd = service.buildInstallCommand(piSpec)
-    expect(piCmd?.args).toEqual([
+    const claudeSpec = INSTALLABLE_AGENTS.find((a) => a.id === AGENT_IDS.claudeAcp)!
+    const claudeCmd = service.buildInstallCommand(claudeSpec)
+    expect(claudeCmd?.args).toEqual([
       'install',
       '-g',
-      '@earendil-works/pi-coding-agent',
-      'pi-acp'
+      '@zed-industries/claude-code-acp'
     ])
+
+    const agySpec = INSTALLABLE_AGENTS.find((a) => a.id === AGENT_IDS.antigravity)!
+    const agyCmd = service.buildInstallCommand(agySpec)
+    expect(agyCmd?.args).toContain('Google.AntigravityCLI')
+    expect(agyCmd?.args).toContain('winget')
 
     const grokSpec = INSTALLABLE_AGENTS.find((a) => a.id === AGENT_IDS.grok)!
     const grokCmd = service.buildInstallCommand(grokSpec)
@@ -117,7 +126,7 @@ describe('AgentInstallerService', () => {
       ProgramFiles: path.join(tempRoot, 'no-pf'),
       APPDATA: path.join(tempRoot, 'no-appdata')
     })
-    const res = await service.installAgent(AGENT_IDS.opencode)
+    const res = await service.installAgent(AGENT_IDS.omp)
     expect(res.ok).toBe(false)
     expect(res.message).toMatch(/Node\.js.*winget is unavailable/i)
   })

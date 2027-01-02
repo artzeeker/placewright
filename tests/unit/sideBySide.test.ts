@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildSideBySideDiff } from '@shared/sideBySide'
+import { buildSideBySideDiff, buildUnifiedDiff } from '@shared/sideBySide'
 
 describe('buildSideBySideDiff', () => {
   it('pairs modified lines and aligns line numbers in a hunk', () => {
@@ -228,5 +228,66 @@ describe('buildSideBySideDiff', () => {
     )
 
     expect(result.rows.map((row) => row.kind)).toEqual(['hunk', 'change'])
+  })
+})
+
+describe('buildUnifiedDiff', () => {
+  it('preserves vertical order and old/new line numbers across hunks', () => {
+    const result = buildUnifiedDiff(
+      [
+        '=== file.luau ===',
+        '--- a/src/init.luau',
+        '+++ b/src/init.luau',
+        '@@ -1,3 +1,4 @@',
+        ' local a = 1',
+        '-print(a)',
+        '+print("a", a)',
+        '+local b = 2',
+        ' return a',
+        '@@ -10,1 +11,1 @@',
+        '-old',
+        '+new',
+        '\\ No newline at end of file',
+        ''
+      ].join('\n')
+    )
+
+    expect(result.truncated).toBe(false)
+    expect(result.note).toBeNull()
+    expect(result.rows).toEqual([
+      { kind: 'hunk', header: '@@ -1,3 +1,4 @@', oldNumber: null, newNumber: null, text: '' },
+      { kind: 'context', oldNumber: 1, newNumber: 1, text: 'local a = 1' },
+      { kind: 'delete', oldNumber: 2, newNumber: null, text: 'print(a)' },
+      { kind: 'add', oldNumber: null, newNumber: 2, text: 'print("a", a)' },
+      { kind: 'add', oldNumber: null, newNumber: 3, text: 'local b = 2' },
+      { kind: 'context', oldNumber: 3, newNumber: 4, text: 'return a' },
+      { kind: 'hunk', header: '@@ -10,1 +11,1 @@', oldNumber: null, newNumber: null, text: '' },
+      { kind: 'delete', oldNumber: 10, newNumber: null, text: 'old' },
+      { kind: 'add', oldNumber: null, newNumber: 11, text: 'new' }
+    ])
+  })
+
+  it('handles binary notes, truncation sentinels, and missing hunks', () => {
+    const binary = buildUnifiedDiff('Binary asset changed.', true)
+    expect(binary.rows).toEqual([])
+    expect(binary.note).toContain('Binary')
+
+    const truncated = buildUnifiedDiff(
+      ['--- a/a.luau', '+++ b/a.luau', '@@ -1,1 +1,1 @@', '-a', '+b', '… diff truncated (50 omitted)', ''].join('\n')
+    )
+    expect(truncated.truncated).toBe(true)
+    expect(truncated.note).toMatch(/truncated/i)
+    expect(truncated.rows.some((row) => row.text.includes('truncated'))).toBe(false)
+
+    const noHunk = buildUnifiedDiff('raw text only')
+    expect(noHunk.rows).toEqual([])
+    expect(noHunk.note).toBe('raw text only')
+  })
+
+  it('does not treat trailing empty lines as phantom context rows', () => {
+    const result = buildUnifiedDiff(
+      ['--- a/a.luau', '+++ b/a.luau', '@@ -1,1 +1,1 @@', '-a', '+b', '', ''].join('\n')
+    )
+    expect(result.rows.map((row) => row.kind)).toEqual(['hunk', 'delete', 'add'])
   })
 })

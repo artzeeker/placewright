@@ -153,6 +153,8 @@ test('reviews per-turn changes with diffs, accept/revert actions, and persistenc
     const changes = page.getByTestId('changes-part')
     await expect(changes).toBeVisible()
     await expect(changes).toContainText('4 files changed')
+    await expect(changes.locator('.chat-changes__toggle')).toHaveCount(0)
+    await expect(changes.getByRole('button', { name: 'Revert all', exact: true })).toHaveCount(0)
 
     const row = (filePath: string) =>
       changes.locator(`[data-testid="change-file"][data-path="${filePath}"]`)
@@ -162,72 +164,70 @@ test('reviews per-turn changes with diffs, accept/revert actions, and persistenc
     const obsoleteRow = row('obsolete.luau')
     const notesRow = row('notes.luau')
 
-    await expect(initRow).toContainText('Modified')
-    await expect(initRow).toContainText('Pending')
-    await expect(localEditRow).toContainText('Modified')
-    await expect(obsoleteRow).toContainText('Deleted')
-    await expect(notesRow).toContainText('Added')
-
-    // Diff preview
-    await initRow.getByRole('button', { name: 'View diff', exact: true }).click()
-    const diff = initRow.locator('.change-diff')
-    await expect(diff).toBeVisible()
-    await expect(diff).toContainText('-local version = 1')
-    await expect(diff).toContainText('+local version = 2')
-    await expect(
-      initRow.locator('.change-diff__line--del').filter({ hasText: '-local version = 1' })
-    ).toBeVisible()
-    await expect(
-      initRow.locator('.change-diff__line--add').filter({ hasText: '+local version = 2' })
-    ).toBeVisible()
-    await initRow.getByRole('button', { name: 'Hide diff', exact: true }).click()
-
-    // Accept one file: changes stay on disk without committing.
-    await initRow.getByRole('button', { name: 'Accept', exact: true }).click()
-    await expect(initRow).toContainText('Accepted')
+    await expect(initRow).toContainText('M')
+    await expect(localEditRow).toContainText('M')
+    await expect(obsoleteRow).toContainText('D')
+    await expect(notesRow).toContainText('A')
+    await expect(changes.getByRole('button', { name: 'Accept all', exact: true })).toHaveCount(0)
+    await expect(changes.getByRole('button', { name: 'Revert', exact: true })).toHaveCount(0)
+    await expect(initRow.getByRole('button', { name: 'View diff', exact: true })).toHaveCount(0)
     await expect(initRow.getByRole('button', { name: 'Accept', exact: true })).toHaveCount(0)
-    expect(readFileSync(fixture.initPath, 'utf8')).toBe(
-      'local version = 2\nprint(version)\n'
-    )
 
-    // Revert an added file: confirmation mentions deletion, then the file is removed.
+    // Clicking the filename opens the Quick Diff modal directly on that file in Unified mode.
+    await initRow.locator('.change-file__trigger').click()
+    const quickDiff = page.getByTestId('quick-diff-modal')
+    await expect(quickDiff).toBeVisible({ timeout: 10_000 })
+    const reviewPanel = quickDiff.getByTestId('review-panel')
+    await expect(reviewPanel).toBeVisible()
+    await expect(reviewPanel.getByTestId('unified-diff')).toBeVisible()
+    await expect(reviewPanel).toContainText('src/init.luau')
+    await expect(reviewPanel).toContainText('local version = 1')
+    await expect(reviewPanel).toContainText('local version = 2')
+
+    // Revert each pending file from Turn History (Quick Diff detail header):
+    // restores modified/deleted files to pre-turn content and deletes added files.
+    const reviewDetail = reviewPanel.getByTestId('review-detail')
     await clickAndAcceptDialog(
       page,
-      notesRow.getByRole('button', { name: 'Revert', exact: true }),
+      reviewDetail.getByRole('button', { name: 'Revert', exact: true }),
+      'restored to its state before this turn'
+    )
+    await expect(reviewDetail).toContainText('Reverted')
+
+    await reviewPanel.getByTestId('review-file-notes.luau').click()
+    await clickAndAcceptDialog(
+      page,
+      reviewDetail.getByRole('button', { name: 'Revert', exact: true }),
       'will be deleted'
     )
-    await expect(notesRow).toContainText('Reverted')
+    await expect(reviewDetail).toContainText('Reverted')
     await expect.poll(() => existsSync(fixture.notesPath)).toBe(false)
 
-    // Revert all remaining: restores modified/deleted files to pre-turn content,
-    // including the user's pre-existing edit.
-    await clickAndAcceptDialog(
-      page,
-      changes.getByRole('button', { name: 'Revert all', exact: true }),
-      'Revert 2 pending changes'
-    )
+    for (const filePath of ['local-edit.luau', 'obsolete.luau'] as const) {
+      await reviewPanel.getByTestId(`review-file-${filePath}`).click()
+      await clickAndAcceptDialog(
+        page,
+        reviewDetail.getByRole('button', { name: 'Revert', exact: true }),
+        'restored to its state before this turn'
+      )
+      await expect(reviewDetail).toContainText('Reverted')
+    }
 
-    await expect(localEditRow).toContainText('Reverted')
-    await expect(obsoleteRow).toContainText('Reverted')
-    await expect(changes).not.toContainText('Pending')
-    await expect(changes.getByRole('button', { name: 'Revert all', exact: true })).toHaveCount(0)
+    // Escape closes the modal directly back to Chat.
+    await page.keyboard.press('Escape')
+    await expect(quickDiff).toHaveCount(0)
+    await expect(changes).toBeVisible()
     await expect(changes.getByRole('button', { name: 'Accept all', exact: true })).toHaveCount(0)
-    expect(readFileSync(fixture.initPath, 'utf8')).toBe(
-      'local version = 2\nprint(version)\n'
-    )
+    await expect(changes.getByRole('button', { name: 'Revert', exact: true })).toHaveCount(0)
+    await expect(changes.getByRole('button', { name: 'Revert all', exact: true })).toHaveCount(0)
+    expect(readFileSync(fixture.initPath, 'utf8')).toBe('local version = 1\nprint(version)\n')
     expect(readFileSync(fixture.localEditPath, 'utf8')).toBe(
       '-- user local edit\nlocal value = 10\n'
     )
     expect(readFileSync(fixture.obsoletePath, 'utf8')).toBe('-- remove me\n')
     expect(existsSync(fixture.notesPath)).toBe(false)
 
-    // Diff remains viewable after the decision.
-    await localEditRow.getByRole('button', { name: 'View diff', exact: true }).click()
-    const localDiff = localEditRow.locator('.change-diff')
-    await expect(localDiff).toContainText('-- user local edit')
-    await expect(localDiff).toContainText('-- agent overwrote')
-
-    // Relaunch: decisions and diffs are persisted and the session remains resumable.
+    // Relaunch: decisions and diff remain accessible from the compact card.
     await app.close()
     ;({ app, page } = await launchApp(fixture.userDataDir))
     await page.getByTestId('project-card').first().click()
@@ -238,16 +238,16 @@ test('reviews per-turn changes with diffs, accept/revert actions, and persistenc
     await expect(persistedChanges).toBeVisible()
     const persistedRow = (filePath: string) =>
       persistedChanges.locator(`[data-testid="change-file"][data-path="${filePath}"]`)
-    await expect(persistedRow('src/init.luau')).toContainText('Accepted')
+    await expect(persistedRow('src/init.luau')).toContainText('Reverted')
     await expect(persistedRow('local-edit.luau')).toContainText('Reverted')
     await expect(persistedRow('obsolete.luau')).toContainText('Reverted')
     await expect(persistedRow('notes.luau')).toContainText('Reverted')
-    await persistedRow('local-edit.luau')
-      .getByRole('button', { name: 'View diff', exact: true })
-      .click()
-    await expect(persistedRow('local-edit.luau').locator('.change-diff')).toContainText(
-      '-- agent overwrote'
-    )
+    await persistedRow('local-edit.luau').locator('.change-file__trigger').click()
+    const persistedDiff = page.getByTestId('quick-diff-modal')
+    await expect(persistedDiff).toBeVisible()
+    await expect(persistedDiff.getByTestId('review-panel')).toContainText('-- agent overwrote')
+    await page.keyboard.press('Escape')
+    await expect(persistedDiff).toHaveCount(0)
     await expect(page.getByLabel('Message DeepSeek Harness')).toBeEnabled()
   } finally {
     if (app) {

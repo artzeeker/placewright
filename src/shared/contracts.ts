@@ -41,15 +41,14 @@ export const AGENT_IDS = {
   opencode: 'opencode',
   piAcp: 'pi-acp',
   grok: 'grok',
-  gemini: 'gemini',
-  directApi: 'builtin:direct-api'
+  gemini: 'gemini'
 } as const
 
 export type BuiltInAgentId = (typeof AGENT_IDS)[keyof typeof AGENT_IDS]
 export type AgentId = string
 
 const BUILT_IN_AGENT_ID_SET: ReadonlySet<string> = new Set(Object.values(AGENT_IDS))
-const DYNAMIC_AGENT_ID_PATTERN = /^(?:custom|discovered|builtin):[a-z0-9][a-z0-9._-]{0,62}$/
+const DYNAMIC_AGENT_ID_PATTERN = /^(?:custom|discovered):[a-z0-9][a-z0-9._-]{0,62}$/
 
 export const AGENT_PROVIDER_INFO: Record<
   string,
@@ -90,40 +89,7 @@ export const AGENT_PROVIDER_INFO: Record<
   [AGENT_IDS.gemini]: {
     name: 'Gemini CLI',
     description: 'Google Gemini CLI · native ACP mode (--acp)'
-  },
-  [AGENT_IDS.directApi]: {
-    name: 'Built-in API Agent',
-    description: 'In-process agent using your API key (no CLI installation required)'
   }
-}
-
-export const DIRECT_API_PROVIDERS = [
-  'deepseek',
-  'gemini',
-  'openai',
-  'anthropic',
-  'openrouter',
-  'custom'
-] as const
-export type DirectApiProviderId = (typeof DIRECT_API_PROVIDERS)[number]
-
-export interface DirectApiStatus {
-  provider: DirectApiProviderId
-  baseUrl: string
-  customModel: string
-  configured: boolean
-  encryptionAvailable: boolean
-  hasApiKey: boolean
-  maskedKeyHint: string | null
-  configuredProviders: DirectApiProviderId[]
-}
-
-export interface DirectApiUpdateInput {
-  provider?: DirectApiProviderId
-  baseUrl?: string
-  customModel?: string
-  apiKey?: string
-  clearApiKey?: boolean
 }
 
 export interface InstallableAgentSummary {
@@ -206,6 +172,8 @@ export interface AgentModelOption {
   name: string
   group?: string | null
   description?: string | null
+  effortOptions?: AgentModelOption[] | null
+  defaultEffort?: string | null
 }
 
 export interface AgentModelsResult {
@@ -245,12 +213,7 @@ export function agentDisplayName(agentId: string): string {
   return AGENT_PROVIDER_INFO[agentId]?.name ?? agentId.replace(/^(?:custom|discovered):/, '')
 }
 
-export const CHAT_PERMISSION_MODES = [
-  'ask',
-  'auto-read',
-  'auto-edit',
-  'full-auto'
-] as const
+export const CHAT_PERMISSION_MODES = ['ask', 'full-auto'] as const
 
 export type ChatPermissionMode = (typeof CHAT_PERMISSION_MODES)[number]
 
@@ -850,6 +813,30 @@ export type ChatSessionState =
   | 'detached'
   | 'error'
 
+export interface ChatAvailableCommand {
+  name: string
+  description: string
+  inputHint: string | null
+}
+
+export type ChatBackgroundCommandStatus = 'running' | 'exited' | 'killed'
+
+export interface ChatBackgroundCommandView {
+  id: string
+  sessionId: string
+  command: string
+  args: string[]
+  cwd: string
+  source: 'acp-terminal' | 'direct-api'
+  status: ChatBackgroundCommandStatus
+  startedAt: string
+  finishedAt: string | null
+  exitCode: number | null
+  signal: string | null
+  output: string
+  truncated: boolean
+}
+
 export interface ChatSessionSummary {
   id: string
   projectId: string
@@ -866,6 +853,8 @@ export interface ChatSessionSummary {
   effort: string | null
   usage: ChatSessionUsage | null
   configOptions: ChatConfigOptionView[]
+  availableCommands?: ChatAvailableCommand[]
+  backgroundCommands?: ChatBackgroundCommandView[]
 }
 
 export interface ChatSessionUsage {
@@ -1313,17 +1302,41 @@ export interface ProjectMapPreview {
   moduleCount: number
 }
 
+export type ChatImageMimeType = 'image/png' | 'image/jpeg' | 'image/webp' | 'image/gif'
+
+export interface ChatImageAttachment {
+  id: string
+  dataUrl: string
+  mimeType: ChatImageMimeType
+  label?: string
+  width?: number
+  height?: number
+}
+
 export interface ChatSendMessageOptions {
   roleId?: string | null
   chapterIds?: string[]
   agentId?: AgentId | null
   modelId?: string | null
   effort?: string | null
+  images?: ChatImageAttachment[]
+}
+
+export interface RewindChatSessionRequest {
+  sessionId: string
+  partId: string
+  rollbackChanges: boolean
+}
+
+export interface RewindChatSessionResult {
+  detail: ChatSessionDetail
+  rolledBackPaths: string[]
 }
 
 export interface UserMessagePart extends TimelinePartBase {
   kind: 'user_message'
   text: string
+  images?: ChatImageAttachment[]
   roleId?: string | null
   roleLabel?: string | null
   playbookChapters?: string[]
@@ -1332,6 +1345,7 @@ export interface UserMessagePart extends TimelinePartBase {
 export interface AgentMessagePart extends TimelinePartBase {
   kind: 'agent_message'
   text: string
+  images?: ChatImageAttachment[]
 }
 
 export interface ThinkingPart extends TimelinePartBase {
@@ -1350,6 +1364,7 @@ export interface ToolCallPart extends TimelinePartBase {
   rawOutputPreview: string | null
   contentText: string | null
   locations: string[]
+  images?: ChatImageAttachment[]
 }
 
 export interface PermissionOptionView {
@@ -1489,6 +1504,12 @@ export type ChatEvent =
   | { type: 'part_updated'; sessionId: string; part: TimelinePart }
   | { type: 'session_updated'; session: ChatSessionSummary }
   | { type: 'session_removed'; sessionId: string }
+  | { type: 'session_rewound'; sessionId: string; detail: ChatSessionDetail }
+  | {
+      type: 'background_commands_updated'
+      sessionId: string
+      commands: ChatBackgroundCommandView[]
+    }
 
 export const SCAFFOLD_TEMPLATE_IDS = {
   luauRojoBasic: 'luau-rojo-basic'
@@ -2468,6 +2489,26 @@ export interface ProjectAssetBudgetSummary {
   assets: ProjectAssetBudgetEntry[]
 }
 
+export type ChatMediaKind = 'image' | 'video' | 'audio'
+
+export interface ChatMediaPayload {
+  kind: ChatMediaKind
+  mimeType: string
+  fileName: string
+  resolvedPath: string
+  size: number
+  bytes: Uint8Array
+}
+
+export interface FileSearchOptions {
+  caseSensitive?: boolean
+  wholeWord?: boolean
+  regex?: boolean
+  include?: string
+  exclude?: string
+  maxResults?: number
+}
+
 export interface RoblueApi {
   app: {
     info: () => Promise<IpcResult<AppInfo>>
@@ -2512,10 +2553,6 @@ export interface RoblueApi {
     setRobloxOpenCloud: (
       input: RobloxOpenCloudUpdateInput
     ) => Promise<IpcResult<RobloxOpenCloudStatus>>
-    getDirectApi: () => Promise<IpcResult<DirectApiStatus>>
-    setDirectApi: (
-      input: DirectApiUpdateInput
-    ) => Promise<IpcResult<DirectApiStatus>>
   }
   github: {
     authStatus: (refresh?: boolean) => Promise<IpcResult<GitHubAuthStatus>>
@@ -2590,10 +2627,11 @@ export interface RoblueApi {
     search: (
       projectId: string,
       query: string,
-      caseSensitive?: boolean
+      options?: boolean | FileSearchOptions
     ) => Promise<IpcResult<FileSearchResult>>
     watch: (projectId: string) => Promise<IpcResult<void>>
     unwatch: () => Promise<IpcResult<void>>
+    getPathForFile?: (file: File) => string | null
     onChanged: (listener: (event: FileChangedEvent) => void) => () => void
     formatStylua: (
       projectId: string,
@@ -2742,8 +2780,13 @@ export interface RoblueApi {
     cancelQaPlaytest: (sessionId: string, turnId: string) => Promise<IpcResult<void>>
     attachQaSnapshot: (request: AttachQaSnapshotRequest) => Promise<IpcResult<ChangesPart>>
     readQaImage: (imagePath: string) => Promise<IpcResult<string>>
+    readMedia: (projectId: string, rawPath: string) => Promise<IpcResult<ChatMediaPayload>>
+    revealMedia: (projectId: string, rawPath: string) => Promise<IpcResult<void>>
     requestChanges: (input: RequestChangesInput) => Promise<IpcResult<RequestChangesResult>>
     restartSession: (sessionId: string) => Promise<IpcResult<ChatSessionDetail>>
+    rewindSession: (
+      request: RewindChatSessionRequest
+    ) => Promise<IpcResult<RewindChatSessionResult>>
     getGuidance: (projectId: string) => Promise<IpcResult<string | null>>
     renameSession: (
       sessionId: string,
@@ -2767,6 +2810,18 @@ export interface RoblueApi {
       configId: string,
       value: string
     ) => Promise<IpcResult<ChatSessionDetail>>
+    switchAgent: (
+      sessionId: string,
+      config: { agentId: AgentId; modelId?: string | null; effort?: string | null }
+    ) => Promise<IpcResult<ChatSessionDetail>>
+    killBackgroundCommand: (
+      sessionId: string,
+      commandId: string
+    ) => Promise<IpcResult<void>>
+    dismissBackgroundCommand: (
+      sessionId: string,
+      commandId: string
+    ) => Promise<IpcResult<void>>
     onEvent: (listener: (event: ChatEvent) => void) => () => void
   }
   playbook: {
@@ -3061,8 +3116,6 @@ export const IPC_CHANNELS = {
   settingsSetFeatureAgent: 'settings:set-feature-agent',
   settingsGetRobloxOpenCloud: 'settings:get-roblox-open-cloud',
   settingsSetRobloxOpenCloud: 'settings:set-roblox-open-cloud',
-  settingsGetDirectApi: 'settings:get-direct-api',
-  settingsSetDirectApi: 'settings:set-direct-api',
   githubAuthStatus: 'github:auth-status',
   githubAuthStartDeviceFlow: 'github:auth-start-device-flow',
   githubAuthPollDeviceFlow: 'github:auth-poll-device-flow',
@@ -3160,8 +3213,11 @@ export const IPC_CHANNELS = {
   chatCancelQaPlaytest: 'chat:cancel-qa-playtest',
   chatAttachQaSnapshot: 'chat:attach-qa-snapshot',
   chatReadQaImage: 'chat:read-qa-image',
+  chatReadMedia: 'chat:read-media',
+  chatRevealMedia: 'chat:reveal-media',
   chatRequestChanges: 'chat:request-changes',
   chatRestartSession: 'chat:restart-session',
+  chatRewindSession: 'chat:rewind-session',
   chatGetGuidance: 'chat:get-guidance',
   chatRenameSession: 'chat:rename-session',
   chatSetSessionPinned: 'chat:set-session-pinned',
@@ -3169,6 +3225,9 @@ export const IPC_CHANNELS = {
   chatExportSession: 'chat:export-session',
   chatListPermissionAudit: 'chat:list-permission-audit',
   chatSetConfigOption: 'chat:set-config-option',
+  chatSwitchAgent: 'chat:switch-agent',
+  chatKillBackgroundCommand: 'chat:kill-background-command',
+  chatDismissBackgroundCommand: 'chat:dismiss-background-command',
   chatEvent: 'chat:event',
   playbookList: 'playbook:list',
   playbookGetChapter: 'playbook:get-chapter',

@@ -21,12 +21,22 @@ export type IconName =
   | 'send'
   | 'stop'
   | 'file'
+  | 'filePlus'
+  | 'copy'
+  | 'filter'
   | 'pencil'
   | 'search'
   | 'shield'
+  | 'shieldAlert'
+  | 'hand'
+  | 'fileEdit'
+  | 'queueList'
   | 'code'
   | 'chevronRight'
   | 'chevronDown'
+  | 'chevronUp'
+  | 'listChecks'
+  | 'wrapText'
   | 'columns'
   | 'git'
   | 'arrowUp'
@@ -46,6 +56,11 @@ export type IconName =
   | 'download'
   | 'more'
   | 'clock'
+  | 'undo'
+  | 'minus'
+  | 'list'
+  | 'tree'
+  | 'volume'
 
 const PATHS: Record<IconName, ReactNode> = {
   folder: (
@@ -85,6 +100,13 @@ const PATHS: Record<IconName, ReactNode> = {
       <path d="M10 11v5M14 11v5" />
     </>
   ),
+  undo: (
+    <>
+      <path d="M9 14 4 9l5-5" />
+      <path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" />
+    </>
+  ),
+  minus: <path d="M5 12h14" />,
   refresh: (
     <path d="M20 11a8 8 0 0 0-14.9-3M4 4v4h4M4 13a8 8 0 0 0 14.9 3M20 20v-4h-4" />
   ),
@@ -149,6 +171,34 @@ const PATHS: Record<IconName, ReactNode> = {
       <path d="m9 12 2 2 4-4" />
     </>
   ),
+  shieldAlert: (
+    <>
+      <path d="M12 3 5 6v5c0 4.4 2.9 8 7 10 4.1-2 7-5.6 7-10V6l-7-3Z" />
+      <path d="M12 8.5v4M12 15.5h.01" />
+    </>
+  ),
+  hand: (
+    <>
+      <path d="M18 11V6a2 2 0 0 0-4 0v5" />
+      <path d="M14 10V4a2 2 0 0 0-4 0v6" />
+      <path d="M10 10.5V6a2 2 0 0 0-4 0v8" />
+      <path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.9-5.9-2.3L3.3 16.9a2 2 0 0 1 2.8-2.8L7.5 15.5" />
+    </>
+  ),
+  fileEdit: (
+    <>
+      <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h4" />
+      <path d="M14 3v5h5v2" />
+      <path d="m18.5 13.5 2 2-5.5 5.5H13v-2l5.5-5.5Z" />
+    </>
+  ),
+  queueList: (
+    <>
+      <path d="M4 6h12M4 10h10M4 14h6" />
+      <path d="m14 18-3-3 3-3" />
+      <path d="M11 15h6a3 3 0 0 0 3-3v-1" />
+    </>
+  ),
   code: (
     <>
       <path d="m8 6-6 6 6 6M16 6l6 6-6 6" />
@@ -157,6 +207,23 @@ const PATHS: Record<IconName, ReactNode> = {
   ),
   chevronRight: <path d="m9 6 6 6-6 6" />,
   chevronDown: <path d="m6 9 6 6 6-6" />,
+  chevronUp: <path d="m18 15-6-6-6 6" />,
+  listChecks: (
+    <>
+      <path d="m3.5 6.5 1.5 1.5 3-3" />
+      <path d="m3.5 12 1.5 1.5 3-3" />
+      <path d="m3.5 17.5 1.5 1.5 3-3" />
+      <path d="M11 6.5h9.5M11 12h9.5M11 17.5h9.5" />
+    </>
+  ),
+  wrapText: (
+    <>
+      <path d="M3 6h18" />
+      <path d="M3 12h15a3 3 0 0 1 0 6h-5" />
+      <path d="m15 16-2 2 2 2" />
+      <path d="M3 18h6" />
+    </>
+  ),
   columns: (
     <>
       <rect x="3" y="4" width="18" height="16" rx="2" />
@@ -256,6 +323,39 @@ const PATHS: Record<IconName, ReactNode> = {
     <>
       <circle cx="12" cy="12" r="8.5" />
       <path d="M12 7.5V12l3 2" />
+    </>
+  ),
+  copy: (
+    <>
+      <rect x="9" y="9" width="11" height="11" rx="2" />
+      <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+    </>
+  ),
+  filePlus: (
+    <>
+      <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8l-5-5Z" />
+      <path d="M14 3v5h5M12 12v6M9 15h6" />
+    </>
+  ),
+  filter: <path d="M4 6h16M7 12h10M10 18h4" />,
+  list: (
+    <>
+      <path d="M9 6h11M9 12h11M9 18h11" />
+      <circle cx="4.5" cy="6" r="1.2" fill="currentColor" stroke="none" />
+      <circle cx="4.5" cy="12" r="1.2" fill="currentColor" stroke="none" />
+      <circle cx="4.5" cy="18" r="1.2" fill="currentColor" stroke="none" />
+    </>
+  ),
+  tree: (
+    <>
+      <path d="M4.5 5v14M4.5 9h4M4.5 15h4M8.5 9v6" />
+      <path d="M11 7h9M11 12h9M11 17h9" />
+    </>
+  ),
+  volume: (
+    <>
+      <path d="M4 10v4h3l4 3V7l-4 3H4Z" />
+      <path d="M15 9a4 4 0 0 1 0 6M17.5 6.5a7.5 7.5 0 0 1 0 11" />
     </>
   )
 }

@@ -6,15 +6,14 @@ import type {
   Project
 } from '@shared/contracts'
 import { Icon } from './Icon'
-import { SideBySideDiff } from './SideBySideDiff'
+import { SideBySideDiff, type DiffViewMode } from './SideBySideDiff'
 import { StatusPill } from './StatusPill'
 import { useConfirmDialog } from './ConfirmDialog'
 import {
-  changeDecisionLabel,
-  changeDecisionTone,
   changeStatusLabel,
   changeStatusTone
 } from '../lib/chat'
+import { classifyMediaPath } from '../lib/chatRichContent'
 import { pushToast } from '../lib/toast'
 
 interface ReviewEntry {
@@ -37,10 +36,19 @@ interface SessionMeta {
 
 interface ReviewPanelProps {
   project: Project
+  embedded?: boolean
+  diffViewMode?: DiffViewMode
   closeSignal?: number
+  focusTarget?: {
+    sessionId: string
+    partId: string
+    path: string
+    nonce: number
+  } | null
   onGoChat: () => void
   onFilesChanged?: () => void
   onOpenInEditor?: (relativePath: string) => void
+  onOpenMediaFile?: (relativePath: string) => void
   onOpenRequestedChat?: (sessionId: string, draftPrompt?: string) => void
   onAuditPaths?: (paths: string[]) => void
 }
@@ -66,7 +74,7 @@ function sessionIsRunning(state: ChatSessionState): boolean {
 function revertConfirmation(targets: ChangeFileEntry[], singlePath: string | null): string {
   const hasAdded = targets.some((file) => file.status === 'added')
   if (singlePath === null) {
-    return `Revert ${targets.length} pending change${targets.length === 1 ? '' : 's'}?\n\n${
+    return `Revert ${targets.length} change${targets.length === 1 ? '' : 's'}?\n\n${
       hasAdded ? 'New files created in this turn will be deleted. ' : ''
     }Modified or deleted files will be restored to their state before this turn.`
   }
@@ -77,15 +85,36 @@ function revertConfirmation(targets: ChangeFileEntry[], singlePath: string | nul
 
 export function ReviewPanel({
   project,
+  embedded = false,
+  diffViewMode = 'unified',
   closeSignal = 0,
+  focusTarget = null,
   onGoChat,
   onFilesChanged,
   onOpenInEditor,
+  onOpenMediaFile,
   onOpenRequestedChat,
   onAuditPaths
 }: ReviewPanelProps): React.JSX.Element {
   const [entries, setEntries] = useState<ReviewEntry[]>([])
-  const [selected, setSelected] = useState<SelectedFile | null>(null)
+  const [selected, setSelected] = useState<SelectedFile | null>(() =>
+    focusTarget
+      ? {
+          sessionId: focusTarget.sessionId,
+          partId: focusTarget.partId,
+          path: focusTarget.path
+        }
+      : null
+  )
+  const pendingFocusRef = useRef<SelectedFile | null>(
+    focusTarget
+      ? {
+          sessionId: focusTarget.sessionId,
+          partId: focusTarget.partId,
+          path: focusTarget.path
+        }
+      : null
+  )
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [busyKey, setBusyKey] = useState<string | null>(null)
@@ -119,11 +148,29 @@ export function ReviewPanel({
     }
   }, [closeSignal])
 
+  useEffect(() => {
+    if (!focusTarget) {
+      return
+    }
+    const target: SelectedFile = {
+      sessionId: focusTarget.sessionId,
+      partId: focusTarget.partId,
+      path: focusTarget.path
+    }
+    pendingFocusRef.current = target
+    setSelected(target)
+    setRefreshTick((tick) => tick + 1)
+  }, [focusTarget])
+
   // Single push subscription: patch session metadata and change parts in place
   // instead of refetching the whole list on every accept/revert or turn update.
   useEffect(() => {
     return window.roblue.chat.onEvent((event) => {
       const currentProjectId = projectIdRef.current
+      if (event.type === 'session_rewound') {
+        setRefreshTick((tick) => tick + 1)
+        return
+      }
       if (event.type === 'session_updated') {
         const session = event.session
         if (session.projectId !== currentProjectId) {
@@ -223,7 +270,9 @@ export function ReviewPanel({
       lastFetchProjectRef.current = project.id
       sessionMetaRef.current.clear()
       setEntries([])
-      setSelected(null)
+      if (!pendingFocusRef.current) {
+        setSelected(null)
+      }
       setError(null)
       setBusyKey(null)
     }
@@ -248,15 +297,22 @@ export function ReviewPanel({
         }
         setEntries(next)
         setSelected((previous) => {
-          if (
-            previous &&
-            next.some(
-              (entry) =>
-                entry.sessionId === previous.sessionId &&
-                entry.part.id === previous.partId &&
-                entry.part.files.some((file) => file.path === previous.path)
+          const matches = (target: SelectedFile | null): boolean =>
+            Boolean(
+              target &&
+                next.some(
+                  (entry) =>
+                    entry.sessionId === target.sessionId &&
+                    entry.part.id === target.partId &&
+                    entry.part.files.some((file) => file.path === target.path)
+                )
             )
-          ) {
+          if (pendingFocusRef.current && matches(pendingFocusRef.current)) {
+            const target = pendingFocusRef.current
+            pendingFocusRef.current = null
+            return target
+          }
+          if (previous && matches(previous)) {
             return previous
           }
           const firstEntry = next[0]
@@ -300,44 +356,41 @@ export function ReviewPanel({
   )
   const selectedLocked = selectedEntry ? sessionIsRunning(selectedEntry.sessionState) : false
 
-  async function handleDecide(
+  async function handleRevert(
     entry: ReviewEntry,
-    action: 'accept' | 'revert',
     singlePath: string | null
   ): Promise<void> {
     if (busyKey !== null || sessionIsRunning(entry.sessionState)) {
       return
     }
-    const pendingFiles = entry.part.files.filter((file) => file.decision === 'pending')
+    const revertibleFiles = entry.part.files.filter((file) => file.decision !== 'reverted')
     const targets =
       singlePath === null
-        ? pendingFiles
-        : pendingFiles.filter((file) => file.path === singlePath)
+        ? revertibleFiles
+        : revertibleFiles.filter((file) => file.path === singlePath)
     if (targets.length === 0) {
       return
     }
-    if (action === 'revert') {
-      const confirmed = await confirm({
-        title: singlePath === null ? 'Revert changes?' : 'Revert file?',
-        message: revertConfirmation(targets, singlePath),
-        confirmLabel: 'Revert',
-        tone: 'danger'
-      })
-      if (!confirmed) {
-        return
-      }
+    const confirmed = await confirm({
+      title: singlePath === null ? 'Revert turn changes?' : 'Revert file?',
+      message: revertConfirmation(targets, singlePath),
+      confirmLabel: 'Revert',
+      tone: 'danger'
+    })
+    if (!confirmed) {
+      return
     }
 
     const projectIdAtStart = project.id
     if (projectIdRef.current !== projectIdAtStart) {
       return
     }
-    setBusyKey(`${entry.part.id}:${action}:${singlePath ?? '*'}`)
+    setBusyKey(`${entry.part.id}:revert:${singlePath ?? '*'}`)
     try {
       const result = await window.roblue.chat.decideChanges(
         entry.sessionId,
         entry.part.turnId,
-        action,
+        'revert',
         singlePath === null ? null : [singlePath]
       )
       if (projectIdRef.current !== projectIdAtStart) {
@@ -365,7 +418,7 @@ export function ReviewPanel({
     } catch (caught) {
       if (projectIdRef.current === projectIdAtStart) {
         pushToast({
-          message: caught instanceof Error ? caught.message : 'The review action failed.',
+          message: caught instanceof Error ? caught.message : 'The revert action failed.',
           tone: 'danger'
         })
       }
@@ -518,22 +571,27 @@ export function ReviewPanel({
   }
 
   return (
-    <div className="review-panel" data-testid="review-panel">
-      <div className="review-panel__head">
-        <div>
-          <h2>Agent changes</h2>
-          <p>Accept or revert per-turn diffs.</p>
+    <div
+      className={`review-panel ${embedded ? 'review-panel--embedded' : ''}`}
+      data-testid="review-panel"
+    >
+      {!embedded ? (
+        <div className="review-panel__head">
+          <div>
+            <h2>Turn history</h2>
+            <p>Inspect per-turn diffs or revert a turn.</p>
+          </div>
+          <button
+            type="button"
+            className="btn btn--secondary btn--small"
+            onClick={() => setRefreshTick((tick) => tick + 1)}
+            disabled={loading || busy}
+          >
+            <Icon name="refresh" size={14} />
+            {loading ? 'Refreshing…' : 'Refresh'}
+          </button>
         </div>
-        <button
-          type="button"
-          className="btn btn--secondary btn--small"
-          onClick={() => setRefreshTick((tick) => tick + 1)}
-          disabled={loading || busy}
-        >
-          <Icon name="refresh" size={14} />
-          {loading ? 'Refreshing…' : 'Refresh'}
-        </button>
-      </div>
+      ) : null}
 
       {loading && entries.length === 0 ? (
         <div className="review-loading" role="status">
@@ -551,15 +609,42 @@ export function ReviewPanel({
             <Icon name="columns" size={26} />
           </div>
           <h3>No agent changes yet</h3>
-          <p>Edits from Chat appear here for side-by-side review.</p>
-          <button type="button" className="btn btn--primary" onClick={onGoChat}>
-            <Icon name="message" size={16} />
-            Open Chat
-          </button>
+          <p>Edits from Chat appear here for review.</p>
+          <div className="review-actions">
+            {embedded ? (
+              <button
+                type="button"
+                className="btn btn--secondary"
+                onClick={() => setRefreshTick((tick) => tick + 1)}
+                disabled={loading || busy}
+              >
+                <Icon name="refresh" size={15} />
+                {loading ? 'Refreshing…' : 'Refresh'}
+              </button>
+            ) : null}
+            <button type="button" className="btn btn--primary" onClick={onGoChat}>
+              <Icon name="message" size={16} />
+              Back to Chat
+            </button>
+          </div>
         </div>
       ) : (
         <div className="review-content">
           <div className="review-list" data-testid="review-list">
+            {embedded ? (
+              <div className="review-list__toolbar">
+                <span>Turn history</span>
+                <button
+                  type="button"
+                  className="btn btn--ghost btn--small"
+                  onClick={() => setRefreshTick((tick) => tick + 1)}
+                  disabled={loading || busy}
+                >
+                  <Icon name="refresh" size={13} />
+                  {loading ? 'Refreshing…' : 'Refresh'}
+                </button>
+              </div>
+            ) : null}
             {error ? (
               <div className="notice notice--danger" role="alert">
                 <Icon name="alert" size={15} />
@@ -567,7 +652,8 @@ export function ReviewPanel({
               </div>
             ) : null}
             {entries.map((entry) => {
-              const pending = entry.part.files.filter((file) => file.decision === 'pending')
+              const revertible = entry.part.files.filter((file) => file.decision !== 'reverted')
+              const revertedCount = entry.part.files.length - revertible.length
               const locked = sessionIsRunning(entry.sessionState)
               return (
                 <section
@@ -580,29 +666,14 @@ export function ReviewPanel({
                       <strong>{entry.sessionTitle}</strong>
                       <span>
                         {new Date(entry.part.createdAt).toLocaleString()} ·{' '}
-                        {pending.length > 0 ? `${pending.length} pending` : 'All reviewed'}
+                        {entry.part.files.length} file{entry.part.files.length === 1 ? '' : 's'}
+                        {revertedCount > 0
+                          ? revertedCount === entry.part.files.length
+                            ? ' · All reverted'
+                            : ` · ${revertedCount} reverted`
+                          : ''}
                       </span>
                     </div>
-                    {pending.length > 0 && !locked ? (
-                      <div className="review-actions">
-                        <button
-                          type="button"
-                          className="btn btn--secondary btn--small"
-                          onClick={() => void handleDecide(entry, 'accept', null)}
-                          disabled={busy}
-                        >
-                          Accept all
-                        </button>
-                        <button
-                          type="button"
-                          className="btn btn--ghost btn--small"
-                          onClick={() => void handleDecide(entry, 'revert', null)}
-                          disabled={busy}
-                        >
-                          Revert all
-                        </button>
-                      </div>
-                    ) : null}
                   </div>
 
                   {locked ? (
@@ -802,13 +873,17 @@ export function ReviewPanel({
                             aria-pressed={isSelected}
                             data-testid={`review-file-${file.path}`}
                             data-path={file.path}
-                            onClick={() =>
+                            onClick={() => {
+                              if (classifyMediaPath(file.path) && onOpenMediaFile) {
+                                onOpenMediaFile(file.path)
+                                return
+                              }
                               setSelected({
                                 sessionId: entry.sessionId,
                                 partId: entry.part.id,
                                 path: file.path
                               })
-                            }
+                            }}
                           >
                             <span
                               className={`review-file__status review-file__status--${file.status}`}
@@ -820,18 +895,26 @@ export function ReviewPanel({
                               <span className="diff-stat diff-stat--add">+{file.additions}</span>
                               <span className="diff-stat diff-stat--del">-{file.deletions}</span>
                             </span>
-                            <StatusPill tone={changeDecisionTone(file.decision)}>
-                              {changeDecisionLabel(file.decision)}
-                            </StatusPill>
+                            {file.decision === 'reverted' ? (
+                              <StatusPill tone="neutral">Reverted</StatusPill>
+                            ) : null}
                           </button>
                           {file.status !== 'deleted' && onOpenInEditor ? (
                             <button
                               type="button"
                               className="btn btn--ghost btn--small review-file__open"
-                              title={`Open ${file.path} in editor`}
-                              onClick={() => onOpenInEditor(file.path)}
+                              title={
+                                classifyMediaPath(file.path)
+                                  ? `Preview ${file.path}`
+                                  : `Open ${file.path} in editor`
+                              }
+                              onClick={() =>
+                                classifyMediaPath(file.path) && onOpenMediaFile
+                                  ? onOpenMediaFile(file.path)
+                                  : onOpenInEditor(file.path)
+                              }
                             >
-                              Open in Editor
+                              {classifyMediaPath(file.path) ? 'Preview' : 'Open in Editor'}
                             </button>
                           ) : null}
                         </div>
@@ -857,9 +940,9 @@ export function ReviewPanel({
                       <StatusPill tone={changeStatusTone(selectedFile.status)}>
                         {changeStatusLabel(selectedFile.status)}
                       </StatusPill>
-                      <StatusPill tone={changeDecisionTone(selectedFile.decision)}>
-                        {changeDecisionLabel(selectedFile.decision)}
-                      </StatusPill>
+                      {selectedFile.decision === 'reverted' ? (
+                        <StatusPill tone="neutral">Reverted</StatusPill>
+                      ) : null}
                       <span className="diff-stat diff-stat--add">
                         +{selectedFile.additions}
                       </span>
@@ -869,46 +952,43 @@ export function ReviewPanel({
                     </div>
                   </div>
                   <div className="review-actions">
-                    {selectedFile.decision === 'pending' && !selectedLocked ? (
-                      <>
-                        <button
-                          type="button"
-                          className="btn btn--secondary btn--small"
-                          onClick={() => void handleDecide(selectedEntry, 'accept', selectedFile.path)}
-                          disabled={busy}
-                        >
-                          <Icon name="check" size={14} />
-                          Accept
-                        </button>
-                        <button
-                          type="button"
-                          className="btn btn--ghost btn--small"
-                          onClick={() => void handleDecide(selectedEntry, 'revert', selectedFile.path)}
-                          disabled={busy}
-                        >
-                          Revert
-                        </button>
-                      </>
+                    {selectedFile.decision !== 'reverted' &&
+                    Boolean(selectedEntry.part.snapshotDir) &&
+                    !selectedLocked ? (
+                      <button
+                        type="button"
+                        className="btn btn--ghost btn--small"
+                        onClick={() => void handleRevert(selectedEntry, selectedFile.path)}
+                        disabled={busy}
+                      >
+                        Revert
+                      </button>
                     ) : null}
-                    <button
-                      type="button"
-                      className="icon-btn"
-                      aria-label="Close diff preview"
-                      title="Close diff preview (Ctrl+W)"
-                      onClick={() => setSelected(null)}
-                    >
-                      <Icon name="close" size={14} />
-                    </button>
+                    {!embedded ? (
+                      <button
+                        type="button"
+                        className="icon-btn"
+                        aria-label="Close diff preview"
+                        title="Close diff preview (Ctrl+W)"
+                        onClick={() => setSelected(null)}
+                      >
+                        <Icon name="close" size={14} />
+                      </button>
+                    ) : null}
                   </div>
                 </div>
                 <div className="review-detail__diff">
-                  <SideBySideDiff file={selectedFile} />
+                  <SideBySideDiff
+                    file={selectedFile}
+                    mode={diffViewMode}
+                    projectId={project.id}
+                  />
                 </div>
               </>
             ) : (
               <div className="review-detail__placeholder">
                 <Icon name="columns" size={24} />
-                <p>Select a changed file to view its side-by-side diff.</p>
+                <p>Select a changed file to view its diff.</p>
               </div>
             )}
           </div>

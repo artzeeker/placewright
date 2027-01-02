@@ -1,19 +1,42 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type { KeyboardEvent as ReactKeyboardEvent } from 'react'
+import type {
+  ClipboardEvent as ReactClipboardEvent,
+  DragEvent as ReactDragEvent,
+  KeyboardEvent as ReactKeyboardEvent
+} from 'react'
 import type {
   AgentDetection,
   AgentId,
+  ChatAvailableCommand,
   ChatConfigOptionView,
+  ChatImageAttachment,
   ChatPermissionMode,
   ChatSessionState,
+  ChatSessionUsage,
   FeatureAgentConfig,
   FileNode,
+  PlanPart,
   RolePresetSummary
 } from '@shared/contracts'
-import { isAgentId } from '@shared/contracts'
-import { EffortSelect, ModelSelect } from './AgentModelPicker'
+import { ChatBackgroundCommands } from './ChatBackgroundCommands'
+import { ChatContextPopover } from './ChatContextPopover'
+import { ChatModelPopover } from './ChatModelPopover'
+import { ChatPermissionPopover } from './ChatPermissionPopover'
+import { ChatTasksDock } from './ChatTasksDock'
 import { Icon } from './Icon'
+import {
+  findSlashCommand,
+  isBuiltinSlashCommand,
+  mergeAndFilterSlashCommands,
+  toWorkspaceMentionPath,
+  type ContextMeterView,
+  type SlashCommandItem,
+  type SlashCommandMatch,
+  type UnifiedBackgroundCommand
+} from '../lib/chatCommands'
+import { extractClipboardImages, MAX_CHAT_IMAGES, normalizeImageFile } from '../lib/chatImages'
 import { getStudioCache, patchStudioCache } from '../lib/studioCache'
+import { pushToast } from '../lib/toast'
 
 export interface DraftOverride {
   text: string
@@ -21,6 +44,7 @@ export interface DraftOverride {
 }
 
 const draftCache = new Map<string, string>()
+const draftImagesCache = new Map<string, ChatImageAttachment[]>()
 const fileListCache = new Map<string, string[]>()
 const fileListRequests = new Map<string, Promise<string[]>>()
 
@@ -32,6 +56,19 @@ export function getChatDraft(sessionId: string): string {
 
 export function clearChatDraft(sessionId: string): void {
   draftCache.delete(sessionId)
+  draftImagesCache.delete(sessionId)
+}
+
+function getChatDraftImages(sessionId: string): ChatImageAttachment[] {
+  return draftImagesCache.get(sessionId) ?? []
+}
+
+function setChatDraftImages(sessionId: string, images: ChatImageAttachment[]): void {
+  if (images.length > 0) {
+    draftImagesCache.set(sessionId, images)
+  } else {
+    draftImagesCache.delete(sessionId)
+  }
 }
 
 function setChatDraft(sessionId: string, text: string): void {
@@ -157,19 +194,40 @@ interface ChatComposerProps {
   newChatAgentReady: boolean
   newChatModelId: string | null
   newChatEffort: string | null
+  sessionAgentId?: AgentId | null
+  sessionLocked?: boolean
   featureAgentConfig?: FeatureAgentConfig
   configOptions?: ChatConfigOptionView[]
   configBusyId?: string | null
   onConfigChange?: (option: ChatConfigOptionView, value: string) => void
+  onSwitchSessionAgent?: (
+    agentId: AgentId,
+    modelId: string | null,
+    effort: string | null
+  ) => void
   onSelectAgent: (agentId: AgentId) => void
   onSetFeatureAgent?: (config: FeatureAgentConfig) => void
   onSelectRole?: (roleId: string | null) => void
   onChangePermissionMode: (mode: ChatPermissionMode) => void
-  onSend: (text: string) => Promise<boolean>
+  onSend: (text: string, images?: ChatImageAttachment[]) => Promise<boolean>
   onQueue: (text: string) => void
   onRemoveQueued: (index: number) => void
+  onEditQueued?: (index: number) => void
+  onClearQueued?: () => void
   onCancel: () => void
   onDismissError: () => void
+  plan?: PlanPart | null
+  tasksExpanded?: boolean
+  onToggleTasks?: () => void
+  backgroundCommands?: UnifiedBackgroundCommand[]
+  onKillBackgroundCommand?: (commandId: string) => void
+  onDismissBackgroundCommand?: (commandId: string) => void
+  availableCommands?: ChatAvailableCommand[]
+  onRunSlashCommand?: (commandName: string) => boolean
+  usage?: ChatSessionUsage | null
+  usageDisplay?: { text: string; title: string } | null
+  contextMeter?: ContextMeterView | null
+  lastUserPrompt?: string | null
 }
 
 function previewQueued(message: string): string {
@@ -218,10 +276,13 @@ export const ChatComposer = memo(function ChatComposer({
   newChatAgentReady,
   newChatModelId,
   newChatEffort,
+  sessionAgentId = null,
+  sessionLocked = false,
   featureAgentConfig,
   configOptions = [],
   configBusyId = null,
   onConfigChange,
+  onSwitchSessionAgent,
   onSelectAgent,
   onSetFeatureAgent,
   onSelectRole,
@@ -229,12 +290,30 @@ export const ChatComposer = memo(function ChatComposer({
   onSend,
   onQueue,
   onRemoveQueued,
+  onEditQueued,
+  onClearQueued,
   onCancel,
-  onDismissError
+  onDismissError,
+  plan = null,
+  tasksExpanded = false,
+  onToggleTasks,
+  backgroundCommands = [],
+  onKillBackgroundCommand,
+  onDismissBackgroundCommand,
+  availableCommands = [],
+  onRunSlashCommand,
+  usage = null,
+  usageDisplay = null,
+  contextMeter = null,
+  lastUserPrompt = null
 }: ChatComposerProps) {
   const [input, setInput] = useState<string>(() => getChatDraft(sessionId))
+  const [images, setImages] = useState<ChatImageAttachment[]>(() => getChatDraftImages(sessionId))
+  const [dragOver, setDragOver] = useState(false)
   const [mention, setMention] = useState<MentionState | null>(null)
   const [mentionIndex, setMentionIndex] = useState(0)
+  const [slash, setSlash] = useState<SlashCommandMatch | null>(null)
+  const [slashIndex, setSlashIndex] = useState(0)
   const [projectFiles, setProjectFiles] = useState<string[] | null>(() =>
     projectId ? (fileListCache.get(projectId) ?? null) : null
   )
@@ -242,8 +321,10 @@ export const ChatComposer = memo(function ChatComposer({
   const [toolHint, setToolHint] = useState<string | null>(null)
   const [attachingConsole, setAttachingConsole] = useState(false)
   const [plusMenuOpen, setPlusMenuOpen] = useState(false)
+  const [queueExpanded, setQueueExpanded] = useState(true)
 
   const textareaRef = useRef<HTMLTextAreaElement>(null)
+  const fileInputRef = useRef<HTMLInputElement>(null)
   const plusWrapRef = useRef<HTMLDivElement>(null)
   const previousSessionIdRef = useRef(sessionId)
   const appliedOverrideRef = useRef<number | null>(null)
@@ -251,8 +332,12 @@ export const ChatComposer = memo(function ChatComposer({
   const submitLockRef = useRef(false)
   const inputRef = useRef(input)
   inputRef.current = input
+  const imagesRef = useRef(images)
+  imagesRef.current = images
   const mountedRef = useRef(true)
   const hintTimerRef = useRef<number | null>(null)
+  const escArmTimerRef = useRef<number | null>(null)
+  const escArmedRef = useRef(false)
 
   useEffect(() => {
     mountedRef.current = true
@@ -261,6 +346,10 @@ export const ChatComposer = memo(function ChatComposer({
       if (hintTimerRef.current !== null) {
         window.clearTimeout(hintTimerRef.current)
         hintTimerRef.current = null
+      }
+      if (escArmTimerRef.current !== null) {
+        window.clearTimeout(escArmTimerRef.current)
+        escArmTimerRef.current = null
       }
     }
   }, [])
@@ -309,18 +398,27 @@ export const ChatComposer = memo(function ChatComposer({
       return
     }
     previousSessionIdRef.current = sessionId
-    // Preserve any text typed while promoting a draft into its new session ID.
+    // Preserve any text and images typed while promoting a draft into its new session ID.
     if (previous === DRAFT_SESSION_KEY && sessionId !== DRAFT_SESSION_KEY) {
       const liveText = inputRef.current
       if (liveText.length > 0) {
         setChatDraft(sessionId, liveText)
       }
+      const liveImages = imagesRef.current
+      if (liveImages.length > 0) {
+        setChatDraftImages(sessionId, liveImages)
+      }
       clearChatDraft(DRAFT_SESSION_KEY)
       return
     }
     setInput(getChatDraft(sessionId))
+    const nextImages = getChatDraftImages(sessionId)
+    setImages(nextImages)
+    imagesRef.current = nextImages
     setMention(null)
     setMentionIndex(0)
+    setSlash(null)
+    setSlashIndex(0)
     setToolHint(null)
     setPlusMenuOpen(false)
   }, [sessionId])
@@ -350,6 +448,8 @@ export const ChatComposer = memo(function ChatComposer({
     setChatDraft(sessionId, draftOverride.text)
     setMention(null)
     setMentionIndex(0)
+    setSlash(null)
+    setSlashIndex(0)
     requestAnimationFrame(() => {
       const element = textareaRef.current
       if (!element) {
@@ -395,10 +495,137 @@ export const ChatComposer = memo(function ChatComposer({
     filteredFiles.length === 0 ? 0 : Math.min(mentionIndex, filteredFiles.length - 1)
 
   const isBusyTurn = sending || state === 'starting' || state === 'running'
+  const hasTasksDock = Boolean(plan && plan.entries.length > 0)
+  const filteredSlashCommands = useMemo(
+    () =>
+      slash
+        ? mergeAndFilterSlashCommands(availableCommands, slash.query, {
+            hasQueue: queued.length > 0,
+            isRunning: state === 'running',
+            hasTasks: hasTasksDock
+          })
+        : [],
+    [availableCommands, hasTasksDock, queued.length, slash, state]
+  )
+  const activeSlashIndex =
+    filteredSlashCommands.length === 0
+      ? 0
+      : Math.min(slashIndex, filteredSlashCommands.length - 1)
+
   const canType = projectPath !== null && state !== 'error' && state !== 'cancelling'
   const canSend =
-    canType && !isBusyTurn && (state === 'ready' || state === 'detached') && input.trim().length > 0
+    canType &&
+    !isBusyTurn &&
+    (state === 'ready' || state === 'detached') &&
+    (input.trim().length > 0 || images.length > 0)
   const canQueue = canType && isBusyTurn && input.trim().length > 0
+
+  async function addImageFiles(files: File[]): Promise<void> {
+    if (!canType || files.length === 0) {
+      return
+    }
+    const available = MAX_CHAT_IMAGES - imagesRef.current.length
+    if (available <= 0) {
+      pushToast({ message: `Up to ${MAX_CHAT_IMAGES} images can be attached per message.`, tone: 'warning' })
+      return
+    }
+    const slice = files.slice(0, available)
+    const added: ChatImageAttachment[] = []
+    for (let i = 0; i < slice.length; i += 1) {
+      try {
+        const attachment = await normalizeImageFile(
+          slice[i],
+          `Image #${imagesRef.current.length + added.length + 1}`
+        )
+        added.push(attachment)
+      } catch (err) {
+        pushToast({
+          message: err instanceof Error ? err.message : 'Could not attach image.',
+          tone: 'danger'
+        })
+      }
+    }
+    if (added.length > 0 && mountedRef.current) {
+      const next = [...imagesRef.current, ...added].slice(0, MAX_CHAT_IMAGES)
+      imagesRef.current = next
+      setImages(next)
+      setChatDraftImages(sessionId, next)
+    }
+    if (files.length > available) {
+      pushToast({ message: `Attached first ${available} image(s) (limit ${MAX_CHAT_IMAGES}).`, tone: 'warning' })
+    }
+  }
+
+  function removeImage(id: string): void {
+    const next = imagesRef.current.filter((img) => img.id !== id)
+    imagesRef.current = next
+    setImages(next)
+    setChatDraftImages(sessionId, next)
+  }
+
+  function handlePaste(event: ReactClipboardEvent<HTMLTextAreaElement>): void {
+    const pastedImages = extractClipboardImages(event.clipboardData)
+    if (pastedImages.length === 0) {
+      return
+    }
+    const hasText = Boolean(event.clipboardData?.getData('text/plain'))
+    if (!hasText) {
+      event.preventDefault()
+    }
+    void addImageFiles(pastedImages)
+  }
+
+  function handleDragOver(event: ReactDragEvent<HTMLDivElement>): void {
+    if (!canType) {
+      return
+    }
+    const hasFiles = Array.from(event.dataTransfer?.items ?? []).some(
+      (item) => item.kind === 'file'
+    )
+    if (hasFiles) {
+      event.preventDefault()
+      if (!dragOver) {
+        setDragOver(true)
+      }
+    }
+  }
+
+  function handleDragLeave(event: ReactDragEvent<HTMLDivElement>): void {
+    if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+      setDragOver(false)
+    }
+  }
+
+  function handleDrop(event: ReactDragEvent<HTMLDivElement>): void {
+    setDragOver(false)
+    const droppedImages = extractClipboardImages(event.dataTransfer)
+    const allFiles = Array.from(event.dataTransfer?.files ?? [])
+    const nonImageFiles = allFiles.filter((file) => !file.type.startsWith('image/'))
+    if (droppedImages.length === 0 && nonImageFiles.length === 0) {
+      return
+    }
+    event.preventDefault()
+    if (droppedImages.length > 0) {
+      void addImageFiles(droppedImages)
+    }
+    if (nonImageFiles.length > 0) {
+      const mentions: string[] = []
+      for (const file of nonImageFiles) {
+        const fsPath = window.roblue.files.getPathForFile?.(file) ?? null
+        const target = toWorkspaceMentionPath(fsPath || file.name, projectPath)
+        if (target) {
+          mentions.push(`@${target}`)
+        }
+      }
+      if (mentions.length > 0) {
+        const current = inputRef.current.trimEnd()
+        applyDraft(
+          current ? `${current} ${mentions.join(' ')} ` : `${mentions.join(' ')} `,
+          `Referenced ${mentions.length} file${mentions.length === 1 ? '' : 's'}.`
+        )
+      }
+    }
+  }
 
   function showToolHint(message: string): void {
     setToolHint(message)
@@ -418,7 +645,25 @@ export const ChatComposer = memo(function ChatComposer({
     if (!element) {
       return
     }
-    const next = findMention(element.value, element.selectionStart ?? element.value.length)
+    const caret = element.selectionStart ?? element.value.length
+    const nextSlash = findSlashCommand(element.value, caret)
+    setSlash((previous) => {
+      if (previous === null) {
+        return previous
+      }
+      if (nextSlash === null) {
+        return null
+      }
+      if (
+        previous.start === nextSlash.start &&
+        previous.query === nextSlash.query &&
+        previous.end === nextSlash.end
+      ) {
+        return previous
+      }
+      return nextSlash
+    })
+    const next = nextSlash ? null : findMention(element.value, caret)
     setMention((previous) => {
       if (previous === null) {
         return previous
@@ -441,9 +686,29 @@ export const ChatComposer = memo(function ChatComposer({
     setInput(value)
     setChatDraft(sessionId, value)
     const caret = textareaRef.current?.selectionStart ?? value.length
-    setMention(findMention(value, caret))
+    const nextSlash = findSlashCommand(value, caret)
+    setSlash(nextSlash)
+    setSlashIndex(0)
+    setMention(nextSlash ? null : findMention(value, caret))
     setMentionIndex(0)
     setToolHint(null)
+  }
+
+  function selectSlashCommand(item: SlashCommandItem): void {
+    if (item.source === 'workspace') {
+      setInput('')
+      inputRef.current = ''
+      setChatDraft(sessionId, '')
+      setSlash(null)
+      setSlashIndex(0)
+      onRunSlashCommand?.(item.name)
+      requestAnimationFrame(() => textareaRef.current?.focus())
+      return
+    }
+    const next = `/${item.name} `
+    applyDraft(next)
+    setSlash(null)
+    setSlashIndex(0)
   }
 
   function applyDraft(next: string, message?: string): void {
@@ -583,23 +848,30 @@ export const ChatComposer = memo(function ChatComposer({
 
   async function handleSend(): Promise<void> {
     const content = inputRef.current.trim()
-    if (!content || !canSend || submitLockRef.current) {
+    const attached = imagesRef.current
+    if ((!content && attached.length === 0) || !canSend || submitLockRef.current) {
       return
     }
     submitLockRef.current = true
     // Clear synchronously for instant 0ms feedback and keep focus on composer.
     setInput('')
     inputRef.current = ''
+    setImages([])
+    imagesRef.current = []
     setChatDraft(sessionId, '')
+    setChatDraftImages(sessionId, [])
     setMention(null)
     setMentionIndex(0)
     requestAnimationFrame(() => textareaRef.current?.focus())
     try {
-      const accepted = await onSend(content)
-      if (!accepted && mountedRef.current && !inputRef.current) {
+      const accepted = await onSend(content, attached.length > 0 ? attached : undefined)
+      if (!accepted && mountedRef.current && !inputRef.current && imagesRef.current.length === 0) {
         setInput(content)
         inputRef.current = content
+        setImages(attached)
+        imagesRef.current = attached
         setChatDraft(sessionId, content)
+        setChatDraftImages(sessionId, attached)
       }
     } finally {
       submitLockRef.current = false
@@ -620,6 +892,37 @@ export const ChatComposer = memo(function ChatComposer({
   }
 
   function handleKeyDown(event: ReactKeyboardEvent<HTMLTextAreaElement>): void {
+    if (slash) {
+      if (event.key === 'ArrowDown') {
+        event.preventDefault()
+        if (filteredSlashCommands.length > 0) {
+          setSlashIndex((activeSlashIndex + 1) % filteredSlashCommands.length)
+        }
+        return
+      }
+      if (event.key === 'ArrowUp') {
+        event.preventDefault()
+        if (filteredSlashCommands.length > 0) {
+          setSlashIndex(
+            (activeSlashIndex - 1 + filteredSlashCommands.length) % filteredSlashCommands.length
+          )
+        }
+        return
+      }
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        setSlash(null)
+        return
+      }
+      if ((event.key === 'Enter' && !event.shiftKey) || event.key === 'Tab') {
+        if (filteredSlashCommands.length > 0) {
+          event.preventDefault()
+          selectSlashCommand(filteredSlashCommands[activeSlashIndex])
+          return
+        }
+        setSlash(null)
+      }
+    }
     if (mention) {
       if (event.key === 'ArrowDown') {
         event.preventDefault()
@@ -650,7 +953,59 @@ export const ChatComposer = memo(function ChatComposer({
         return
       }
     }
+    if (
+      event.key === 'Escape' &&
+      state === 'running' &&
+      !plusMenuOpen &&
+      !stopping
+    ) {
+      event.preventDefault()
+      if (escArmedRef.current) {
+        escArmedRef.current = false
+        if (escArmTimerRef.current !== null) {
+          window.clearTimeout(escArmTimerRef.current)
+          escArmTimerRef.current = null
+        }
+        onCancel()
+      } else {
+        escArmedRef.current = true
+        showToolHint('Press Esc again to stop the agent.')
+        if (escArmTimerRef.current !== null) {
+          window.clearTimeout(escArmTimerRef.current)
+        }
+        escArmTimerRef.current = window.setTimeout(() => {
+          escArmTimerRef.current = null
+          escArmedRef.current = false
+        }, 1800)
+      }
+      return
+    }
+    if (
+      event.key === 'ArrowUp' &&
+      !input &&
+      images.length === 0 &&
+      lastUserPrompt &&
+      !event.shiftKey &&
+      !event.ctrlKey &&
+      !event.metaKey
+    ) {
+      event.preventDefault()
+      applyDraft(lastUserPrompt)
+      return
+    }
     if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+      const trimmed = inputRef.current.trim()
+      if (trimmed.startsWith('/') && !trimmed.includes(' ') && isBuiltinSlashCommand(trimmed)) {
+        const name = trimmed.slice(1).toLowerCase()
+        if (onRunSlashCommand?.(name)) {
+          event.preventDefault()
+          setInput('')
+          inputRef.current = ''
+          setChatDraft(sessionId, '')
+          setSlash(null)
+          return
+        }
+      }
       event.preventDefault()
       if (isBusyTurn) {
         if (canQueue) {
@@ -661,6 +1016,17 @@ export const ChatComposer = memo(function ChatComposer({
       }
     }
   }
+
+  const activeRole = useMemo(
+    () => (selectedRoleId ? (roles.find((role) => role.id === selectedRoleId) ?? null) : null),
+    [roles, selectedRoleId]
+  )
+  const showTasksDock = hasTasksDock && Boolean(onToggleTasks)
+  const showUpperDock = showTasksDock || queued.length > 0
+  const hasVisibleAgentControls = agentOptions.length > 0 || configOptions.length > 0
+  void newChatAgentReady
+  void newChatModelId
+  void newChatEffort
 
   const inlineStatus =
     toolHint ??
@@ -683,32 +1049,58 @@ export const ChatComposer = memo(function ChatComposer({
           </button>
         </div>
       ) : null}
-      {queued.length > 0 ? (
-        <div className="chat-queue" data-testid="queued-messages" aria-label="Queued messages">
-          <div className="chat-queue__list">
-            {queued.map((message, index) => (
-              <span
-                className="chat-queue__pill"
-                data-testid="queued-message"
-                key={`${index}:${message}`}
-              >
-                <span className="chat-queue__preview" title={message}>
-                  {index === 0 ? 'Queued next: ' : 'Queued: '}"{previewQueued(message)}"
-                </span>
+      {backgroundCommands.length > 0 ? (
+        <ChatBackgroundCommands
+          commands={backgroundCommands}
+          onKill={(commandId) => onKillBackgroundCommand?.(commandId)}
+          onDismiss={(commandId) => onDismissBackgroundCommand?.(commandId)}
+          onCancelTurn={onCancel}
+        />
+      ) : null}
+      {slash ? (
+        <div
+          className="file-mention slash-menu"
+          role="listbox"
+          aria-label="Slash commands"
+          data-testid="slash-command-popover"
+        >
+          <div className="file-mention__head">
+            <span>Commands</span>
+            <span className="file-mention__hint">
+              {slash.query ? `/${slash.query}` : '↑↓ navigate · Enter run'}
+            </span>
+          </div>
+          <div className="file-mention__list">
+            {filteredSlashCommands.length > 0 ? (
+              filteredSlashCommands.map((item, index) => (
                 <button
+                  key={`${item.source}:${item.name}`}
                   type="button"
-                  className="chat-queue__remove"
-                  title="Remove queued message"
-                  onClick={() => onRemoveQueued(index)}
+                  role="option"
+                  aria-selected={index === activeSlashIndex}
+                  data-testid={`slash-command-item-${item.name}`}
+                  className={`file-mention__item slash-menu__item ${index === activeSlashIndex ? 'is-active' : ''}`}
+                  onMouseDown={(event) => event.preventDefault()}
+                  onMouseEnter={() => setSlashIndex(index)}
+                  onClick={() => selectSlashCommand(item)}
                 >
-                  Remove
+                  <span className="slash-menu__name">/{item.name}</span>
+                  <span className="slash-menu__desc">{item.description}</span>
+                  {item.inputHint ? (
+                    <span className="slash-menu__hint">{item.inputHint}</span>
+                  ) : null}
+                  <span className={`slash-menu__badge slash-menu__badge--${item.source}`}>
+                    {item.source === 'agent' ? 'Agent' : 'App'}
+                  </span>
                 </button>
-              </span>
-            ))}
+              ))
+            ) : (
+              <div className="file-mention__empty">No matching commands</div>
+            )}
           </div>
         </div>
       ) : null}
-      {mention ? (
+      {mention && !slash ? (
         <div
           className="file-mention"
           role="listbox"
@@ -747,14 +1139,144 @@ export const ChatComposer = memo(function ChatComposer({
           </div>
         </div>
       ) : null}
-      <div className="chat-composer__box">
+      {showUpperDock ? (
+        <div className="chat-upper-dock" data-testid="chat-upper-dock">
+          {showTasksDock && onToggleTasks ? (
+            <ChatTasksDock
+              plan={plan}
+              expanded={tasksExpanded}
+              embedded
+              onToggle={onToggleTasks}
+            />
+          ) : null}
+          {queued.length > 0 ? (
+            <div
+              className={`chat-queue-dock ${showTasksDock ? 'has-divider' : ''}`}
+              data-testid="queued-messages"
+              aria-label="Queued messages"
+            >
+              <div className="chat-queue-dock__head">
+                <button
+                  type="button"
+                  className="chat-queue-dock__toggle"
+                  aria-expanded={queueExpanded}
+                  onClick={() => setQueueExpanded((prev) => !prev)}
+                >
+                  <span className="chat-queue-dock__title">Queued</span>
+                  {queued.length > 1 ? (
+                    <span className="chat-queue-dock__count">{queued.length}</span>
+                  ) : null}
+                  <Icon
+                    name={queueExpanded ? 'chevronUp' : 'chevronDown'}
+                    size={12}
+                    className="chat-queue-dock__chevron"
+                  />
+                </button>
+                {queued.length > 1 && onClearQueued ? (
+                  <button
+                    type="button"
+                    className="chat-queue__clear"
+                    onClick={onClearQueued}
+                  >
+                    Clear all
+                  </button>
+                ) : null}
+              </div>
+              {queueExpanded ? (
+                <div className="chat-queue-dock__list">
+                  {queued.map((message, index) => (
+                    <div
+                      className="chat-queue-dock__row"
+                      data-testid="queued-message"
+                      key={`${index}:${message}`}
+                    >
+                      <Icon name="queueList" size={13} className="chat-queue-dock__icon" />
+                      <span className="chat-queue-dock__preview" title={message}>
+                        {previewQueued(message)}
+                      </span>
+                      <div className="chat-queue-dock__actions">
+                        {onEditQueued ? (
+                          <button
+                            type="button"
+                            className="chat-queue__action"
+                            title="Edit queued message"
+                            aria-label="Edit queued message"
+                            onClick={() => onEditQueued(index)}
+                          >
+                            Edit
+                          </button>
+                        ) : null}
+                        <button
+                          type="button"
+                          className="chat-queue__remove"
+                          title="Remove queued message"
+                          aria-label="Remove queued message"
+                          onClick={() => onRemoveQueued(index)}
+                        >
+                          Remove
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+      <div
+        className={`chat-composer__box ${dragOver ? 'is-drag-over' : ''} ${showUpperDock ? 'has-upper-dock' : ''}`}
+        onDragOver={handleDragOver}
+        onDragLeave={handleDragLeave}
+        onDrop={handleDrop}
+      >
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept="image/png,image/jpeg,image/webp,image/gif"
+          multiple
+          hidden
+          data-testid="composer-image-input"
+          onChange={(event) => {
+            const selected = event.target.files ? Array.from(event.target.files) : []
+            event.target.value = ''
+            void addImageFiles(selected)
+          }}
+        />
+        {images.length > 0 ? (
+          <div className="chat-composer__images" data-testid="composer-image-list">
+            {images.map((img, index) => (
+              <div
+                key={img.id}
+                className="chat-composer__image-card"
+                data-testid="composer-image-item"
+              >
+                <img src={img.dataUrl} alt={img.label ?? `Image #${index + 1}`} />
+                <span className="chat-composer__image-badge">#{index + 1}</span>
+                <button
+                  type="button"
+                  className="chat-composer__image-remove"
+                  aria-label={`Remove image #${index + 1}`}
+                  title="Remove image"
+                  onClick={() => removeImage(img.id)}
+                >
+                  <Icon name="close" size={11} />
+                </button>
+              </div>
+            ))}
+          </div>
+        ) : null}
         <textarea
           ref={textareaRef}
           value={input}
           onChange={(event) => handleChange(event.target.value)}
           onKeyDown={handleKeyDown}
+          onPaste={handlePaste}
           onSelect={syncMentionFromCaret}
-          onBlur={() => setMention(null)}
+          onBlur={() => {
+            setMention(null)
+            setSlash(null)
+          }}
           placeholder={placeholderFor(state, agentName, sending)}
           rows={1}
           disabled={!canType}
@@ -765,16 +1287,16 @@ export const ChatComposer = memo(function ChatComposer({
             <div className="chat-composer__plus-wrap" ref={plusWrapRef}>
               <button
                 type="button"
-                className={`chat-composer__plus-btn ${plusMenuOpen ? 'is-open' : ''}`}
+                className={`chat-composer__icon-btn chat-composer__plus-btn ${plusMenuOpen ? 'is-open' : ''}`}
                 data-testid="composer-plus-btn"
                 aria-label="Add context"
                 aria-haspopup="menu"
                 aria-expanded={plusMenuOpen}
-                title="Add context (file, console, guidance)"
+                title="Add context (image, file, console, role)"
                 disabled={!canType && !attachingConsole}
                 onClick={() => setPlusMenuOpen((open) => !open)}
               >
-                <Icon name="plus" size={14} />
+                <Icon name="plus" size={16} />
               </button>
               {plusMenuOpen ? (
                 <div
@@ -783,6 +1305,19 @@ export const ChatComposer = memo(function ChatComposer({
                   aria-label="Add context"
                   data-testid="composer-plus-menu"
                 >
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="chat-composer__plus-item"
+                    disabled={!canType}
+                    onClick={() => {
+                      setPlusMenuOpen(false)
+                      fileInputRef.current?.click()
+                    }}
+                  >
+                    <Icon name="camera" size={13} />
+                    <span>Attach image…</span>
+                  </button>
                   <button
                     type="button"
                     role="menuitem"
@@ -824,204 +1359,165 @@ export const ChatComposer = memo(function ChatComposer({
                       <span>Insert AGENTS.md guidance</span>
                     </button>
                   ) : null}
+                  {roles.length > 0 && onSelectRole ? (
+                    <>
+                      <div className="chat-composer__plus-sep" role="separator" />
+                      <div className="chat-composer__plus-heading">Specialist role</div>
+                      <button
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={!selectedRoleId}
+                        className="chat-composer__plus-item"
+                        onClick={() => {
+                          setPlusMenuOpen(false)
+                          onSelectRole(null)
+                        }}
+                      >
+                        <Icon name="sparkles" size={13} />
+                        <span className="chat-composer__plus-item-label">General</span>
+                        {!selectedRoleId ? <Icon name="check" size={12} /> : null}
+                      </button>
+                      {roles.map((role) => {
+                        const active = role.id === selectedRoleId
+                        return (
+                          <button
+                            key={role.id}
+                            type="button"
+                            role="menuitemradio"
+                            aria-checked={active}
+                            className="chat-composer__plus-item"
+                            title={role.shortDescription}
+                            onClick={() => {
+                              setPlusMenuOpen(false)
+                              onSelectRole(role.id)
+                            }}
+                          >
+                            <Icon name="sparkles" size={13} />
+                            <span className="chat-composer__plus-item-label">{role.label}</span>
+                            {active ? <Icon name="check" size={12} /> : null}
+                          </button>
+                        )
+                      })}
+                    </>
+                  ) : null}
                 </div>
               ) : null}
             </div>
 
-            <select
-              className="chat-composer__select"
-              value={newChatAgentId}
-              aria-label="Agent for new chats"
-              onChange={(event) => {
-                if (isAgentId(event.target.value)) {
-                  if (onSetFeatureAgent) {
-                    onSetFeatureAgent({ agentId: event.target.value, modelId: null })
-                  } else {
-                    onSelectAgent(event.target.value)
-                  }
-                }
-              }}
-              disabled={agentOptions.length === 0}
-            >
-              {agentOptions.map((candidate) => (
-                <option key={candidate.id} value={candidate.id}>
-                  {candidate.name}
-                  {candidate.status === 'ready' ? '' : ' (not ready)'}
-                </option>
-              ))}
-            </select>
+            <ChatPermissionPopover
+              mode={permissionMode}
+              disabled={permissionBusy}
+              onChange={onChangePermissionMode}
+            />
 
-            {configOptions.length > 0 && onConfigChange ? (
-              <div className="chat-composer__controls" data-testid="chat-controls">
-                {configOptions.map((option) => (
-                  <select
-                    key={option.id}
-                    className="chat-composer__select"
-                    aria-label={option.name}
-                    title={option.category ? `${option.category} · ${option.name}` : option.name}
-                    value={option.currentValue}
-                    disabled={configBusyId !== null}
-                    onChange={(event) => onConfigChange(option, event.target.value)}
-                  >
-                    {option.options.some((choice) => choice.value === option.currentValue) ? null : (
-                      <option value={option.currentValue}>{option.currentValue}</option>
-                    )}
-                    {option.options.map((choice) => (
-                      <option key={choice.value} value={choice.value}>
-                        {choice.name}
-                      </option>
-                    ))}
-                  </select>
-                ))}
-              </div>
-            ) : (
-              <>
-                <ModelSelect
-                  agentId={newChatAgentId}
-                  modelId={newChatModelId}
-                  projectId={projectId}
-                  disabled={!newChatAgentReady}
-                  ariaLabel="Model for new chats"
-                  testId="chat-new-model-select"
-                  placeholder="Default model"
-                  className="chat-composer__select"
-                  onChange={(nextModel) => {
-                    onSetFeatureAgent?.({
-                      agentId: featureAgentConfig?.agentId ?? newChatAgentId,
-                      modelId: nextModel,
-                      effort: featureAgentConfig?.effort ?? null
-                    })
-                  }}
-                />
-                <EffortSelect
-                  agentId={newChatAgentId}
-                  effort={newChatEffort}
-                  projectId={projectId}
-                  disabled={!newChatAgentReady}
-                  hideWhenUnsupported
-                  ariaLabel="Effort for new chats"
-                  testId="chat-new-effort-select"
-                  placeholder="Effort"
-                  className="chat-composer__select"
-                  onChange={(nextEffort) => {
-                    onSetFeatureAgent?.({
-                      agentId: featureAgentConfig?.agentId ?? newChatAgentId,
-                      modelId: featureAgentConfig?.modelId ?? null,
-                      effort: nextEffort
-                    })
-                  }}
-                />
-              </>
-            )}
+            {activeRole && onSelectRole ? (
+              <button
+                type="button"
+                className="chat-composer__role-chip"
+                data-testid="composer-active-role"
+                title={`${activeRole.shortDescription} — click to clear`}
+                onClick={() => onSelectRole(null)}
+              >
+                <Icon name="sparkles" size={11} />
+                <span>{activeRole.label}</span>
+                <Icon name="close" size={10} />
+              </button>
+            ) : null}
           </div>
 
           <div className="chat-composer__bar-right">
-            {roles.length > 0 && onSelectRole ? (
-              <label
-                className="chat-composer__permission"
-                title="Select a specialist Roblox role preset for this chat"
-              >
-                <Icon name="sparkles" size={11} />
-                <select
-                  className="chat-composer__select chat-composer__select--subtle"
-                  aria-label="Specialist role"
-                  data-testid="chat-role-select"
-                  value={selectedRoleId ?? ''}
-                  onChange={(event) => onSelectRole(event.target.value || null)}
-                >
-                  <option value="">General</option>
-                  {roles.map((role) => (
-                    <option key={role.id} value={role.id} title={role.shortDescription}>
-                      {role.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
+            {hasVisibleAgentControls ? (
+              <ChatModelPopover
+                agents={agentOptions}
+                activeAgentId={newChatAgentId}
+                modelId={newChatModelId}
+                effort={newChatEffort}
+                projectId={projectId}
+                sessionAgentId={sessionAgentId}
+                sessionLocked={sessionLocked}
+                featureAgentConfig={featureAgentConfig}
+                configOptions={configOptions}
+                configBusyId={configBusyId}
+                onConfigChange={onConfigChange}
+                onSwitchSessionAgent={onSwitchSessionAgent}
+                onSelectAgent={onSelectAgent}
+                onSetFeatureAgent={onSetFeatureAgent}
+              />
             ) : null}
 
-            <label
-              className="chat-composer__permission"
-              title="Control whether tool calls pause for approval in this chat"
-            >
-              <Icon name="shield" size={11} />
-              <select
-                className="chat-composer__select chat-composer__select--subtle"
-                aria-label="Permission mode"
-                data-testid="chat-permission-mode-select"
-                value={permissionMode}
-                disabled={permissionBusy}
-                onChange={(event) =>
-                  onChangePermissionMode(event.target.value as ChatPermissionMode)
-                }
-              >
-                <option value="ask">Ask every time</option>
-                <option value="auto-read">Auto reads</option>
-                <option value="auto-edit">Auto edits</option>
-                <option value="full-auto">Allow all</option>
-              </select>
-            </label>
+            <ChatContextPopover
+              usage={usage}
+              usageDisplay={usageDisplay}
+              contextMeter={contextMeter}
+            />
 
             {state === 'running' ? (
               <>
+                {canQueue ? (
+                  <button
+                    type="button"
+                    className="chat-composer__submit chat-composer__submit--queue"
+                    aria-label="Queue"
+                    title="Queue follow-up message"
+                    onClick={handleQueue}
+                  >
+                    <Icon name="arrowUp" size={15} />
+                  </button>
+                ) : null}
                 <button
                   type="button"
-                  className="btn btn--primary chat-composer__send chat-composer__queue"
-                  onClick={handleQueue}
-                  disabled={!canQueue}
-                >
-                  <Icon name="plus" size={14} />
-                  Queue
-                </button>
-                <button
-                  type="button"
-                  className="btn btn--secondary chat-composer__send"
+                  className="chat-composer__submit chat-composer__submit--stop"
+                  aria-label="Stop"
+                  title="Stop agent turn"
                   onClick={onCancel}
                   disabled={stopping}
                 >
-                  <Icon name="stop" size={14} />
-                  Stop
+                  <Icon name="stop" size={12} />
                 </button>
               </>
             ) : state === 'cancelling' ? (
               <button
                 type="button"
-                className="btn btn--secondary chat-composer__send"
-                onClick={onCancel}
+                className="chat-composer__submit chat-composer__submit--stop"
+                aria-label="Cancelling"
+                title="Cancelling…"
                 disabled
               >
-                <Icon name="stop" size={14} />
-                Cancelling…
+                <Icon name="stop" size={12} />
               </button>
             ) : sending || state === 'starting' ? (
               <>
                 {canQueue ? (
                   <button
                     type="button"
-                    className="btn btn--primary chat-composer__send chat-composer__queue"
+                    className="chat-composer__submit chat-composer__submit--queue"
+                    aria-label="Queue"
+                    title="Queue follow-up message"
                     onClick={handleQueue}
                   >
-                    <Icon name="plus" size={14} />
-                    Queue
+                    <Icon name="arrowUp" size={15} />
                   </button>
                 ) : null}
                 <button
                   type="button"
-                  className="btn btn--secondary chat-composer__send"
+                  className="chat-composer__submit chat-composer__submit--stop"
+                  aria-label="Starting"
+                  title="Starting agent…"
                   disabled
                 >
                   <Icon name="refresh" size={14} />
-                  Starting…
                 </button>
               </>
             ) : (
               <button
                 type="button"
-                className="btn btn--primary chat-composer__send"
+                className="chat-composer__submit"
+                aria-label="Send"
+                title="Send message (Enter)"
                 onClick={() => void handleSend()}
                 disabled={!canSend}
               >
-                <Icon name="send" size={14} />
-                Send
+                <Icon name="arrowUp" size={16} />
               </button>
             )}
           </div>
@@ -1031,8 +1527,6 @@ export const ChatComposer = memo(function ChatComposer({
         <div className="chat-composer__hint" role="status">
           {inlineStatus}
         </div>
-      ) : canType ? (
-        <div className="chat-composer__kbd-hint">Enter to send · Shift+Enter for new line</div>
       ) : null}
     </div>
   )
