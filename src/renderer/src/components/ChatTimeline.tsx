@@ -16,6 +16,8 @@ import type {
 import { Icon } from './Icon'
 import { MarkdownMessage } from './MarkdownMessage'
 import { StatusPill } from './StatusPill'
+import { formatRelativeTime } from '../lib/format'
+import { computeNextRevealLength, copyTextToClipboard } from '../lib/streamText'
 import {
   getStudioCache,
   patchStudioCache,
@@ -40,6 +42,10 @@ interface ChatTimelineProps {
   projectPath: string | null
   projectId: string | null
   sessionState: ChatSessionState
+  sending?: boolean
+  optimisticPhase?: 'creating' | 'connecting' | 'sending' | null
+  liveStreamPartIds?: ReadonlySet<string>
+  onStreamTick?: () => void
   pendingPermissionId: string | null
   onRespondPermission: (permissionId: string, optionId: string | null) => void
   changesLocked: boolean
@@ -75,22 +81,62 @@ function permissionScope(kind: string): PermissionScopeBadge | null {
   return null
 }
 
+function prefersReducedMotion(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  )
+}
+
+function useCopyFeedback(text: string): { copied: boolean; copy: () => void } {
+  const [copied, setCopied] = useState(false)
+  const timerRef = useRef<number | null>(null)
+  useEffect(() => {
+    return () => {
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current)
+        timerRef.current = null
+      }
+    }
+  }, [])
+  const copy = (): void => {
+    void copyTextToClipboard(text).then((ok) => {
+      if (!ok) {
+        return
+      }
+      setCopied(true)
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current)
+      }
+      timerRef.current = window.setTimeout(() => {
+        timerRef.current = null
+        setCopied(false)
+      }, 1500)
+    })
+  }
+  return { copied, copy }
+}
+
 const UserMessage = memo(function UserMessage({
   part,
+  isOptimistic,
   canEdit,
   canRetry,
   onEditMessage,
   onRetryMessage
 }: {
   part: UserMessagePart
+  isOptimistic: boolean
   canEdit: boolean
   canRetry: boolean
   onEditMessage: (text: string) => void
   onRetryMessage: (text: string) => void
 }) {
   const hasPlaybookMeta = Boolean(part.roleLabel || part.playbookChapters?.length)
+  const { copied, copy } = useCopyFeedback(part.text)
   return (
-    <div className="chat-msg chat-msg--user">
+    <div className={`chat-msg chat-msg--user ${isOptimistic ? 'chat-msg--optimistic' : ''}`}>
       <div className="chat-msg__stack">
         {hasPlaybookMeta ? (
           <div className="chat-turn-badges" data-testid="turn-playbook-badges">
@@ -107,28 +153,34 @@ const UserMessage = memo(function UserMessage({
         <div className="chat-msg__bubble">
           <div className="chat-msg__text">{part.text}</div>
         </div>
-        {canEdit || canRetry ? (
-          <div className="chat-msg__actions">
-            {canEdit ? (
-              <button
-                type="button"
-                className="chat-msg__action"
-                onClick={() => onEditMessage(part.text)}
-              >
-                Edit
-              </button>
-            ) : null}
-            {canRetry ? (
-              <button
-                type="button"
-                className="chat-msg__action"
-                onClick={() => onRetryMessage(part.text)}
-              >
-                Retry
-              </button>
-            ) : null}
-          </div>
-        ) : null}
+        <div className="chat-msg__actions">
+          <button
+            type="button"
+            className={`chat-msg__action ${copied ? 'is-copied' : ''}`}
+            onClick={copy}
+            aria-label={copied ? 'Message copied' : 'Copy message'}
+          >
+            {copied ? 'Copied' : 'Copy'}
+          </button>
+          {canEdit ? (
+            <button
+              type="button"
+              className="chat-msg__action"
+              onClick={() => onEditMessage(part.text)}
+            >
+              Edit
+            </button>
+          ) : null}
+          {canRetry ? (
+            <button
+              type="button"
+              className="chat-msg__action"
+              onClick={() => onRetryMessage(part.text)}
+            >
+              Retry
+            </button>
+          ) : null}
+        </div>
       </div>
     </div>
   )
@@ -136,33 +188,195 @@ const UserMessage = memo(function UserMessage({
 
 const AgentMessage = memo(function AgentMessage({
   part,
-  agentName
+  agentName,
+  isLiveCreated,
+  isTurnActive,
+  isTailPart,
+  isCancelling,
+  onStreamTick
 }: {
   part: AgentMessagePart
   agentName: string
+  isLiveCreated: boolean
+  isTurnActive: boolean
+  isTailPart: boolean
+  isCancelling: boolean
+  onStreamTick?: () => void
 }) {
+  const [displayedLen, setDisplayedLen] = useState<number>(() =>
+    isLiveCreated && !prefersReducedMotion() ? 0 : part.text.length
+  )
+  const textRef = useRef(part.text)
+  textRef.current = part.text
+  const displayedLenRef = useRef(displayedLen)
+  displayedLenRef.current = displayedLen
+  const onStreamTickRef = useRef(onStreamTick)
+  onStreamTickRef.current = onStreamTick
+  const rafRef = useRef<number | null>(null)
+  const lastFrameRef = useRef<number>(0)
+  const { copied, copy } = useCopyFeedback(part.text)
+
+  useEffect(() => {
+    return () => {
+      if (rafRef.current !== null) {
+        cancelAnimationFrame(rafRef.current)
+        rafRef.current = null
+      }
+    }
+  }, [])
+
+  useEffect(() => {
+    const snapImmediate =
+      !isLiveCreated ||
+      isCancelling ||
+      prefersReducedMotion() ||
+      (typeof document !== 'undefined' && document.hidden)
+    if (snapImmediate) {
+      if (rafRef.current !== null) {
+        cancelAnimationFrame(rafRef.current)
+        rafRef.current = null
+      }
+      if (displayedLenRef.current !== part.text.length) {
+        displayedLenRef.current = part.text.length
+        setDisplayedLen(part.text.length)
+        onStreamTickRef.current?.()
+      }
+      return
+    }
+
+    if (part.text.length < displayedLenRef.current) {
+      displayedLenRef.current = part.text.length
+      setDisplayedLen(part.text.length)
+      return
+    }
+
+    if (part.text.length <= displayedLenRef.current || rafRef.current !== null) {
+      return
+    }
+
+    lastFrameRef.current = performance.now()
+    const step = (now: number): void => {
+      const target = textRef.current
+      if (typeof document !== 'undefined' && document.hidden) {
+        displayedLenRef.current = target.length
+        setDisplayedLen(target.length)
+        rafRef.current = null
+        onStreamTickRef.current?.()
+        return
+      }
+      const dt = now - lastFrameRef.current
+      lastFrameRef.current = now
+      const next = computeNextRevealLength(target, displayedLenRef.current, dt)
+      displayedLenRef.current = next
+      setDisplayedLen(next)
+      onStreamTickRef.current?.()
+      if (next < target.length) {
+        rafRef.current = requestAnimationFrame(step)
+      } else {
+        rafRef.current = null
+      }
+    }
+    rafRef.current = requestAnimationFrame(step)
+  }, [part.text, isCancelling, isLiveCreated])
+
+  const displayedText =
+    displayedLen >= part.text.length ? part.text : part.text.slice(0, displayedLen)
+  const isRevealing = displayedLen < part.text.length
+  const isActivelyStreaming = isRevealing || (isTurnActive && isTailPart)
+
   return (
     <div className="chat-msg chat-msg--agent">
-      <div className="chat-msg__avatar" aria-hidden="true">
+      <div
+        className={`chat-msg__avatar ${isActivelyStreaming ? 'chat-msg__avatar--live' : ''}`}
+        aria-hidden="true"
+      >
         <Icon name="cpu" size={13} />
       </div>
-      <div className="chat-msg__body">
-        <div className="chat-msg__label">{agentName}</div>
-        <MarkdownMessage text={part.text} />
+      <div className={`chat-msg__body ${isActivelyStreaming ? 'is-streaming' : ''}`}>
+        <div className="chat-msg__head">
+          <span className="chat-msg__label">{agentName}</span>
+          {!isActivelyStreaming ? (
+            <span
+              className="chat-msg__time"
+              title={new Date(part.createdAt).toLocaleString()}
+            >
+              {formatRelativeTime(part.createdAt)}
+            </span>
+          ) : null}
+          <button
+            type="button"
+            className={`chat-msg__action chat-msg__copy-btn ${copied ? 'is-copied' : ''}`}
+            onClick={copy}
+            aria-label={copied ? 'Response copied' : 'Copy response'}
+          >
+            {copied ? 'Copied' : 'Copy'}
+          </button>
+        </div>
+        {displayedText.length > 0 ? (
+          <MarkdownMessage text={displayedText} streaming={isRevealing} />
+        ) : (
+          <span className="chat-stream-caret" aria-hidden="true" />
+        )}
       </div>
     </div>
   )
 })
 
-const ThinkingCard = memo(function ThinkingCard({ part }: { part: ThinkingPart }) {
+const ThinkingCard = memo(function ThinkingCard({
+  part,
+  isLive
+}: {
+  part: ThinkingPart
+  isLive: boolean
+}) {
+  const preview = part.text.replace(/\s+/g, ' ').trim()
+  const snippet = preview.length > 88 ? `${preview.slice(0, 87)}…` : preview
   return (
-    <details className="chat-thinking">
+    <details className={`chat-thinking ${isLive ? 'is-live' : ''}`}>
       <summary>
-        <Icon name="cpu" size={13} />
-        <span>Reasoning</span>
+        <Icon name="chevronRight" size={12} className="chat-thinking__chevron" />
+        {isLive ? <span className="chat-thinking__pulse" aria-hidden="true" /> : null}
+        <Icon name="cpu" size={12} />
+        <span className="chat-thinking__label">{isLive ? 'Thinking…' : 'Reasoning'}</span>
+        {snippet ? <span className="chat-thinking__preview">{snippet}</span> : null}
       </summary>
       <div className="chat-thinking__body">{part.text}</div>
     </details>
+  )
+})
+
+const ChatActivityIndicator = memo(function ChatActivityIndicator({
+  label
+}: {
+  label: string
+}) {
+  const [elapsedSec, setElapsedSec] = useState(0)
+  useEffect(() => {
+    const start = Date.now()
+    setElapsedSec(0)
+    const interval = window.setInterval(() => {
+      setElapsedSec(Math.floor((Date.now() - start) / 1000))
+    }, 1000)
+    return () => window.clearInterval(interval)
+  }, [label])
+
+  return (
+    <div className="chat-activity" role="status" aria-live="polite" data-testid="chat-activity">
+      <div className="chat-msg__avatar chat-msg__avatar--live" aria-hidden="true">
+        <Icon name="cpu" size={13} />
+      </div>
+      <div className="chat-activity__body">
+        <span className="chat-activity__dots" aria-hidden="true">
+          <span />
+          <span />
+          <span />
+        </span>
+        <span className="chat-activity__label">{label}</span>
+        {elapsedSec >= 2 ? (
+          <span className="chat-activity__elapsed">{elapsedSec}s</span>
+        ) : null}
+      </div>
+    </div>
   )
 })
 
@@ -189,6 +403,7 @@ function planStatusLabel(status: PlanStatusKey): string {
 const PlanCard = memo(function PlanCard({ part }: { part: PlanPart }) {
   const total = part.entries.length
   const completed = part.entries.filter((entry) => entry.status === 'completed').length
+  const progressPct = total > 0 ? Math.round((completed / total) * 100) : 0
 
   return (
     <section className="chat-plan" data-testid="plan-card" aria-label="Plan">
@@ -198,6 +413,11 @@ const PlanCard = memo(function PlanCard({ part }: { part: PlanPart }) {
           {completed} / {total} completed
         </span>
       </div>
+      {total > 0 ? (
+        <div className="chat-plan__bar" aria-hidden="true">
+          <div className="chat-plan__bar-fill" style={{ width: `${progressPct}%` }} />
+        </div>
+      ) : null}
       {total === 0 ? (
         <p className="chat-plan__empty">No plan entries yet.</p>
       ) : (
@@ -694,6 +914,10 @@ export const ChatTimeline = memo(function ChatTimeline({
   projectPath,
   projectId,
   sessionState,
+  sending = false,
+  optimisticPhase = null,
+  liveStreamPartIds,
+  onStreamTick,
   pendingPermissionId,
   onRespondPermission,
   changesLocked,
@@ -780,18 +1004,51 @@ export const ChatTimeline = memo(function ChatTimeline({
   }
 
   const canRetryMessage = sessionState === 'ready' || sessionState === 'error'
-  let lastUserText: string | null = null
+  const isTurnActive =
+    sending ||
+    sessionState === 'starting' ||
+    sessionState === 'running' ||
+    sessionState === 'cancelling'
+  const isCancelling = sessionState === 'cancelling'
+  const lastPart = parts.length > 0 ? parts[parts.length - 1] : null
+  const hasPendingPermission = parts.some(
+    (part) => part.kind === 'permission' && part.status === 'pending'
+  )
+  const showActivity =
+    isTurnActive &&
+    !hasPendingPermission &&
+    !(lastPart?.kind === 'agent_message' && sessionState === 'running')
+  const activityLabel =
+    sessionState === 'cancelling'
+      ? 'Stopping…'
+      : optimisticPhase === 'creating' ||
+          optimisticPhase === 'connecting' ||
+          sessionState === 'starting'
+        ? `Starting ${agentName}…`
+        : lastPart?.kind === 'tool_call' &&
+            (lastPart.status === 'in_progress' || lastPart.status === 'pending')
+          ? 'Running tools…'
+          : `${agentName} is thinking…`
+  const lastUserTexts: Array<string | null> = []
+  let seenUserText: string | null = null
+  for (const part of parts) {
+    if (part.kind === 'user_message') {
+      seenUserText = part.text
+    }
+    lastUserTexts.push(seenUserText)
+  }
 
   return (
     <div className="chat-parts">
-      {parts.map((part) => {
+      {parts.map((part, index) => {
+        const isTailPart = index === parts.length - 1
         switch (part.kind) {
           case 'user_message':
-            lastUserText = part.text
             return (
               <UserMessage
                 key={part.id}
                 part={part}
+                isOptimistic={part.id.startsWith('optimistic-')}
                 canEdit={canRetryMessage}
                 canRetry={canRetryMessage}
                 onEditMessage={onEditMessage}
@@ -799,9 +1056,26 @@ export const ChatTimeline = memo(function ChatTimeline({
               />
             )
           case 'agent_message':
-            return <AgentMessage key={part.id} part={part} agentName={agentName} />
+            return (
+              <AgentMessage
+                key={part.id}
+                part={part}
+                agentName={agentName}
+                isLiveCreated={liveStreamPartIds?.has(part.id) ?? false}
+                isTurnActive={isTurnActive}
+                isTailPart={isTailPart}
+                isCancelling={isCancelling}
+                onStreamTick={onStreamTick}
+              />
+            )
           case 'thinking':
-            return <ThinkingCard key={part.id} part={part} />
+            return (
+              <ThinkingCard
+                key={part.id}
+                part={part}
+                isLive={isTailPart && sessionState === 'running'}
+              />
+            )
           case 'plan':
             return <PlanCard key={part.id} part={part} />
           case 'tool_call':
@@ -821,7 +1095,7 @@ export const ChatTimeline = memo(function ChatTimeline({
               <ErrorCard
                 key={part.id}
                 part={part}
-                retryText={canRetryMessage ? lastUserText : null}
+                retryText={canRetryMessage ? (lastUserTexts[index] ?? null) : null}
                 onRetryMessage={onRetryMessage}
               />
             )
@@ -844,6 +1118,7 @@ export const ChatTimeline = memo(function ChatTimeline({
             return null
         }
       })}
+      {showActivity ? <ChatActivityIndicator label={activityLabel} /> : null}
     </div>
   )
 })

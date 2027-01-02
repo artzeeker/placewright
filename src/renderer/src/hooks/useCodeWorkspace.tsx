@@ -2017,17 +2017,6 @@ export function useCodeWorkspace({
         event.preventDefault()
         event.stopPropagation()
         openQuickOpenRef.current()
-        return
-      }
-      if (!event.shiftKey && key === 'w') {
-        if (!projectIdRef.current) {
-          return
-        }
-        event.preventDefault()
-        event.stopPropagation()
-        if (editorActiveRef.current && activePathRef.current) {
-          void closeTabRef.current?.(activePathRef.current)
-        }
       }
     }
     window.addEventListener('keydown', onKeyDownCapture, true)

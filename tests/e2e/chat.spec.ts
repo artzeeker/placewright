@@ -225,17 +225,50 @@ test('rejects permission and cancels an in-flight turn from the chat composer', 
     await expect(timeline.locator('pre code').first()).toContainText('print("hi")')
     await expect(textarea).toBeEnabled()
 
-    // Test smart New chat (reuses existing empty session), 3-dots menu rename/pin/delete.
+    // Ephemeral draft New chat: does not create a sidebar row until first send,
+    // disappears when switching sessions, and Ctrl+W closes draft or active chat.
     const sessionsList = page.getByTestId('chat-sessions-list')
     const initialCount = await sessionsList.locator('.chat-session-wrap').count()
     await page.getByRole('button', { name: 'New chat' }).first().click()
     await expect(textarea).toBeEnabled()
-    const countAfterFirstNew = await sessionsList.locator('.chat-session-wrap').count()
-    expect(countAfterFirstNew).toBe(initialCount + 1)
-    await page.getByRole('button', { name: 'New chat' }).first().click()
-    await expect(sessionsList.locator('.chat-session-wrap')).toHaveCount(countAfterFirstNew)
+    await expect(page.getByText('What are we building?')).toBeVisible()
+    await expect(sessionsList.locator('.chat-session-wrap')).toHaveCount(initialCount)
 
-    const emptyRow = sessionsList.locator('.chat-session-wrap').first()
+    // Clicking an existing session discards the draft with zero leftover rows.
+    await sessionsList.locator('.chat-session').first().click()
+    await expect(sessionsList.locator('.chat-session-wrap')).toHaveCount(initialCount)
+    await expect(page.getByText('What are we building?')).toHaveCount(0)
+
+    // Ctrl+W closes a draft New chat to the Empty Chat Screen.
+    await page.getByRole('button', { name: 'New chat' }).first().click()
+    await expect(page.getByText('What are we building?')).toBeVisible()
+    await page.keyboard.press('Control+w')
+    await expect(page.getByTestId('chat-empty-state')).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Start a chat' })).toBeVisible()
+    await expect(sessionsList.locator('.chat-session-wrap')).toHaveCount(initialCount)
+
+    // Ctrl+W closes an open session without deleting it from history.
+    await sessionsList.locator('.chat-session').first().click()
+    await expect(timeline).toBeVisible()
+    await page.keyboard.press('Control+w')
+    await expect(page.getByTestId('chat-empty-state')).toBeVisible()
+    await expect(sessionsList.locator('.chat-session-wrap')).toHaveCount(initialCount)
+
+    // Sending a message from a draft promotes it into a real session row.
+    await page.getByTestId('chat-empty-state').getByRole('button', { name: 'New chat' }).click()
+    await expect(textarea).toBeEnabled()
+    await textarea.fill('draft to saved')
+    await page.getByRole('button', { name: 'Send' }).click()
+    await expect(sessionsList.locator('.chat-session-wrap')).toHaveCount(initialCount + 1, {
+      timeout: 15_000
+    })
+    await timeline.getByRole('button', { name: 'Allow once' }).click()
+    await expect(timeline.getByText('Allowed!')).toBeVisible({ timeout: 15_000 })
+    await expect(page.locator('.chat-panel__sub .pill').first()).toHaveText('Ready')
+
+    const emptyRow = sessionsList
+      .locator('.chat-session-wrap')
+      .filter({ hasText: 'draft to saved' })
     await emptyRow.hover()
     await emptyRow.locator('.chat-session__more').click()
     const sessionMenu = page.getByTestId('chat-session-menu')

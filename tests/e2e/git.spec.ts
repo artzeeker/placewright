@@ -153,7 +153,22 @@ test('initializes, stages, commits, inspects history graph, and manages branches
     await expect(page.getByTestId('git-file-unstaged-README.md')).toBeVisible()
     await expect(page.getByTestId('git-file-unstaged-src/init.luau')).toBeVisible()
 
-    // Collapse and expand Changes and Staged sections.
+    // Collapse and expand Changes and Staged sections, and verify Changes precedes Staged.
+    const changesGroup = page.getByTestId('git-group-changes')
+    const stagedGroup = page.getByTestId('git-group-staged')
+    const changesBeforeStaged = await changesGroup.evaluate(
+      (el, other) =>
+        Boolean(el.compareDocumentPosition(other) & Node.DOCUMENT_POSITION_FOLLOWING),
+      await stagedGroup.elementHandle()
+    )
+    expect(changesBeforeStaged).toBe(true)
+    await expect(page.getByTestId('git-commit-dock')).toBeVisible()
+    const tabOverflow = await page.locator('.git-pane__tabs').evaluate((el) => ({
+      scrollWidth: el.scrollWidth,
+      clientWidth: el.clientWidth
+    }))
+    expect(tabOverflow.scrollWidth).toBeLessThanOrEqual(tabOverflow.clientWidth)
+
     await page.getByTestId('git-toggle-changes').click()
     await expect(page.getByTestId('git-file-unstaged-README.md')).toHaveCount(0)
     await page.getByTestId('git-toggle-changes').click()
@@ -170,6 +185,10 @@ test('initializes, stages, commits, inspects history graph, and manages branches
     await readmeRow.locator('.git-file__path').click()
     await expect(page.getByTestId('git-diff-preview')).toBeVisible({ timeout: 15_000 })
     await expect(page.getByTestId('git-diff-preview')).toContainText('README.md')
+
+    // Ctrl+W closes the active Git diff preview.
+    await page.keyboard.press('Control+w')
+    await expect(page.getByTestId('git-diff-preview')).toHaveCount(0)
 
     // Opening a changed file in Editor from Git switches center pane to Editor.
     await page.getByRole('button', { name: 'Open in Code: README.md' }).click()
@@ -196,6 +215,10 @@ test('initializes, stages, commits, inspects history graph, and manages branches
     await expect(page.getByTestId('commit-detail')).toContainText('Initial commit')
     await expect(page.getByTestId('commit-patch')).toContainText('README.md')
     await expect(page.locator('.commit-graph').first()).toBeVisible()
+
+    // Ctrl+W closes the open commit detail patch.
+    await page.keyboard.press('Control+w')
+    await expect(page.getByTestId('commit-patch')).toHaveCount(0)
 
     // Create and switch to a feature branch, then commit on it.
     await page.getByRole('tab', { name: 'Branches' }).click()

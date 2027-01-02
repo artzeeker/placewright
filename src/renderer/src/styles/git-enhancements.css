@@ -689,37 +689,216 @@
   color: var(--muted);
 }
 
+.git-commit-dock .git-identity-card {
+  border-top: 0;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
 .git-view .git-commit-form {
+  display: flex;
+  flex-direction: column;
   gap: 8px;
-  padding: 12px;
-  border-top: 1px solid var(--border);
-  background: var(--surface-subtle-1);
+  padding: 10px;
+  border-top: 0;
+  background: var(--panel);
+}
+
+.git-view .git-commit-form__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.git-commit-form__title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
 }
 
 .git-view .git-commit-form label {
-  color: var(--muted);
-  font-size: 10.5px;
+  color: var(--text-soft);
+  font-size: var(--text-2xs);
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
 }
 
-.git-view .git-commit-form textarea {
-  padding: 9px 11px;
+.git-commit-form__count {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+  font-size: var(--text-2xs);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.git-commit-tool-btn {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: var(--text-2xs);
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    color var(--duration-fast) var(--ease-standard),
+    background var(--duration-fast) var(--ease-standard),
+    border-color var(--duration-fast) var(--ease-standard);
+}
+
+.git-commit-tool-btn:hover:not(:disabled),
+.git-commit-tool-btn.is-active {
+  border-color: var(--border);
+  background: var(--surface-elevated);
+  color: var(--text);
+}
+
+.git-commit-card {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  background: var(--bg-soft);
-  color: var(--text);
-  font-size: var(--text-sm);
-  line-height: 1.5;
+  background: var(--surface-recessed);
+  transition:
+    border-color var(--duration-fast) var(--ease-standard),
+    box-shadow var(--duration-fast) var(--ease-standard);
 }
 
-.git-view .git-commit-form textarea::placeholder {
+.git-commit-card:focus-within {
+  border-color: var(--accent-border-strong);
+  box-shadow: var(--accent-ring);
+}
+
+.git-view .git-commit-card textarea {
+  width: 100%;
+  min-height: 62px;
+  padding: 9px 10px 6px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: var(--text-sm);
+  line-height: 1.45;
+  resize: none;
+}
+
+.git-view .git-commit-card textarea::placeholder {
   color: var(--muted);
 }
 
-.git-view .git-commit-form textarea:focus {
-  outline: 2px solid transparent;
-  outline-offset: 2px;
+.git-view .git-commit-card textarea:focus {
+  outline: none;
+  border: 0;
+  box-shadow: none;
+}
+
+.git-commit-card__ai-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 5px 6px 6px;
+  border-top: 1px solid var(--border-subtle);
+  background: var(--surface-subtle-1);
+}
+
+.git-commit-agent-select {
+  height: 22px;
+  max-width: 112px;
+  min-width: 0;
+  padding: 0 5px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-2xs);
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: var(--text-2xs);
+  cursor: pointer;
+}
+
+.git-commit-agent-select:hover:not(:disabled),
+.git-commit-agent-select:focus {
+  border-color: var(--border);
+  background: var(--surface-elevated);
+  color: var(--text);
+  outline: none;
+}
+
+.git-commit-card__ai-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.git-commit-ai-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 7px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  background: var(--panel);
+  color: var(--text-soft);
+  font: inherit;
+  font-size: var(--text-2xs);
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    color var(--duration-fast) var(--ease-standard),
+    background var(--duration-fast) var(--ease-standard),
+    border-color var(--duration-fast) var(--ease-standard);
+}
+
+.git-commit-ai-btn:hover:not(:disabled) {
+  border-color: var(--border-strong);
+  background: var(--surface-elevated);
+  color: var(--text);
+}
+
+.git-commit-ai-btn--accent {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+
+.git-commit-ai-btn--accent:hover:not(:disabled) {
   border-color: var(--accent-border-strong);
-  box-shadow: var(--accent-ring);
+  background: var(--accent-soft-hover);
+  color: var(--text-bright);
+}
+
+.git-commit-ai-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.git-commit-form__meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.git-view .git-commit-form__submit {
+  width: 100%;
+  height: 32px;
+  justify-content: center;
+  border-radius: var(--radius-sm);
+  font-size: var(--text-xs);
+  font-weight: 650;
 }
 
 /* Tabs + right-hand workspace panels */

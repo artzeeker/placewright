@@ -227,7 +227,7 @@ test('reviews per-turn changes with diffs, accept/revert actions, and persistenc
     await expect(localDiff).toContainText('-- user local edit')
     await expect(localDiff).toContainText('-- agent overwrote')
 
-    // Relaunch: decisions and diffs are persisted in detached history.
+    // Relaunch: decisions and diffs are persisted and the session remains resumable.
     await app.close()
     ;({ app, page } = await launchApp(fixture.userDataDir))
     await page.getByTestId('project-card').first().click()
@@ -248,7 +248,7 @@ test('reviews per-turn changes with diffs, accept/revert actions, and persistenc
     await expect(persistedRow('local-edit.luau').locator('.change-diff')).toContainText(
       '-- agent overwrote'
     )
-    await expect(page.getByLabel('Message DeepSeek Harness')).toBeDisabled()
+    await expect(page.getByLabel('Message DeepSeek Harness')).toBeEnabled()
   } finally {
     if (app) {
       await app.close().catch(() => undefined)

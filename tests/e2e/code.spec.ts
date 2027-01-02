@@ -387,6 +387,11 @@ test('reviews agent changes side by side and accepts or reverts from the Review 
     await expect(detail.getByText('Reverted', { exact: true })).toBeVisible()
     expect(readFileSync(fixture.obsoletePath, 'utf8')).toBe('-- remove me\n')
     await expect(page.getByTestId('review-set')).toContainText('All reviewed')
+
+    // Ctrl+W closes the selected Agent Review file diff cleanly.
+    await page.keyboard.press('Control+w')
+    await expect(detail).toHaveAttribute('data-path', '')
+    await expect(detail).toContainText('Select a changed file to view its side-by-side diff.')
   } finally {
     if (app) {
       await app.close().catch(() => undefined)

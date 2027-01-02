@@ -1250,6 +1250,13 @@ export function useGitWorkspace({
     setDiffTarget(null)
   }
 
+  function handleClearCommitDetail(): void {
+    setSelectedCommitHash(null)
+    setCommitDetail(null)
+    setCommitDetailError(null)
+    setCommitDetailLoading(false)
+  }
+
   function handleSelectRemote(remote: string): void {
     manualRemoteRef.current = true
     setSelectedRemote(remote)
@@ -1381,6 +1388,7 @@ export function useGitWorkspace({
     handleDiscard,
     handleToggleDiff,
     handleClearDiff,
+    handleClearCommitDetail,
     confirmDialog
   }
 }

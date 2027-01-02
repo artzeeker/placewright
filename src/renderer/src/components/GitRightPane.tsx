@@ -22,16 +22,16 @@ import { CommitGraph } from './CommitGraph'
 import { GitBranchesPanel } from './GitBranchesPanel'
 import { GitHubPanel } from './GitHubPanel'
 import { GitRemotesPanel } from './GitRemotesPanel'
-import { Icon } from './Icon'
+import { Icon, type IconName } from './Icon'
 import { StatusPill } from './StatusPill'
 import '../styles/git-enhancements.css'
 
-const PANE_TABS: Array<{ id: GitPaneTab; label: string }> = [
-  { id: 'changes', label: 'Changes' },
-  { id: 'history', label: 'History' },
-  { id: 'branches', label: 'Branches' },
-  { id: 'remotes', label: 'Remotes' },
-  { id: 'github', label: 'GitHub' }
+const PANE_TABS: Array<{ id: GitPaneTab; label: string; icon: IconName }> = [
+  { id: 'changes', label: 'Changes', icon: 'file' },
+  { id: 'history', label: 'History', icon: 'clock' },
+  { id: 'branches', label: 'Branches', icon: 'git' },
+  { id: 'remotes', label: 'Remotes', icon: 'plug' },
+  { id: 'github', label: 'GitHub', icon: 'globe' }
 ]
 
 const COMPACT_STATUS_CODES: Record<GitFileEntry['status'] | 'conflicted', string> = {
@@ -379,465 +379,495 @@ export function GitRightPane({
             type="button"
             role="tab"
             aria-selected={git.tab === item.id}
+            title={item.label}
             className={`git-pane__tab ${git.tab === item.id ? 'is-active' : ''}`}
             onClick={() => git.selectTab(item.id)}
           >
-            {item.label}
-            {item.id === 'changes' && status.files.length > 0 ? (
-              <span className="git-pane__tab-count">{status.files.length}</span>
-            ) : null}
+            <span className="git-pane__tab-icon">
+              <Icon name={item.icon} size={13} />
+              {item.id === 'changes' && status.files.length > 0 ? (
+                <span className="git-pane__tab-count">{status.files.length}</span>
+              ) : null}
+            </span>
+            <span className="git-pane__tab-label">{item.label}</span>
           </button>
         ))}
       </div>
 
-      <div className="git-pane__body">
+      <div className={`git-pane__body ${git.tab === 'changes' ? 'git-pane__body--changes' : ''}`}>
         {git.tab === 'changes' ? (
           <div className="git-pane__changes">
-            {status.operation ? (
-              <div
-                className="notice notice--warning git-operation-banner"
-                data-testid="git-operation-banner"
-              >
-                <div className="git-operation-banner__content">
-                  <span>
-                    <strong>{OPERATION_LABELS[status.operation]}.</strong>{' '}
-                    {operationGuidance(status.operation, status.conflictedCount)}
-                  </span>
-                  {status.operation !== 'bisect' ? (
-                    <div className="git-operation-banner__actions">
-                      <button
-                        type="button"
-                        className="btn btn--primary btn--small"
-                        onClick={() => void git.handleContinueOperation()}
-                        disabled={git.busy || status.conflictedCount > 0}
-                        data-testid="git-operation-continue"
-                      >
-                        {git.busyAction === 'continue' ? 'Continuing…' : 'Continue'}
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn--danger-soft btn--small"
-                        onClick={() => void git.handleAbortOperation()}
-                        disabled={git.busy}
-                        data-testid="git-operation-abort"
-                      >
-                        {git.busyAction === 'abort' ? 'Aborting…' : 'Abort'}
-                      </button>
-                    </div>
-                  ) : null}
-                </div>
-              </div>
-            ) : null}
-
-            {status.conflictedCount > 0 ? (
-              <div
-                className="notice notice--warning git-operation-banner"
-                data-testid="git-conflict-banner"
-              >
-                <span>
-                  <strong>
-                    {status.conflictedCount} conflict{status.conflictedCount === 1 ? '' : 's'}.
-                  </strong>{' '}
-                  Edit, then mark resolved.
-                </span>
-              </div>
-            ) : null}
-
-            <div className="git-changes" data-testid="git-changes">
-              {status.files.length === 0 ? (
-                <div className="git-clean">
-                  <Icon name="check" size={18} />
-                  <div>
-                    <strong>Working tree clean</strong>
-                    <p>No uncommitted changes.</p>
+            <div className="git-pane__changes-scroll">
+              {status.operation ? (
+                <div
+                  className="notice notice--warning git-operation-banner"
+                  data-testid="git-operation-banner"
+                >
+                  <div className="git-operation-banner__content">
+                    <span>
+                      <strong>{OPERATION_LABELS[status.operation]}.</strong>{' '}
+                      {operationGuidance(status.operation, status.conflictedCount)}
+                    </span>
+                    {status.operation !== 'bisect' ? (
+                      <div className="git-operation-banner__actions">
+                        <button
+                          type="button"
+                          className="btn btn--primary btn--small"
+                          onClick={() => void git.handleContinueOperation()}
+                          disabled={git.busy || status.conflictedCount > 0}
+                          data-testid="git-operation-continue"
+                        >
+                          {git.busyAction === 'continue' ? 'Continuing…' : 'Continue'}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn--danger-soft btn--small"
+                          onClick={() => void git.handleAbortOperation()}
+                          disabled={git.busy}
+                          data-testid="git-operation-abort"
+                        >
+                          {git.busyAction === 'abort' ? 'Aborting…' : 'Abort'}
+                        </button>
+                      </div>
+                    ) : null}
                   </div>
                 </div>
-              ) : (
-                <>
-                  <section className="change-group">
-                    <div className="change-group__head">
-                      <button
-                        type="button"
-                        className="change-group__toggle"
-                        aria-expanded={stagedOpen}
-                        data-testid="git-toggle-staged"
-                        onClick={() => setStagedOpen((open) => !open)}
-                      >
-                        <Icon name={stagedOpen ? 'chevronDown' : 'chevronRight'} size={13} />
-                        <h3>
-                          Staged <span>{status.stagedCount}</span>
-                        </h3>
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn--secondary btn--small"
-                        onClick={git.handleUnstageAll}
-                        disabled={git.busy || status.stagedCount === 0}
-                      >
-                        Unstage all
-                      </button>
-                    </div>
-                    {stagedOpen ? (
-                      git.stagedFiles.length === 0 ? (
-                        <p className="git-hint">Nothing staged.</p>
-                      ) : (
-                        git.stagedFiles.map((entry) => (
-                          <GitChangeRow
-                            key={`staged-${entry.path}`}
-                            entry={entry}
-                            section="staged"
-                            busy={git.busy}
-                            diffOpen={
-                              git.diffTarget?.path === entry.path && git.diffTarget.staged
-                            }
-                            onAction={(path) => void git.handleUnstage([path])}
-                            onToggleDiff={git.handleToggleDiff}
-                            onDiscard={(file) => void git.handleDiscard(file)}
-                            onOpenCode={onOpenCodeFile}
-                          />
-                        ))
-                      )
-                    ) : null}
-                  </section>
+              ) : null}
 
-                  <section className="change-group">
-                    <div className="change-group__head">
-                      <button
-                        type="button"
-                        className="change-group__toggle"
-                        aria-expanded={unstagedOpen}
-                        data-testid="git-toggle-changes"
-                        onClick={() => setUnstagedOpen((open) => !open)}
-                      >
-                        <Icon name={unstagedOpen ? 'chevronDown' : 'chevronRight'} size={13} />
-                        <h3>
-                          Changes <span>{status.unstagedCount}</span>
-                        </h3>
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn--secondary btn--small"
-                        onClick={git.handleStageAll}
-                        disabled={git.busy || status.unstagedCount === 0}
-                      >
-                        Stage all
-                      </button>
-                    </div>
-                    {unstagedOpen ? (
-                      git.unstagedFiles.length === 0 ? (
-                        <p className="git-hint">No unstaged changes.</p>
-                      ) : (
-                        git.unstagedFiles.map((entry) => (
-                          <GitChangeRow
-                            key={`unstaged-${entry.path}`}
-                            entry={entry}
-                            section="unstaged"
-                            busy={git.busy}
-                            diffOpen={
-                              git.diffTarget?.path === entry.path && !git.diffTarget.staged
-                            }
-                            onAction={(path) => void git.handleStage([path])}
-                            onToggleDiff={git.handleToggleDiff}
-                            onDiscard={(file) => void git.handleDiscard(file)}
-                            onOpenCode={onOpenCodeFile}
-                          />
-                        ))
-                      )
-                    ) : null}
-                  </section>
-                </>
-              )}
-            </div>
+              {status.conflictedCount > 0 ? (
+                <div
+                  className="notice notice--warning git-operation-banner"
+                  data-testid="git-conflict-banner"
+                >
+                  <span>
+                    <strong>
+                      {status.conflictedCount} conflict{status.conflictedCount === 1 ? '' : 's'}.
+                    </strong>{' '}
+                    Edit, then mark resolved.
+                  </span>
+                </div>
+              ) : null}
 
-            {git.sceneStatus?.needsStudioReload ? (
-              <div
-                className="notice notice--warning git-pane__scene-reload"
-                role="status"
-                data-testid="git-scene-reload"
-              >
-                <span>
-                  Updated <code>{git.sceneStatus.placeFileRelativePath ?? 'place/*.rbxlx'}</code>.
-                </span>
-                <div className="git-pane__scene-actions">
+              <div className="git-changes" data-testid="git-changes">
+                {status.files.length === 0 ? (
+                  <div className="git-clean">
+                    <Icon name="check" size={18} />
+                    <div>
+                      <strong>Working tree clean</strong>
+                      <p>No uncommitted changes.</p>
+                    </div>
+                  </div>
+                ) : (
+                  <>
+                    <section className="change-group" data-testid="git-group-changes">
+                      <div className="change-group__head">
+                        <button
+                          type="button"
+                          className="change-group__toggle"
+                          aria-expanded={unstagedOpen}
+                          data-testid="git-toggle-changes"
+                          onClick={() => setUnstagedOpen((open) => !open)}
+                        >
+                          <Icon name={unstagedOpen ? 'chevronDown' : 'chevronRight'} size={13} />
+                          <h3>
+                            Changes <span>{status.unstagedCount}</span>
+                          </h3>
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn--secondary btn--small"
+                          onClick={git.handleStageAll}
+                          disabled={git.busy || status.unstagedCount === 0}
+                        >
+                          Stage all
+                        </button>
+                      </div>
+                      {unstagedOpen ? (
+                        git.unstagedFiles.length === 0 ? (
+                          <p className="git-hint">No unstaged changes.</p>
+                        ) : (
+                          git.unstagedFiles.map((entry) => (
+                            <GitChangeRow
+                              key={`unstaged-${entry.path}`}
+                              entry={entry}
+                              section="unstaged"
+                              busy={git.busy}
+                              diffOpen={
+                                git.diffTarget?.path === entry.path && !git.diffTarget.staged
+                              }
+                              onAction={(path) => void git.handleStage([path])}
+                              onToggleDiff={git.handleToggleDiff}
+                              onDiscard={(file) => void git.handleDiscard(file)}
+                              onOpenCode={onOpenCodeFile}
+                            />
+                          ))
+                        )
+                      ) : null}
+                    </section>
+
+                    <section className="change-group" data-testid="git-group-staged">
+                      <div className="change-group__head">
+                        <button
+                          type="button"
+                          className="change-group__toggle"
+                          aria-expanded={stagedOpen}
+                          data-testid="git-toggle-staged"
+                          onClick={() => setStagedOpen((open) => !open)}
+                        >
+                          <Icon name={stagedOpen ? 'chevronDown' : 'chevronRight'} size={13} />
+                          <h3>
+                            Staged <span>{status.stagedCount}</span>
+                          </h3>
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn--secondary btn--small"
+                          onClick={git.handleUnstageAll}
+                          disabled={git.busy || status.stagedCount === 0}
+                        >
+                          Unstage all
+                        </button>
+                      </div>
+                      {stagedOpen ? (
+                        git.stagedFiles.length === 0 ? (
+                          <p className="git-hint">Nothing staged.</p>
+                        ) : (
+                          git.stagedFiles.map((entry) => (
+                            <GitChangeRow
+                              key={`staged-${entry.path}`}
+                              entry={entry}
+                              section="staged"
+                              busy={git.busy}
+                              diffOpen={
+                                git.diffTarget?.path === entry.path && git.diffTarget.staged
+                              }
+                              onAction={(path) => void git.handleUnstage([path])}
+                              onToggleDiff={git.handleToggleDiff}
+                              onDiscard={(file) => void git.handleDiscard(file)}
+                              onOpenCode={onOpenCodeFile}
+                            />
+                          ))
+                        )
+                      ) : null}
+                    </section>
+                  </>
+                )}
+              </div>
+
+              {git.sceneStatus?.needsStudioReload ? (
+                <div
+                  className="notice notice--warning git-pane__scene-reload"
+                  role="status"
+                  data-testid="git-scene-reload"
+                >
+                  <span>
+                    Updated <code>{git.sceneStatus.placeFileRelativePath ?? 'place/*.rbxlx'}</code>.
+                  </span>
+                  <div className="git-pane__scene-actions">
+                    <button
+                      type="button"
+                      className="btn btn--secondary btn--small"
+                      onClick={() => void git.handleReopenInStudio()}
+                      disabled={git.sceneBusy || git.busy}
+                      data-testid="git-reopen-studio"
+                    >
+                      <Icon name="studio" size={12} />
+                      {git.sceneBusy ? 'Opening…' : 'Reopen'}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn--ghost btn--small"
+                      onClick={() => void git.handleDismissReload()}
+                      disabled={git.sceneBusy || git.busy}
+                    >
+                      Dismiss
+                    </button>
+                  </div>
+                </div>
+              ) : null}
+
+              <section className="git-stashes" data-testid="git-stashes" aria-label="Stashes">
+                <div className="git-stashes__head">
+                  <button
+                    type="button"
+                    className="git-stashes__toggle"
+                    aria-expanded={git.stashesOpen}
+                    onClick={() => git.setStashesOpen((open) => !open)}
+                  >
+                    <Icon name={git.stashesOpen ? 'chevronDown' : 'chevronRight'} size={13} />
+                    <span>
+                      Stashes <span className="git-stashes__count">({git.stashes.length})</span>
+                    </span>
+                  </button>
                   <button
                     type="button"
                     className="btn btn--secondary btn--small"
-                    onClick={() => void git.handleReopenInStudio()}
-                    disabled={git.sceneBusy || git.busy}
-                    data-testid="git-reopen-studio"
+                    onClick={() => git.setStashFormOpen((open) => !open)}
+                    disabled={git.busy}
                   >
-                    <Icon name="studio" size={12} />
-                    {git.sceneBusy ? 'Opening…' : 'Reopen'}
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn--ghost btn--small"
-                    onClick={() => void git.handleDismissReload()}
-                    disabled={git.sceneBusy || git.busy}
-                  >
-                    Dismiss
+                    Stash
                   </button>
                 </div>
-              </div>
-            ) : null}
+                {git.stashFormOpen ? (
+                  <form
+                    className="git-stash-form"
+                    data-testid="git-stash-form"
+                    onSubmit={(event) => {
+                      event.preventDefault()
+                      void git.handleStashPush()
+                    }}
+                  >
+                    <input
+                      type="text"
+                      aria-label="Stash message"
+                      placeholder="Stash message (optional)"
+                      value={git.stashMessage}
+                      onChange={(event) => git.setStashMessage(event.target.value)}
+                      disabled={git.busy}
+                    />
+                    <label className="git-stash-form__check">
+                      <input
+                        type="checkbox"
+                        checked={git.stashIncludeUntracked}
+                        onChange={(event) => git.setStashIncludeUntracked(event.target.checked)}
+                        disabled={git.busy}
+                      />
+                      Include untracked
+                    </label>
+                    <div className="git-stash-form__actions">
+                      <button
+                        type="button"
+                        className="btn btn--ghost btn--small"
+                        onClick={() => {
+                          git.setStashFormOpen(false)
+                          git.setStashMessage('')
+                          git.setStashIncludeUntracked(false)
+                        }}
+                      >
+                        Cancel
+                      </button>
+                      <button type="submit" className="btn btn--primary btn--small" disabled={git.busy}>
+                        Save stash
+                      </button>
+                    </div>
+                  </form>
+                ) : null}
+                {git.stashesOpen ? (
+                  <div className="git-stash-list" data-testid="git-stash-list">
+                    {git.stashes.length === 0 ? (
+                      <p className="git-hint">No stashes.</p>
+                    ) : (
+                      git.stashes.map((stash) => (
+                        <div
+                          key={stash.ref}
+                          className="git-stash-row"
+                          data-testid={`git-stash-row-${stash.index}`}
+                        >
+                          <div className="git-stash-row__body">
+                            <span className="git-stash-row__ref">{stash.ref}</span>
+                            <span className="git-stash-row__message">{stash.message || 'WIP'}</span>
+                          </div>
+                          <div className="git-stash-row__actions">
+                            <button
+                              type="button"
+                              className="btn btn--ghost btn--small"
+                              onClick={() => void git.handleStashPop(stash)}
+                              disabled={git.busy}
+                            >
+                              Pop
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn--ghost btn--small git-stash-row__drop"
+                              onClick={() => void git.handleStashDrop(stash)}
+                              disabled={git.busy}
+                            >
+                              Drop
+                            </button>
+                          </div>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                ) : null}
+              </section>
+            </div>
 
-            <form
-              className="git-commit-form"
-              onSubmit={(event) => {
-                event.preventDefault()
-                void git.handleCommit()
-              }}
-            >
-              <div className="git-commit-form__head">
-                <label htmlFor="git-commit-message">Commit</label>
-                <div className="git-pane__commit-tools">
-                  {agents.length > 0 && onSetFeatureAgent ? (
-                    <select
-                      aria-label="Agent for Git AI commit"
-                      data-testid="git-agent-select"
-                      className="assets-select git-pane__agent-select"
-                      value={featureAgentConfig?.agentId ?? activeAgentId}
-                      onChange={(e) =>
-                        onSetFeatureAgent({
-                          agentId: e.target.value as AgentId,
-                          modelId: null
-                        })
-                      }
+            <div className="git-commit-dock" data-testid="git-commit-dock">
+              {git.showIdentityForm ? (
+                <form
+                  id="git-identity-form"
+                  className="git-identity-card"
+                  data-testid="git-identity-form"
+                  onSubmit={(event) => {
+                    event.preventDefault()
+                    void git.handleSaveIdentity()
+                  }}
+                >
+                  <div className="git-identity-card__row">
+                    <div className="git-identity-card__field">
+                      <label htmlFor="git-identity-name">Author name</label>
+                      <input
+                        id="git-identity-name"
+                        type="text"
+                        value={git.identityName}
+                        onChange={(event) => git.setIdentityName(event.target.value)}
+                        placeholder="Ada Lovelace"
+                        disabled={git.busy}
+                      />
+                    </div>
+                    <div className="git-identity-card__field">
+                      <label htmlFor="git-identity-email">Author email</label>
+                      <input
+                        id="git-identity-email"
+                        type="email"
+                        value={git.identityEmail}
+                        onChange={(event) => git.setIdentityEmail(event.target.value)}
+                        placeholder="ada@example.com"
+                        disabled={git.busy}
+                      />
+                    </div>
+                  </div>
+                  <div className="git-identity-card__actions">
+                    <span className="git-hint">Local repo config</span>
+                    <button
+                      type="submit"
+                      className="btn btn--primary btn--small"
+                      disabled={git.busy || !git.identityName.trim() || !git.identityEmail.trim()}
                     >
-                      {agents.map((candidate) => (
-                        <option key={candidate.id} value={candidate.id}>
-                          {candidate.name}
-                        </option>
-                      ))}
-                    </select>
-                  ) : null}
+                      {git.busyAction === 'identity' ? 'Saving…' : 'Save identity'}
+                    </button>
+                  </div>
+                </form>
+              ) : null}
+
+              <form
+                className="git-commit-form"
+                onSubmit={(event) => {
+                  event.preventDefault()
+                  void git.handleCommit()
+                }}
+              >
+                <div className="git-commit-form__head">
+                  <div className="git-commit-form__title">
+                    <label htmlFor="git-commit-message">Commit</label>
+                    <span className="git-commit-form__count">
+                      {commitHintFor(status, git.amendActive)}
+                    </span>
+                  </div>
                   <button
                     type="button"
-                    className="link-btn"
-                    onClick={() => void git.handleAiDraft()}
-                    disabled={
-                      git.busy ||
-                      !git.aiReady ||
-                      status.files.length === 0 ||
-                      status.conflictedCount > 0
-                    }
-                    title={git.aiReady ? 'Draft commit message with AI' : (git.aiBlockedMessage ?? undefined)}
-                    data-testid="git-ai-draft"
-                  >
-                    {git.busyAction === 'ai-draft' ? 'Drafting…' : 'AI Draft'}
-                  </button>
-                  <button
-                    type="button"
-                    className="link-btn"
-                    onClick={() => void git.handleAiCommit()}
-                    disabled={
-                      git.busy ||
-                      !git.aiReady ||
-                      status.files.length === 0 ||
-                      status.conflictedCount > 0
-                    }
-                    title={git.aiReady ? 'Draft and commit with AI' : (git.aiBlockedMessage ?? undefined)}
-                    data-testid="git-ai-commit"
-                  >
-                    AI Commit
-                  </button>
-                  <button
-                    type="button"
-                    className="link-btn git-identity-toggle"
+                    className={`git-commit-tool-btn git-identity-toggle ${git.showIdentityForm ? 'is-active' : ''}`}
                     aria-expanded={git.showIdentityForm}
                     onClick={() => git.setShowIdentityForm((v) => !v)}
                   >
                     Identity
                   </button>
                 </div>
-              </div>
-              <textarea
-                id="git-commit-message"
-                rows={3}
-                value={git.commitMessage}
-                onChange={(event) => git.updateCommitMessage(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
-                    event.preventDefault()
-                    void git.handleCommit()
-                  }
-                }}
-                placeholder="Commit message… (Ctrl+Enter)"
-                disabled={git.busy}
-              />
-              <label className={`git-amend-toggle ${git.amendAvailable ? '' : 'is-disabled'}`}>
-                <input
-                  type="checkbox"
-                  checked={git.amendActive}
-                  onChange={(event) => git.setAmendLastCommit(event.target.checked)}
-                  disabled={git.busy || !git.amendAvailable}
-                />
-                Amend last commit
-              </label>
-              <div className="git-commit-form__footer">
-                <span className="git-hint">{commitHintFor(status, git.amendActive)}</span>
+
+                <div className="git-commit-card">
+                  <textarea
+                    id="git-commit-message"
+                    rows={3}
+                    value={git.commitMessage}
+                    onChange={(event) => git.updateCommitMessage(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+                        event.preventDefault()
+                        void git.handleCommit()
+                      }
+                    }}
+                    placeholder="Commit message… (Ctrl+Enter)"
+                    disabled={git.busy}
+                  />
+                  <div className="git-commit-card__ai-bar">
+                    {agents.length > 0 && onSetFeatureAgent ? (
+                      <select
+                        aria-label="Agent for Git AI commit"
+                        data-testid="git-agent-select"
+                        className="git-commit-agent-select"
+                        value={featureAgentConfig?.agentId ?? activeAgentId}
+                        onChange={(e) =>
+                          onSetFeatureAgent({
+                            agentId: e.target.value as AgentId,
+                            modelId: null
+                          })
+                        }
+                      >
+                        {agents.map((candidate) => (
+                          <option key={candidate.id} value={candidate.id}>
+                            {candidate.name}
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <span />
+                    )}
+                    <div className="git-commit-card__ai-actions">
+                      <button
+                        type="button"
+                        className="git-commit-ai-btn"
+                        onClick={() => void git.handleAiDraft()}
+                        disabled={
+                          git.busy ||
+                          !git.aiReady ||
+                          status.files.length === 0 ||
+                          status.conflictedCount > 0
+                        }
+                        title={
+                          git.aiReady
+                            ? 'Draft commit message with AI'
+                            : (git.aiBlockedMessage ?? undefined)
+                        }
+                        data-testid="git-ai-draft"
+                      >
+                        <Icon name="sparkles" size={11} />
+                        <span>{git.busyAction === 'ai-draft' ? 'Drafting…' : 'AI Draft'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="git-commit-ai-btn git-commit-ai-btn--accent"
+                        onClick={() => void git.handleAiCommit()}
+                        disabled={
+                          git.busy ||
+                          !git.aiReady ||
+                          status.files.length === 0 ||
+                          status.conflictedCount > 0
+                        }
+                        title={
+                          git.aiReady
+                            ? 'Draft and commit with AI'
+                            : (git.aiBlockedMessage ?? undefined)
+                        }
+                        data-testid="git-ai-commit"
+                      >
+                        <span>AI Commit</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="git-commit-form__meta">
+                  <label className={`git-amend-toggle ${git.amendAvailable ? '' : 'is-disabled'}`}>
+                    <input
+                      type="checkbox"
+                      checked={git.amendActive}
+                      onChange={(event) => git.setAmendLastCommit(event.target.checked)}
+                      disabled={git.busy || !git.amendAvailable}
+                    />
+                    Amend last commit
+                  </label>
+                </div>
+
                 <button
                   type="submit"
-                  className="btn btn--primary btn--small"
+                  className="btn btn--primary git-commit-form__submit"
                   disabled={!git.canSubmitCommit}
                 >
                   {git.commitButtonLabel}
                 </button>
-              </div>
-            </form>
-
-            {git.showIdentityForm ? (
-              <form
-                id="git-identity-form"
-                className="git-identity-card"
-                data-testid="git-identity-form"
-                onSubmit={(event) => {
-                  event.preventDefault()
-                  void git.handleSaveIdentity()
-                }}
-              >
-                <div className="git-identity-card__row">
-                  <div className="git-identity-card__field">
-                    <label htmlFor="git-identity-name">Author name</label>
-                    <input
-                      id="git-identity-name"
-                      type="text"
-                      value={git.identityName}
-                      onChange={(event) => git.setIdentityName(event.target.value)}
-                      placeholder="Ada Lovelace"
-                      disabled={git.busy}
-                    />
-                  </div>
-                  <div className="git-identity-card__field">
-                    <label htmlFor="git-identity-email">Author email</label>
-                    <input
-                      id="git-identity-email"
-                      type="email"
-                      value={git.identityEmail}
-                      onChange={(event) => git.setIdentityEmail(event.target.value)}
-                      placeholder="ada@example.com"
-                      disabled={git.busy}
-                    />
-                  </div>
-                </div>
-                <div className="git-identity-card__actions">
-                  <span className="git-hint">Local repo config</span>
-                  <button
-                    type="submit"
-                    className="btn btn--primary btn--small"
-                    disabled={git.busy || !git.identityName.trim() || !git.identityEmail.trim()}
-                  >
-                    {git.busyAction === 'identity' ? 'Saving…' : 'Save identity'}
-                  </button>
-                </div>
               </form>
-            ) : null}
-
-            <section className="git-stashes" data-testid="git-stashes" aria-label="Stashes">
-              <div className="git-stashes__head">
-                <button
-                  type="button"
-                  className="git-stashes__toggle"
-                  aria-expanded={git.stashesOpen}
-                  onClick={() => git.setStashesOpen((open) => !open)}
-                >
-                  <Icon name={git.stashesOpen ? 'chevronDown' : 'chevronRight'} size={13} />
-                  <span>
-                    Stashes <span className="git-stashes__count">({git.stashes.length})</span>
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  className="btn btn--secondary btn--small"
-                  onClick={() => git.setStashFormOpen((open) => !open)}
-                  disabled={git.busy}
-                >
-                  Stash
-                </button>
-              </div>
-              {git.stashFormOpen ? (
-                <form
-                  className="git-stash-form"
-                  data-testid="git-stash-form"
-                  onSubmit={(event) => {
-                    event.preventDefault()
-                    void git.handleStashPush()
-                  }}
-                >
-                  <input
-                    type="text"
-                    aria-label="Stash message"
-                    placeholder="Stash message (optional)"
-                    value={git.stashMessage}
-                    onChange={(event) => git.setStashMessage(event.target.value)}
-                    disabled={git.busy}
-                  />
-                  <label className="git-stash-form__check">
-                    <input
-                      type="checkbox"
-                      checked={git.stashIncludeUntracked}
-                      onChange={(event) => git.setStashIncludeUntracked(event.target.checked)}
-                      disabled={git.busy}
-                    />
-                    Include untracked
-                  </label>
-                  <div className="git-stash-form__actions">
-                    <button
-                      type="button"
-                      className="btn btn--ghost btn--small"
-                      onClick={() => {
-                        git.setStashFormOpen(false)
-                        git.setStashMessage('')
-                        git.setStashIncludeUntracked(false)
-                      }}
-                    >
-                      Cancel
-                    </button>
-                    <button type="submit" className="btn btn--primary btn--small" disabled={git.busy}>
-                      Save stash
-                    </button>
-                  </div>
-                </form>
-              ) : null}
-              {git.stashesOpen ? (
-                <div className="git-stash-list" data-testid="git-stash-list">
-                  {git.stashes.length === 0 ? (
-                    <p className="git-hint">No stashes.</p>
-                  ) : (
-                    git.stashes.map((stash) => (
-                      <div
-                        key={stash.ref}
-                        className="git-stash-row"
-                        data-testid={`git-stash-row-${stash.index}`}
-                      >
-                        <div className="git-stash-row__body">
-                          <span className="git-stash-row__ref">{stash.ref}</span>
-                          <span className="git-stash-row__message">{stash.message || 'WIP'}</span>
-                        </div>
-                        <div className="git-stash-row__actions">
-                          <button
-                            type="button"
-                            className="btn btn--ghost btn--small"
-                            onClick={() => void git.handleStashPop(stash)}
-                            disabled={git.busy}
-                          >
-                            Pop
-                          </button>
-                          <button
-                            type="button"
-                            className="btn btn--ghost btn--small git-stash-row__drop"
-                            onClick={() => void git.handleStashDrop(stash)}
-                            disabled={git.busy}
-                          >
-                            Drop
-                          </button>
-                        </div>
-                      </div>
-                    ))
-                  )}
-                </div>
-              ) : null}
-            </section>
+            </div>
           </div>
         ) : git.tab === 'history' ? (
           <div className="git-pane__history" data-testid="git-history">

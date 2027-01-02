@@ -57,6 +57,7 @@ interface WorkspaceCenterPaneProps {
   featureAgentConfig?: FeatureAgentConfig
   centerMode: CenterMode
   diffSource: DiffSource
+  reviewCloseSignal?: number
   pendingChangesCount: number
   leftCollapsed: boolean
   rightCollapsed: boolean
@@ -84,6 +85,7 @@ export function WorkspaceCenterPane({
   featureAgentConfig,
   centerMode,
   diffSource,
+  reviewCloseSignal = 0,
   pendingChangesCount,
   leftCollapsed,
   rightCollapsed,
@@ -258,7 +260,7 @@ export function WorkspaceCenterPane({
               >
                 Git Diff
               </button>
-              {hasCommitTarget ? (
+              {hasCommitTarget || diffSource === 'commit' ? (
                 <button
                   type="button"
                   data-testid="diff-subtab-commit"
@@ -632,6 +634,7 @@ export function WorkspaceCenterPane({
           {diffSource === 'review' ? (
             <ReviewPanel
               project={project}
+              closeSignal={reviewCloseSignal}
               onGoChat={onFocusChat}
               onFilesChanged={onReviewFilesChanged}
               onOpenInEditor={code.handleOpenInEditor}
@@ -684,6 +687,15 @@ export function WorkspaceCenterPane({
                           GitHub
                         </button>
                       ) : null}
+                      <button
+                        type="button"
+                        className="icon-btn"
+                        aria-label="Close commit diff"
+                        title="Close commit diff (Ctrl+W)"
+                        onClick={git.handleClearCommitDetail}
+                      >
+                        <Icon name="close" size={14} />
+                      </button>
                     </div>
                   </header>
                   {git.commitDetail.body ? (

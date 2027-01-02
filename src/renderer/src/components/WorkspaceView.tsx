@@ -140,6 +140,7 @@ export function WorkspaceView({
   const [rightTab, setRightTab] = useState<RightPaneTab>('explorer')
   const [auditScopePaths, setAuditScopePaths] = useState<string[] | null>(null)
   const [kitsOpen, setKitsOpen] = useState(false)
+  const [reviewCloseSignal, setReviewCloseSignal] = useState(0)
   const [leftWidth, setLeftWidth] = useState(() =>
     readStoredNumber(LEFT_WIDTH_KEY, LEFT_DEFAULT, LEFT_MIN, LEFT_MAX)
   )
@@ -245,6 +246,62 @@ export function WorkspaceView({
     initialDraftText: initialChatDraft,
     onInitialDraftConsumed: onInitialChatDraftConsumed
   })
+
+  // Unified Ctrl+W across all Workspace center tabs (Chat, Editor, Diff).
+  const ctrlWStateRef = useRef({
+    projectId,
+    centerMode,
+    diffSource,
+    chat,
+    code,
+    git
+  })
+  ctrlWStateRef.current = { projectId, centerMode, diffSource, chat, code, git }
+
+  useEffect(() => {
+    const onKeyDownCapture = (event: KeyboardEvent): void => {
+      const modifier = event.ctrlKey || event.metaKey
+      if (!modifier || event.altKey || event.shiftKey || event.key.toLowerCase() !== 'w') {
+        return
+      }
+      const current = ctrlWStateRef.current
+      if (!current.projectId) {
+        return
+      }
+      event.preventDefault()
+      event.stopPropagation()
+      if (document.querySelector('[role="alertdialog"]')) {
+        return
+      }
+      if (current.centerMode === 'chat') {
+        if (current.chat.selectedSessionId || current.chat.draftNewChat) {
+          current.chat.handleCloseActiveChat()
+        }
+        return
+      }
+      if (current.centerMode === 'editor') {
+        if (current.code.activePath) {
+          void current.code.handleCloseTab(current.code.activePath)
+        }
+        return
+      }
+      if (current.centerMode === 'diff') {
+        if (current.diffSource === 'git') {
+          if (current.git.diffTarget) {
+            current.git.handleClearDiff()
+          }
+        } else if (current.diffSource === 'commit') {
+          if (current.git.selectedCommitHash) {
+            current.git.handleClearCommitDetail()
+          }
+        } else {
+          setReviewCloseSignal((n) => n + 1)
+        }
+      }
+    }
+    window.addEventListener('keydown', onKeyDownCapture, true)
+    return () => window.removeEventListener('keydown', onKeyDownCapture, true)
+  }, [])
 
   const toggleLeft = useCallback(() => {
     setLeftCollapsed((current) => {
@@ -435,6 +492,7 @@ export function WorkspaceView({
           featureAgentConfig={featureAgentConfig}
           centerMode={centerMode}
           diffSource={diffSource}
+          reviewCloseSignal={reviewCloseSignal}
           pendingChangesCount={pendingChangesCount}
           leftCollapsed={leftCollapsed}
           rightCollapsed={rightCollapsed}

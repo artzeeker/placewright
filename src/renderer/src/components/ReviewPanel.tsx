@@ -36,6 +36,7 @@ interface SessionMeta {
 
 interface ReviewPanelProps {
   project: Project
+  closeSignal?: number
   onGoChat: () => void
   onFilesChanged?: () => void
   onOpenInEditor?: (relativePath: string) => void
@@ -75,6 +76,7 @@ function revertConfirmation(targets: ChangeFileEntry[], singlePath: string | nul
 
 export function ReviewPanel({
   project,
+  closeSignal = 0,
   onGoChat,
   onFilesChanged,
   onOpenInEditor,
@@ -102,6 +104,21 @@ export function ReviewPanel({
   const sessionMetaRef = useRef<Map<string, SessionMeta>>(new Map())
   const onFilesChangedRef = useRef(onFilesChanged)
   onFilesChangedRef.current = onFilesChanged
+  const lastCloseSignalRef = useRef(closeSignal)
+  const lightboxOpenRef = useRef(false)
+  lightboxOpenRef.current = lightboxImage !== null
+
+  useEffect(() => {
+    if (closeSignal === lastCloseSignalRef.current) {
+      return
+    }
+    lastCloseSignalRef.current = closeSignal
+    if (lightboxOpenRef.current) {
+      setLightboxImage(null)
+    } else {
+      setSelected(null)
+    }
+  }, [closeSignal])
 
   // Single push subscription: patch session metadata and change parts in place
   // instead of refetching the whole list on every accept/revert or turn update.
@@ -871,27 +888,38 @@ export function ReviewPanel({
                       </span>
                     </div>
                   </div>
-                  {selectedFile.decision === 'pending' && !selectedLocked ? (
-                    <div className="review-actions">
-                      <button
-                        type="button"
-                        className="btn btn--secondary btn--small"
-                        onClick={() => void handleDecide(selectedEntry, 'accept', selectedFile.path)}
-                        disabled={busy}
-                      >
-                        <Icon name="check" size={14} />
-                        Accept
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn--ghost btn--small"
-                        onClick={() => void handleDecide(selectedEntry, 'revert', selectedFile.path)}
-                        disabled={busy}
-                      >
-                        Revert
-                      </button>
-                    </div>
-                  ) : null}
+                  <div className="review-actions">
+                    {selectedFile.decision === 'pending' && !selectedLocked ? (
+                      <>
+                        <button
+                          type="button"
+                          className="btn btn--secondary btn--small"
+                          onClick={() => void handleDecide(selectedEntry, 'accept', selectedFile.path)}
+                          disabled={busy}
+                        >
+                          <Icon name="check" size={14} />
+                          Accept
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn--ghost btn--small"
+                          onClick={() => void handleDecide(selectedEntry, 'revert', selectedFile.path)}
+                          disabled={busy}
+                        >
+                          Revert
+                        </button>
+                      </>
+                    ) : null}
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      aria-label="Close diff preview"
+                      title="Close diff preview (Ctrl+W)"
+                      onClick={() => setSelected(null)}
+                    >
+                      <Icon name="close" size={14} />
+                    </button>
+                  </div>
                 </div>
                 <div className="review-detail__diff">
                   <SideBySideDiff file={selectedFile} />

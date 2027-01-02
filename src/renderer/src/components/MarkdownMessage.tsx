@@ -4,6 +4,7 @@ import ReactMarkdown from 'react-markdown'
 import type { Components, ExtraProps } from 'react-markdown'
 import rehypeHighlight from 'rehype-highlight'
 import remarkGfm from 'remark-gfm'
+import { copyTextToClipboard } from '../lib/streamText'
 import { Icon } from './Icon'
 
 type MarkdownProps = ComponentProps<typeof ReactMarkdown>
@@ -14,6 +15,7 @@ const REMARK_PLUGINS: NonNullable<MarkdownProps['remarkPlugins']> = [remarkGfm]
 const REHYPE_PLUGINS: NonNullable<MarkdownProps['rehypePlugins']> = [
   [rehypeHighlight, { aliases: { lua: ['luau'] } }]
 ]
+const REHYPE_PLUGINS_STREAMING: NonNullable<MarkdownProps['rehypePlugins']> = []
 const DISALLOWED_ELEMENTS: ReadonlyArray<string> = ['img']
 
 function extractText(node: ReactNode): string {
@@ -45,28 +47,6 @@ function extractLanguage(children: ReactNode): string {
     }
   }
   return ''
-}
-
-function fallbackCopy(text: string): boolean {
-  if (typeof document === 'undefined') {
-    return false
-  }
-  const textarea = document.createElement('textarea')
-  textarea.value = text
-  textarea.setAttribute('readonly', '')
-  textarea.style.position = 'fixed'
-  textarea.style.opacity = '0'
-  textarea.style.pointerEvents = 'none'
-  document.body.appendChild(textarea)
-  textarea.select()
-  let copied = false
-  try {
-    copied = document.execCommand('copy')
-  } catch {
-    copied = false
-  }
-  document.body.removeChild(textarea)
-  return copied
 }
 
 function safeHttpHref(href: string | undefined): string | null {
@@ -115,18 +95,7 @@ function CodeBlockPre({ children }: ComponentPropsWithoutRef<'pre'> & ExtraProps
   }, [])
 
   async function handleCopy(): Promise<void> {
-    let success = false
-    try {
-      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
-        await navigator.clipboard.writeText(codeText)
-        success = true
-      }
-    } catch {
-      success = false
-    }
-    if (!success) {
-      success = fallbackCopy(codeText)
-    }
+    const success = await copyTextToClipboard(codeText)
     if (!success) {
       return
     }
@@ -154,7 +123,14 @@ function CodeBlockPre({ children }: ComponentPropsWithoutRef<'pre'> & ExtraProps
           title={copied ? 'Copied to clipboard' : 'Copy code to clipboard'}
           onClick={() => void handleCopy()}
         >
-          {copied ? 'Copied' : 'Copy'}
+          {copied ? (
+            <>
+              <Icon name="check" size={11} />
+              <span>Copied</span>
+            </>
+          ) : (
+            <span>Copy</span>
+          )}
         </button>
       </div>
       <pre className={language ? `language-${language}` : undefined}>{children}</pre>
@@ -167,12 +143,18 @@ const MARKDOWN_COMPONENTS: Components = {
   pre: CodeBlockPre
 }
 
-export const MarkdownMessage = memo(function MarkdownMessage({ text }: { text: string }) {
+export const MarkdownMessage = memo(function MarkdownMessage({
+  text,
+  streaming = false
+}: {
+  text: string
+  streaming?: boolean
+}) {
   return (
-    <div className="markdown">
+    <div className={`markdown ${streaming ? 'markdown--streaming' : ''}`}>
       <ReactMarkdown
         remarkPlugins={REMARK_PLUGINS}
-        rehypePlugins={REHYPE_PLUGINS}
+        rehypePlugins={streaming ? REHYPE_PLUGINS_STREAMING : REHYPE_PLUGINS}
         components={MARKDOWN_COMPONENTS}
         disallowedElements={DISALLOWED_ELEMENTS}
         unwrapDisallowed={false}

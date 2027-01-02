@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { KeyboardEvent as ReactKeyboardEvent } from 'react'
 import type {
   AgentDetection,
@@ -24,8 +24,14 @@ const draftCache = new Map<string, string>()
 const fileListCache = new Map<string, string[]>()
 const fileListRequests = new Map<string, Promise<string[]>>()
 
+export const DRAFT_SESSION_KEY = '__draft__'
+
 export function getChatDraft(sessionId: string): string {
   return draftCache.get(sessionId) ?? ''
+}
+
+export function clearChatDraft(sessionId: string): void {
+  draftCache.delete(sessionId)
 }
 
 function setChatDraft(sessionId: string, text: string): void {
@@ -171,15 +177,20 @@ function previewQueued(message: string): string {
   return normalized.length > 80 ? `${normalized.slice(0, 79)}…` : normalized
 }
 
-function placeholderFor(state: ChatSessionState, agentName: string): string {
+function placeholderFor(
+  state: ChatSessionState,
+  agentName: string,
+  sending: boolean
+): string {
+  if (sending || state === 'starting' || state === 'running') {
+    return `Queue a follow-up for ${agentName}…`
+  }
   switch (state) {
     case 'ready':
     case 'detached':
       return `Ask ${agentName} anything…`
     case 'error':
       return 'Agent disconnected — reconnect to continue'
-    case 'running':
-      return `Queue a follow-up for ${agentName}…`
     default:
       return 'Connecting to the agent…'
   }
@@ -293,16 +304,36 @@ export const ChatComposer = memo(function ChatComposer({
   }, [plusMenuOpen])
 
   useEffect(() => {
-    if (previousSessionIdRef.current === sessionId) {
+    const previous = previousSessionIdRef.current
+    if (previous === sessionId) {
       return
     }
     previousSessionIdRef.current = sessionId
+    // Preserve any text typed while promoting a draft into its new session ID.
+    if (previous === DRAFT_SESSION_KEY && sessionId !== DRAFT_SESSION_KEY) {
+      const liveText = inputRef.current
+      if (liveText.length > 0) {
+        setChatDraft(sessionId, liveText)
+      }
+      clearChatDraft(DRAFT_SESSION_KEY)
+      return
+    }
     setInput(getChatDraft(sessionId))
     setMention(null)
     setMentionIndex(0)
     setToolHint(null)
     setPlusMenuOpen(false)
   }, [sessionId])
+
+  // Auto-grow the textarea up to 200px and snap cleanly back when cleared.
+  useLayoutEffect(() => {
+    const element = textareaRef.current
+    if (!element) {
+      return
+    }
+    element.style.height = 'auto'
+    element.style.height = `${Math.min(element.scrollHeight, 200)}px`
+  }, [input])
 
   useEffect(() => {
     setProjectFiles(projectId ? (fileListCache.get(projectId) ?? null) : null)
@@ -363,13 +394,11 @@ export const ChatComposer = memo(function ChatComposer({
   const activeMentionIndex =
     filteredFiles.length === 0 ? 0 : Math.min(mentionIndex, filteredFiles.length - 1)
 
-  const isRunning = state === 'running' || state === 'cancelling'
-  const canType =
-    projectPath !== null &&
-    (((state === 'ready' || state === 'detached') && !sending) || state === 'running')
+  const isBusyTurn = sending || state === 'starting' || state === 'running'
+  const canType = projectPath !== null && state !== 'error' && state !== 'cancelling'
   const canSend =
-    canType && (state === 'ready' || state === 'detached') && input.trim().length > 0
-  const canQueue = canType && state === 'running' && input.trim().length > 0
+    canType && !isBusyTurn && (state === 'ready' || state === 'detached') && input.trim().length > 0
+  const canQueue = canType && isBusyTurn && input.trim().length > 0
 
   function showToolHint(message: string): void {
     setToolHint(message)
@@ -553,18 +582,24 @@ export const ChatComposer = memo(function ChatComposer({
   }
 
   async function handleSend(): Promise<void> {
-    const content = input.trim()
+    const content = inputRef.current.trim()
     if (!content || !canSend || submitLockRef.current) {
       return
     }
     submitLockRef.current = true
+    // Clear synchronously for instant 0ms feedback and keep focus on composer.
+    setInput('')
+    inputRef.current = ''
+    setChatDraft(sessionId, '')
+    setMention(null)
+    setMentionIndex(0)
+    requestAnimationFrame(() => textareaRef.current?.focus())
     try {
       const accepted = await onSend(content)
-      if (accepted) {
-        setInput('')
-        setChatDraft(sessionId, '')
-        setMention(null)
-        setMentionIndex(0)
+      if (!accepted && mountedRef.current && !inputRef.current) {
+        setInput(content)
+        inputRef.current = content
+        setChatDraft(sessionId, content)
       }
     } finally {
       submitLockRef.current = false
@@ -617,7 +652,7 @@ export const ChatComposer = memo(function ChatComposer({
     }
     if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
       event.preventDefault()
-      if (state === 'running') {
+      if (isBusyTurn) {
         if (canQueue) {
           handleQueue()
         }
@@ -629,7 +664,7 @@ export const ChatComposer = memo(function ChatComposer({
 
   const inlineStatus =
     toolHint ??
-    (state === 'starting'
+    (sending || state === 'starting'
       ? `Starting ${agentName}…`
       : state === 'cancelling'
         ? 'Waiting for the agent to cancel…'
@@ -720,7 +755,7 @@ export const ChatComposer = memo(function ChatComposer({
           onKeyDown={handleKeyDown}
           onSelect={syncMentionFromCaret}
           onBlur={() => setMention(null)}
-          placeholder={placeholderFor(state, agentName)}
+          placeholder={placeholderFor(state, agentName, sending)}
           rows={1}
           disabled={!canType}
           aria-label={`Message ${agentName}`}
@@ -947,25 +982,46 @@ export const ChatComposer = memo(function ChatComposer({
                   Stop
                 </button>
               </>
-            ) : isRunning ? (
+            ) : state === 'cancelling' ? (
               <button
                 type="button"
                 className="btn btn--secondary chat-composer__send"
                 onClick={onCancel}
-                disabled={stopping || state === 'cancelling'}
+                disabled
               >
                 <Icon name="stop" size={14} />
-                {state === 'cancelling' ? 'Cancelling…' : 'Stop'}
+                Cancelling…
               </button>
+            ) : sending || state === 'starting' ? (
+              <>
+                {canQueue ? (
+                  <button
+                    type="button"
+                    className="btn btn--primary chat-composer__send chat-composer__queue"
+                    onClick={handleQueue}
+                  >
+                    <Icon name="plus" size={14} />
+                    Queue
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  className="btn btn--secondary chat-composer__send"
+                  disabled
+                >
+                  <Icon name="refresh" size={14} />
+                  Starting…
+                </button>
+              </>
             ) : (
               <button
                 type="button"
                 className="btn btn--primary chat-composer__send"
                 onClick={() => void handleSend()}
-                disabled={!canSend || sending}
+                disabled={!canSend}
               >
-                <Icon name={sending ? 'refresh' : 'send'} size={14} />
-                {sending ? 'Starting…' : 'Send'}
+                <Icon name="send" size={14} />
+                Send
               </button>
             )}
           </div>
@@ -975,6 +1031,8 @@ export const ChatComposer = memo(function ChatComposer({
         <div className="chat-composer__hint" role="status">
           {inlineStatus}
         </div>
+      ) : canType ? (
+        <div className="chat-composer__kbd-hint">Enter to send · Shift+Enter for new line</div>
       ) : null}
     </div>
   )

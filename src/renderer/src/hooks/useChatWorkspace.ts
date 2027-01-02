@@ -17,12 +17,24 @@ import type {
   Project,
   ProjectMapPreview,
   ProjectPlaybookConfig,
-  RolePresetSummary
+  RolePresetSummary,
+  UserMessagePart
 } from '@shared/contracts'
 import { agentDisplayName, BUILTIN_ROBLOX_MCP_ID } from '@shared/contracts'
-import { getChatDraft } from '../components/ChatComposer'
+import { clearChatDraft, DRAFT_SESSION_KEY, getChatDraft } from '../components/ChatComposer'
 import type { DraftOverride } from '../components/ChatComposer'
 import { useConfirmDialog } from '../components/ConfirmDialog'
+
+export { DRAFT_SESSION_KEY }
+
+export interface OptimisticTurn {
+  clientId: string
+  sessionId: string
+  userPart: UserMessagePart
+  basePartCount: number
+  phase: 'creating' | 'connecting' | 'sending'
+  startedAt: number
+}
 
 function errorMessage(error: unknown): string {
   return error instanceof Error && error.message ? error.message : 'Unexpected error.'
@@ -329,6 +341,12 @@ export function useChatWorkspace({
   const [sessions, setSessions] = useState<ChatSessionSummary[]>([])
   const [sessionsLoaded, setSessionsLoaded] = useState(false)
   const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null)
+  const [draftNewChat, setDraftNewChat] = useState(false)
+  const [draftPermissionMode, setDraftPermissionMode] = useState<ChatPermissionMode>('ask')
+  const [optimisticTurn, setOptimisticTurn] = useState<OptimisticTurn | null>(null)
+  const [liveStreamPartIds, setLiveStreamPartIds] = useState<ReadonlySet<string>>(() => new Set())
+  const [composerInstanceKey, setComposerInstanceKey] = useState(0)
+  const [isAwayFromBottom, setIsAwayFromBottom] = useState(false)
   const [detail, setDetail] = useState<ChatSessionDetail | null>(null)
   const [detailLoading, setDetailLoading] = useState(false)
   const [sending, setSending] = useState(false)
@@ -370,6 +388,11 @@ export function useChatWorkspace({
   const { confirm, dialog: confirmDialog } = useConfirmDialog()
 
   const selectedRef = useRef<string | null>(null)
+  const draftNewChatRef = useRef(false)
+  const draftPermissionModeRef = useRef<ChatPermissionMode>('ask')
+  const optimisticTurnRef = useRef<OptimisticTurn | null>(null)
+  const liveStreamPartIdsRef = useRef<Set<string>>(new Set())
+  const sendEpochRef = useRef(0)
   const sessionsRef = useRef<ChatSessionSummary[]>([])
   sessionsRef.current = sessions
   const projectIdRef = useRef('')
@@ -397,6 +420,7 @@ export function useChatWorkspace({
   const draftNonceRef = useRef(0)
   const timelineRef = useRef<HTMLDivElement>(null)
   const stickToBottomRef = useRef(true)
+  const isAwayFromBottomRef = useRef(false)
   const headerActionRef = useRef<'rename' | 'pin' | 'export' | null>(null)
   const configBusyRef = useRef<string | null>(null)
   const noticeTimerRef = useRef<number | null>(null)
@@ -502,6 +526,13 @@ export function useChatWorkspace({
   useEffect(() => {
     projectIdRef.current = projectId
     selectedRef.current = null
+    draftNewChatRef.current = false
+    draftPermissionModeRef.current = 'ask'
+    optimisticTurnRef.current = null
+    liveStreamPartIdsRef.current = new Set()
+    sendEpochRef.current += 1
+    isAwayFromBottomRef.current = false
+    stickToBottomRef.current = true
     detailRef.current = null
     detailLoadingRef.current = false
     pendingEventsRef.current = []
@@ -516,6 +547,7 @@ export function useChatWorkspace({
     sessionActionRef.current = null
     restartingRef.current = false
     creatingRef.current = false
+    sendingRef.current = false
     headerActionRef.current = null
     configBusyRef.current = null
     auditRequestRef.current += 1
@@ -529,6 +561,12 @@ export function useChatWorkspace({
 
     setSessions([])
     setSelectedSessionId(null)
+    setDraftNewChat(false)
+    setDraftPermissionMode('ask')
+    setOptimisticTurn(null)
+    setLiveStreamPartIds(new Set())
+    setIsAwayFromBottom(false)
+    setSending(false)
     setDetail(null)
     setDetailLoading(false)
     setComposerError(null)
@@ -827,6 +865,19 @@ export function useChatWorkspace({
 
       // Flush pending deltas before a structural/session event so ordering is exact.
       flushDeltas()
+      if (event.type === 'part_created') {
+        if (
+          event.part.kind === 'user_message' &&
+          optimisticTurnRef.current?.sessionId === event.sessionId
+        ) {
+          optimisticTurnRef.current = null
+          setOptimisticTurn(null)
+        }
+        if (event.part.kind === 'agent_message') {
+          liveStreamPartIdsRef.current.add(event.part.id)
+          setLiveStreamPartIds(new Set(liveStreamPartIdsRef.current))
+        }
+      }
       setDetail((previous) =>
         previous && previous.id === event.sessionId ? applyPartEvent(previous, event) : previous
       )
@@ -848,7 +899,7 @@ export function useChatWorkspace({
     if (element && stickToBottomRef.current) {
       element.scrollTop = element.scrollHeight
     }
-  }, [detail?.id, detail?.parts])
+  }, [detail?.id, detail?.parts, optimisticTurn])
 
   const canUseProject = Boolean(activeProject?.exists)
   const agentReady = agent?.status === 'ready'
@@ -877,16 +928,6 @@ export function useChatWorkspace({
     onAutoStartConsumed
   ])
 
-  useEffect(() => {
-    if (!initialDraftText || !selectedSessionId) {
-      return
-    }
-    onActivateChatRef.current?.()
-    draftNonceRef.current += 1
-    setDraftOverride({ text: initialDraftText, nonce: draftNonceRef.current })
-    onInitialDraftConsumed?.()
-  }, [initialDraftText, selectedSessionId, onInitialDraftConsumed])
-
   const changesLocked =
     detail !== null &&
     (detail.state === 'starting' || detail.state === 'running' || detail.state === 'cancelling')
@@ -905,6 +946,30 @@ export function useChatWorkspace({
   }
   const activeAgentName = newChatAgent?.name ?? agentDisplayName(newChatAgentId)
   const newChatAgentReady = newChatAgent?.status === 'ready'
+
+  useEffect(() => {
+    if (!initialDraftText) {
+      return
+    }
+    if (!selectedSessionId && !draftNewChat) {
+      if (!activeProject?.exists || !(newChatAgentReady || agentReady)) {
+        return
+      }
+      void handleNewChatRef.current()
+    }
+    onActivateChatRef.current?.()
+    draftNonceRef.current += 1
+    setDraftOverride({ text: initialDraftText, nonce: draftNonceRef.current })
+    onInitialDraftConsumed?.()
+  }, [
+    initialDraftText,
+    selectedSessionId,
+    draftNewChat,
+    activeProject?.exists,
+    newChatAgentReady,
+    agentReady,
+    onInitialDraftConsumed
+  ])
   const effectiveDetailAgentId = detail
     ? detail.parts.length === 0
       ? newChatAgentId
@@ -941,12 +1006,34 @@ export function useChatWorkspace({
     return sorted.filter((session) => session.title.toLowerCase().includes(query))
   }, [sessions, sessionFilter])
   const usageDisplay = describeUsage(detail?.usage ?? null)
-  const activeQueue = detail ? (queuedBySession[detail.id] ?? []) : []
+  const activeQueueKey = detail?.id ?? (draftNewChat ? DRAFT_SESSION_KEY : null)
+  const activeQueue = activeQueueKey ? (queuedBySession[activeQueueKey] ?? []) : []
+
+  const displayParts = useMemo(() => {
+    const baseParts = detail?.parts ?? []
+    const currentKey = detail?.id ?? (draftNewChat ? DRAFT_SESSION_KEY : null)
+    if (!optimisticTurn || !currentKey || optimisticTurn.sessionId !== currentKey) {
+      return baseParts
+    }
+    const alreadyConfirmed = baseParts
+      .slice(optimisticTurn.basePartCount)
+      .some((part) => part.kind === 'user_message')
+    if (alreadyConfirmed) {
+      return baseParts
+    }
+    return [...baseParts, optimisticTurn.userPart]
+  }, [detail?.id, detail?.parts, draftNewChat, optimisticTurn])
 
   const handleTimelineScroll = useCallback(() => {
     const element = timelineRef.current
     if (!element) return
-    stickToBottomRef.current = element.scrollHeight - element.scrollTop - element.clientHeight < 96
+    const atBottom = element.scrollHeight - element.scrollTop - element.clientHeight < 96
+    stickToBottomRef.current = atBottom
+    const nextAway = !atBottom
+    if (isAwayFromBottomRef.current !== nextAway) {
+      isAwayFromBottomRef.current = nextAway
+      setIsAwayFromBottom(nextAway)
+    }
   }, [])
 
   const scrollTimelineToBottom = useCallback(() => {
@@ -956,93 +1043,140 @@ export function useChatWorkspace({
     }
   }, [])
 
+  const handleJumpToBottom = useCallback(() => {
+    stickToBottomRef.current = true
+    if (isAwayFromBottomRef.current) {
+      isAwayFromBottomRef.current = false
+      setIsAwayFromBottom(false)
+    }
+    const element = timelineRef.current
+    if (element) {
+      element.scrollTo({ top: element.scrollHeight, behavior: 'smooth' })
+    }
+  }, [])
+
   async function handleNewChat(): Promise<void> {
     if (
       !activeProject ||
       !activeProject.exists ||
-      !(newChatAgentReady || agentReady) ||
-      creatingRef.current
+      !(newChatAgentReady || agentReady)
     ) {
       return
     }
     onActivateChatRef.current?.()
-    if (
-      detailRef.current &&
-      detailRef.current.parts.length === 0 &&
-      detailRef.current.state !== 'error'
-    ) {
+    if (draftNewChatRef.current) {
       setFocusComposerNonce((n) => n + 1)
       return
     }
-    const existingEmpty = sessionsRef.current.find(
-      (session) => session.hasMessages === false && session.state !== 'error'
-    )
-    if (existingEmpty) {
-      handleSelectSession(existingEmpty.id)
-      setFocusComposerNonce((n) => n + 1)
-      return
-    }
-    const projectIdAtStart = projectIdRef.current
-    creatingRef.current = true
-    setCreating(true)
+    // Zero-DB client-side draft mode: switching away discards it cleanly.
+    sendEpochRef.current += 1
+    selectedRef.current = null
+    draftNewChatRef.current = true
+    detailRef.current = null
+    detailLoadingRef.current = false
+    pendingEventsRef.current = []
+    skipNextLoadSessionIdRef.current = null
+    clearBufferedDeltas()
+    optimisticTurnRef.current = null
+    liveStreamPartIdsRef.current = new Set()
+    pendingPermissionIdRef.current = null
+    changeActionRef.current = null
+    sessionActionRef.current = null
+    restartingRef.current = false
+    headerActionRef.current = null
+    configBusyRef.current = null
+    cancelRequestedRef.current = null
+    sendingRef.current = false
+    stickToBottomRef.current = true
+    isAwayFromBottomRef.current = false
+    setDraftNewChat(true)
+    setSelectedSessionId(null)
+    setDetail(null)
+    setDetailLoading(false)
+    setOptimisticTurn(null)
+    setLiveStreamPartIds(new Set())
+    setIsAwayFromBottom(false)
+    setSending(false)
+    setChangeErrors({})
+    setChangeAction(null)
+    setPendingPermissionId(null)
+    setSessionAction(null)
+    setRestarting(false)
     setComposerError(null)
-    try {
-      const result = await window.roblue.chat.createSession(activeProject.id, {
-        agentId: newChatAgentId,
-        modelId: newChatModelId,
-        effort: newChatEffort
-      })
-      if (projectIdRef.current !== projectIdAtStart) {
-        return
-      }
-      if (!result.ok) {
-        setComposerError(result.error)
-        return
-      }
-      const created = result.value
-      stickToBottomRef.current = true
-      setSessions((previous) => upsertSession(previous, toSummary(created)))
-      selectedRef.current = created.id
-      selectedSessionByProject.set(projectIdAtStart, created.id)
-      skipNextLoadSessionIdRef.current = created.id
-      pendingEventsRef.current = []
-      clearBufferedDeltas()
-      detailRef.current = created
-      detailLoadingRef.current = true
-      pendingPermissionIdRef.current = null
-      changeActionRef.current = null
-      restartingRef.current = false
-      setSelectedSessionId(created.id)
-      setDetail(created)
-      setDetailLoading(true)
-      setChangeErrors({})
-      setComposerError(null)
-      setDraftOverride(null)
-      setRenamingSessionId(null)
-      setRenameValue('')
-      setHeaderAction(null)
-      headerActionRef.current = null
-      cancelRequestedRef.current = null
-    } catch (caught) {
-      if (projectIdRef.current === projectIdAtStart) {
-        setComposerError(errorMessage(caught))
-      }
-    } finally {
-      if (projectIdRef.current === projectIdAtStart) {
-        creatingRef.current = false
-        setCreating(false)
-      }
-    }
+    setDraftOverride(null)
+    setRenamingSessionId(null)
+    setRenameValue('')
+    setHeaderAction(null)
+    setConfigBusyId(null)
+    setSessionNotice(null)
+    setComposerInstanceKey((key) => key + 1)
+    setFocusComposerNonce((n) => n + 1)
   }
   handleNewChatRef.current = handleNewChat
+
+  const handleCloseActiveChat = useCallback((): void => {
+    sendEpochRef.current += 1
+    clearChatDraft(DRAFT_SESSION_KEY)
+    const activePid = projectIdRef.current
+    if (activePid) {
+      selectedSessionByProject.delete(activePid)
+    }
+    selectedRef.current = null
+    draftNewChatRef.current = false
+    detailRef.current = null
+    detailLoadingRef.current = false
+    pendingEventsRef.current = []
+    skipNextLoadSessionIdRef.current = null
+    clearBufferedDeltas()
+    optimisticTurnRef.current = null
+    liveStreamPartIdsRef.current = new Set()
+    pendingPermissionIdRef.current = null
+    changeActionRef.current = null
+    sessionActionRef.current = null
+    restartingRef.current = false
+    headerActionRef.current = null
+    configBusyRef.current = null
+    cancelRequestedRef.current = null
+    sendingRef.current = false
+    isAwayFromBottomRef.current = false
+    stickToBottomRef.current = true
+    setSelectedSessionId(null)
+    setDetail(null)
+    setDetailLoading(false)
+    setDraftNewChat(false)
+    setOptimisticTurn(null)
+    setLiveStreamPartIds(new Set())
+    setIsAwayFromBottom(false)
+    setSending(false)
+    setDraftOverride(null)
+    setComposerError(null)
+    setChangeErrors({})
+    setChangeAction(null)
+    setPendingPermissionId(null)
+    setSessionAction(null)
+    setRestarting(false)
+    setRenamingSessionId(null)
+    setRenameValue('')
+    setHeaderAction(null)
+    setConfigBusyId(null)
+    setSessionNotice(null)
+    setComposerInstanceKey((key) => key + 1)
+  }, [clearBufferedDeltas])
 
   const handleSelectSession = useCallback((sessionId: string) => {
     // Always surface the Chat center tab, even when clicking the already-selected session.
     onActivateChatRef.current?.()
-    if (sessionId === selectedRef.current) {
+    const wasDraft = draftNewChatRef.current
+    if (wasDraft) {
+      draftNewChatRef.current = false
+      setDraftNewChat(false)
+      clearChatDraft(DRAFT_SESSION_KEY)
+    }
+    if (sessionId === selectedRef.current && !wasDraft) {
       return
     }
     const projectIdAtStart = projectIdRef.current
+    sendEpochRef.current += 1
     selectedRef.current = sessionId
     if (projectIdAtStart) {
       selectedSessionByProject.set(projectIdAtStart, sessionId)
@@ -1055,6 +1189,10 @@ export function useChatWorkspace({
       rafRef.current = null
     }
     bufferedDeltasRef.current = new Map()
+    optimisticTurnRef.current = null
+    liveStreamPartIdsRef.current = new Set()
+    isAwayFromBottomRef.current = false
+    stickToBottomRef.current = true
     detailRef.current = null
     pendingPermissionIdRef.current = null
     changeActionRef.current = null
@@ -1063,9 +1201,14 @@ export function useChatWorkspace({
     headerActionRef.current = null
     configBusyRef.current = null
     cancelRequestedRef.current = null
+    sendingRef.current = false
     setSelectedSessionId(sessionId)
     setDetail(null)
     setDetailLoading(true)
+    setOptimisticTurn(null)
+    setLiveStreamPartIds(new Set())
+    setIsAwayFromBottom(false)
+    setSending(false)
     setComposerError(null)
     setChangeErrors({})
     setChangeAction(null)
@@ -1078,10 +1221,13 @@ export function useChatWorkspace({
     setHeaderAction(null)
     setConfigBusyId(null)
     setSessionNotice(null)
+    setComposerInstanceKey((key) => key + 1)
   }, [])
 
   const selectedRoleIdRef = useRef<string | null>(null)
   selectedRoleIdRef.current = selectedRoleId
+  const rolePresetsRef = useRef<RolePresetSummary[]>([])
+  rolePresetsRef.current = rolePresets
 
   useEffect(() => {
     if (!window.roblue.playbook?.list) return
@@ -1125,19 +1271,138 @@ export function useChatWorkspace({
   }, [projectId])
 
   const sendText = useCallback(async (text: string): Promise<boolean> => {
-    const sessionId = selectedRef.current
+    const existingSessionId = selectedRef.current
+    const isDraft = draftNewChatRef.current && !existingSessionId
     const projectIdAtStart = projectIdRef.current
     const content = text.trim()
-    if (!sessionId || !content || sendingRef.current) {
+    if ((!existingSessionId && !isDraft) || !content || sendingRef.current || !projectIdAtStart) {
       return false
+    }
+    const epoch = sendEpochRef.current
+    const now = new Date().toISOString()
+    const clientId = `optimistic-${Date.now()}`
+    const roleId = selectedRoleIdRef.current
+    const roleLabel = roleId
+      ? (rolePresetsRef.current.find((role) => role.id === roleId)?.label ?? undefined)
+      : undefined
+    const basePartCount = detailRef.current?.id === existingSessionId
+      ? detailRef.current.parts.length
+      : 0
+    const initialKey = existingSessionId ?? DRAFT_SESSION_KEY
+    const userPart: UserMessagePart = {
+      id: clientId,
+      sessionId: initialKey,
+      seq: basePartCount + 1,
+      kind: 'user_message',
+      text: content,
+      ...(roleId ? { roleId } : {}),
+      ...(roleLabel ? { roleLabel } : {}),
+      createdAt: now,
+      updatedAt: now
+    }
+    const optimistic: OptimisticTurn = {
+      clientId,
+      sessionId: initialKey,
+      userPart,
+      basePartCount,
+      phase: isDraft
+        ? 'creating'
+        : detailRef.current?.state === 'detached'
+          ? 'connecting'
+          : 'sending',
+      startedAt: Date.now()
+    }
+    optimisticTurnRef.current = optimistic
+    setOptimisticTurn(optimistic)
+    stickToBottomRef.current = true
+    if (isAwayFromBottomRef.current) {
+      isAwayFromBottomRef.current = false
+      setIsAwayFromBottom(false)
     }
     sendingRef.current = true
     setSending(true)
     setComposerError(null)
+
+    let targetSessionId = existingSessionId
     try {
-      const roleId = selectedRoleIdRef.current
-      const isEmptySession = detailRef.current?.id === sessionId && detailRef.current.parts.length === 0
       const cfg = newChatConfigRef.current
+      if (isDraft) {
+        creatingRef.current = true
+        setCreating(true)
+        const createResult = await window.roblue.chat.createSession(projectIdAtStart, {
+          agentId: cfg.agentId,
+          modelId: cfg.modelId,
+          effort: cfg.effort
+        })
+        creatingRef.current = false
+        setCreating(false)
+        if (projectIdRef.current !== projectIdAtStart || sendEpochRef.current !== epoch) {
+          return false
+        }
+        if (!createResult.ok) {
+          if (optimisticTurnRef.current?.clientId === clientId) {
+            optimisticTurnRef.current = null
+            setOptimisticTurn(null)
+          }
+          setComposerError(createResult.error)
+          return false
+        }
+        let created = createResult.value
+        const pendingPermissionMode = draftPermissionModeRef.current
+        if (pendingPermissionMode !== 'ask') {
+          try {
+            const pmResult = await window.roblue.chat.setPermissionMode(
+              created.id,
+              pendingPermissionMode
+            )
+            if (pmResult.ok) {
+              created = { ...created, ...pmResult.value }
+            }
+          } catch {
+            // Keep default permission mode if setting it fails.
+          }
+          if (projectIdRef.current !== projectIdAtStart || sendEpochRef.current !== epoch) {
+            return false
+          }
+        }
+        const draftQueue = queuedRef.current[DRAFT_SESSION_KEY]
+        if (draftQueue && draftQueue.length > 0) {
+          const nextQueues = { ...queuedRef.current }
+          delete nextQueues[DRAFT_SESSION_KEY]
+          nextQueues[created.id] = [...draftQueue, ...(nextQueues[created.id] ?? [])]
+          queuedRef.current = nextQueues
+          setQueuedBySession(nextQueues)
+        }
+        const promotedOptimistic: OptimisticTurn = {
+          ...optimistic,
+          sessionId: created.id,
+          userPart: { ...optimistic.userPart, sessionId: created.id },
+          phase: 'connecting'
+        }
+        optimisticTurnRef.current = promotedOptimistic
+        skipNextLoadSessionIdRef.current = created.id
+        selectedRef.current = created.id
+        selectedSessionByProject.set(projectIdAtStart, created.id)
+        detailRef.current = created
+        detailLoadingRef.current = false
+        draftNewChatRef.current = false
+        targetSessionId = created.id
+        setOptimisticTurn(promotedOptimistic)
+        setSessions((previous) => upsertSession(previous, toSummary(created)))
+        setDraftNewChat(false)
+        setSelectedSessionId(created.id)
+        setDetail(created)
+        setDetailLoading(false)
+        clearChatDraft(DRAFT_SESSION_KEY)
+      }
+
+      if (!targetSessionId) {
+        return false
+      }
+
+      const isEmptySession =
+        isDraft ||
+        (detailRef.current?.id === targetSessionId && detailRef.current.parts.length === 0)
       const sendOptions: {
         roleId?: string | null
         agentId?: AgentId | null
@@ -1154,29 +1419,63 @@ export function useChatWorkspace({
       }
       const result =
         Object.keys(sendOptions).length > 0
-          ? await window.roblue.chat.sendMessage(sessionId, content, sendOptions)
-          : await window.roblue.chat.sendMessage(sessionId, content)
-      if (selectedRef.current !== sessionId || projectIdRef.current !== projectIdAtStart) {
+          ? await window.roblue.chat.sendMessage(targetSessionId, content, sendOptions)
+          : await window.roblue.chat.sendMessage(targetSessionId, content)
+      if (
+        selectedRef.current !== targetSessionId ||
+        projectIdRef.current !== projectIdAtStart ||
+        sendEpochRef.current !== epoch
+      ) {
         return false
       }
       if (!result.ok) {
+        if (optimisticTurnRef.current?.clientId === clientId) {
+          optimisticTurnRef.current = null
+          setOptimisticTurn(null)
+        }
         setComposerError(result.error)
         return false
       }
       return true
     } catch (caught) {
-      if (selectedRef.current === sessionId && projectIdRef.current === projectIdAtStart) {
+      if (
+        (selectedRef.current === targetSessionId ||
+          (isDraft && draftNewChatRef.current)) &&
+        projectIdRef.current === projectIdAtStart &&
+        sendEpochRef.current === epoch
+      ) {
+        if (optimisticTurnRef.current?.clientId === clientId) {
+          optimisticTurnRef.current = null
+          setOptimisticTurn(null)
+        }
         setComposerError(errorMessage(caught))
       }
       return false
     } finally {
-      sendingRef.current = false
-      setSending(false)
+      creatingRef.current = false
+      if (projectIdRef.current === projectIdAtStart) {
+        setCreating(false)
+      }
+      if (
+        optimisticTurnRef.current?.clientId === clientId &&
+        targetSessionId &&
+        detailRef.current?.id === targetSessionId &&
+        detailRef.current.parts
+          .slice(basePartCount)
+          .some((part) => part.kind === 'user_message')
+      ) {
+        optimisticTurnRef.current = null
+        setOptimisticTurn(null)
+      }
+      if (sendEpochRef.current === epoch) {
+        sendingRef.current = false
+        setSending(false)
+      }
     }
   }, [])
 
   const handleQueueMessage = useCallback((text: string): void => {
-    const sessionId = selectedRef.current
+    const sessionId = selectedRef.current ?? (draftNewChatRef.current ? DRAFT_SESSION_KEY : null)
     const content = text.trim()
     if (!sessionId || !content) {
       return
@@ -1187,7 +1486,7 @@ export function useChatWorkspace({
   }, [])
 
   const handleRemoveQueued = useCallback((index: number): void => {
-    const sessionId = selectedRef.current
+    const sessionId = selectedRef.current ?? (draftNewChatRef.current ? DRAFT_SESSION_KEY : null)
     if (!sessionId) {
       return
     }
@@ -1658,6 +1957,11 @@ export function useChatWorkspace({
   }
 
   async function handlePermissionModeChange(mode: ChatPermissionMode): Promise<void> {
+    if (draftNewChatRef.current && !detailRef.current) {
+      draftPermissionModeRef.current = mode
+      setDraftPermissionMode(mode)
+      return
+    }
     const current = detailRef.current
     if (!current || permissionModeBusy || current.permissionMode === mode) {
       return
@@ -1862,20 +2166,32 @@ export function useChatWorkspace({
   }
 
   const handleInsertPrompt = useCallback((text: string) => {
-    const sessionId = selectedRef.current
-    const existing = sessionId ? getChatDraft(sessionId) : ''
+    if (!selectedRef.current && !draftNewChatRef.current) {
+      void handleNewChatRef.current()
+    }
+    const sessionId = selectedRef.current ?? DRAFT_SESSION_KEY
+    const existing = getChatDraft(sessionId)
     const trimmed = existing.trimEnd()
     const next = trimmed.length > 0 ? `${trimmed}\n\n${text}` : text
     draftNonceRef.current += 1
     setDraftOverride({ text: next, nonce: draftNonceRef.current })
   }, [])
 
+  const handleStartDraftWithPrompt = useCallback((prompt: string) => {
+    void handleNewChatRef.current()
+    draftNonceRef.current += 1
+    setDraftOverride({ text: prompt, nonce: draftNonceRef.current })
+  }, [])
+
   function handleInsertGuidance(): void {
     if (!guidance) {
       return
     }
-    const sessionId = selectedRef.current
-    const existing = sessionId ? getChatDraft(sessionId) : ''
+    if (!selectedRef.current && !draftNewChatRef.current) {
+      void handleNewChatRef.current()
+    }
+    const sessionId = selectedRef.current ?? DRAFT_SESSION_KEY
+    const existing = getChatDraft(sessionId)
     const next = existing.trim().length > 0 ? `${guidance.trimEnd()}\n\n${existing}` : guidance
     draftNonceRef.current += 1
     setDraftOverride({ text: next, nonce: draftNonceRef.current })
@@ -2010,6 +2326,13 @@ export function useChatWorkspace({
     sessions,
     sessionsLoaded,
     selectedSessionId,
+    draftNewChat,
+    draftPermissionMode,
+    optimisticTurn,
+    liveStreamPartIds,
+    composerInstanceKey,
+    isAwayFromBottom,
+    displayParts,
     detail,
     detailLoading,
     sending,
@@ -2083,7 +2406,10 @@ export function useChatWorkspace({
     activeQueue,
     handleTimelineScroll,
     scrollTimelineToBottom,
+    handleJumpToBottom,
     handleNewChat,
+    handleStartDraftWithPrompt,
+    handleCloseActiveChat,
     handleSelectSession,
     sendText,
     handleQueueMessage,

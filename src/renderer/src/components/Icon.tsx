@@ -45,6 +45,7 @@ export type IconName =
   | 'wand'
   | 'download'
   | 'more'
+  | 'clock'
 
 const PATHS: Record<IconName, ReactNode> = {
   folder: (
@@ -249,6 +250,12 @@ const PATHS: Record<IconName, ReactNode> = {
       <circle cx="5" cy="12" r="1.5" fill="currentColor" stroke="none" />
       <circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none" />
       <circle cx="19" cy="12" r="1.5" fill="currentColor" stroke="none" />
+    </>
+  ),
+  clock: (
+    <>
+      <circle cx="12" cy="12" r="8.5" />
+      <path d="M12 7.5V12l3 2" />
     </>
   )
 }

@@ -8,6 +8,7 @@ import type {
 import { isAgentId } from '@shared/contracts'
 import {
   auditBadge,
+  DRAFT_SESSION_KEY,
   PROMPT_STARTERS,
   type ChatWorkspaceController
 } from '../hooks/useChatWorkspace'
@@ -86,6 +87,15 @@ export function ChatView({
                     </span>
                   </>
                 ) : null}
+              </div>
+            </>
+          ) : chat.draftNewChat ? (
+            <>
+              <h2 className="chat-header__title">New chat</h2>
+              <div className="chat-panel__sub">
+                <StatusPill className="chat-panel__state-pill" tone="neutral" dot>
+                  Draft
+                </StatusPill>
               </div>
             </>
           ) : (
@@ -206,7 +216,9 @@ export function ChatView({
                 type="button"
                 className="btn btn--primary btn--small"
                 onClick={chat.handleInsertGuidance}
-                disabled={!chat.guidance || !chat.detail || !chat.canUseProject}
+                disabled={
+                  !chat.guidance || (!chat.detail && !chat.draftNewChat) || !chat.canUseProject
+                }
               >
                 <Icon name="plus" size={14} />
                 Insert into message
@@ -481,10 +493,15 @@ export function ChatView({
           <span className="spinner" aria-hidden="true" />
           <p>Loading chats…</p>
         </div>
-      ) : chat.sessions.length === 0 ? (
-        <section className="chat-empty card">
+      ) : chat.detailLoading && !chat.detail && !chat.draftNewChat ? (
+        <div className="chat-loading chat-loading--panel" role="status">
+          <span className="spinner" aria-hidden="true" />
+          <p>Opening chat…</p>
+        </div>
+      ) : !chat.detail && !chat.draftNewChat ? (
+        <section className="chat-empty chat-empty--stage" data-testid="chat-empty-state">
           <div className="chat-empty__glyph" aria-hidden="true">
-            <Icon name="message" size={20} />
+            <Icon name="message" size={22} />
           </div>
           <h2 className="label-with-tip">
             Start a chat
@@ -493,6 +510,9 @@ export function ChatView({
               label="About agent chat"
             />
           </h2>
+          <p className="chat-empty__sub">
+            Ask {chat.activeAgentName} to inspect, plan, or build in {chat.activeProjectLabel}.
+          </p>
           {chat.composerError ? (
             <div className="chat-composer__error" role="alert">
               <Icon name="alert" size={15} />
@@ -508,9 +528,9 @@ export function ChatView({
           ) : null}
           <button
             type="button"
-            className="btn btn--primary"
+            className="btn btn--primary chat-empty__cta"
             onClick={() => void chat.handleNewChat()}
-            disabled={!chat.canCreateChat || chat.creating}
+            disabled={!chat.canCreateChat}
             title={
               chat.agentReady
                 ? 'Start a new chat'
@@ -518,8 +538,49 @@ export function ChatView({
             }
           >
             <Icon name="plus" size={15} />
-            {chat.creating ? 'Creating…' : 'New chat'}
+            New chat
           </button>
+
+          <div className="chat-empty__starters" aria-label="Quick start prompts">
+            {PROMPT_STARTERS.slice(0, 4).map((starter) => (
+              <button
+                key={starter.label}
+                type="button"
+                className="chat-empty__starter"
+                disabled={!chat.canCreateChat}
+                onClick={() => chat.handleStartDraftWithPrompt(starter.prompt)}
+              >
+                <span className="chat-empty__starter-title">{starter.label}</span>
+                <span className="chat-empty__starter-desc">{starter.prompt}</span>
+              </button>
+            ))}
+          </div>
+
+          {chat.sessions.length > 0 ? (
+            <div className="chat-empty__recent" aria-label="Recent chats">
+              <span className="chat-empty__recent-label">Recent chats</span>
+              <div className="chat-empty__recent-list">
+                {chat.visibleSessions.slice(0, 4).map((session) => (
+                  <button
+                    key={session.id}
+                    type="button"
+                    className="chat-empty__recent-item"
+                    onClick={() => chat.handleSelectSession(session.id)}
+                  >
+                    <span
+                      className={`status-dot status-dot--${chatStateTone(session.state)}`}
+                      aria-hidden="true"
+                    />
+                    <span className="chat-empty__recent-title">{session.title}</span>
+                    <span className="chat-empty__recent-time">
+                      {formatRelativeTime(session.updatedAt)}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : null}
+
           <div className="chat-empty__agent">
             <span
               className={`status-dot status-dot--${agent?.status === 'ready' ? 'success' : 'warning'}`}
@@ -597,162 +658,158 @@ export function ChatView({
         </section>
       ) : (
         <section className="chat-panel chat-panel--center" aria-label="Conversation">
-          {chat.detailLoading && !chat.detail ? (
-            <div className="chat-loading chat-loading--panel" role="status">
-              <span className="spinner" aria-hidden="true" />
-              <p>Opening chat…</p>
+          {chat.sessionNotice ? (
+            <div className="chat-quiet-notice" role="status">
+              <Icon name="check" size={14} />
+              <span>{chat.sessionNotice}</span>
             </div>
-          ) : chat.detail ? (
-            <>
-              {chat.sessionNotice ? (
-                <div className="chat-quiet-notice" role="status">
-                  <Icon name="check" size={14} />
-                  <span>{chat.sessionNotice}</span>
-                </div>
-              ) : null}
+          ) : null}
 
-              {chat.detail.state === 'error' ? (
-                <div
-                  className="chat-history-banner chat-history-banner--danger chat-history-banner--reconnect"
-                  role="alert"
-                >
-                  <Icon name="alert" size={15} />
-                  <span>{chat.detail.error ?? 'The agent disconnected. Reconnect to continue.'}</span>
-                  <button
-                    type="button"
-                    className="btn btn--secondary btn--small chat-reconnect-btn"
-                    onClick={() => void chat.handleRestartSession()}
-                    disabled={chat.restarting}
-                  >
-                    <Icon name={chat.restarting ? 'refresh' : 'plug'} size={14} />
-                    {chat.restarting ? 'Reconnecting…' : 'Reconnect agent'}
-                  </button>
-                </div>
-              ) : null}
-
-              <div
-                className="chat-timeline"
-                ref={chat.timelineRef}
-                onScroll={chat.handleTimelineScroll}
-                data-testid="chat-timeline"
+          {chat.detail?.state === 'error' ? (
+            <div
+              className="chat-history-banner chat-history-banner--danger chat-history-banner--reconnect"
+              role="alert"
+            >
+              <Icon name="alert" size={15} />
+              <span>{chat.detail.error ?? 'The agent disconnected. Reconnect to continue.'}</span>
+              <button
+                type="button"
+                className="btn btn--secondary btn--small chat-reconnect-btn"
+                onClick={() => void chat.handleRestartSession()}
+                disabled={chat.restarting}
               >
-                {chat.detail.parts.length === 0 ? (
-                  <div className="chat-welcome">
-                    <div className="chat-welcome__glyph" aria-hidden="true">
-                      <Icon name="terminal" size={18} />
-                    </div>
-                    <h3 className="label-with-tip">
-                      What are we building?
-                      <InfoTip
-                        text={`Ask ${chat.sessionAgentName} to explore, plan, or change code. Tool calls pause for your approval.`}
-                        label="Chat help"
-                      />
-                    </h3>
-                    <div
-                      className="chat-welcome__starters"
-                      data-testid="prompt-starters"
-                      aria-label="Prompt starters"
-                    >
-                      {PROMPT_STARTERS.map((starter) => (
-                        <button
-                          key={starter.label}
-                          type="button"
-                          className="chat-starter"
-                          title={starter.prompt}
-                          disabled={
-                            !chat.canUseProject ||
-                            (chat.detail?.state !== 'ready' && chat.detail?.state !== 'detached')
-                          }
-                          onClick={() => chat.handleInsertPrompt(starter.prompt)}
-                        >
-                          {starter.label}
-                        </button>
-                      ))}
-                    </div>
-                    {chat.sessionAgent && chat.sessionAgent.status !== 'ready' ? (
-                      <div className="notice notice--warning">
-                        <Icon name="alert" size={16} />
-                        <span>
-                          {chat.sessionAgent.message ?? `${chat.sessionAgentName} is not ready yet.`}{' '}
-                          <button type="button" className="link-btn" onClick={onGoSettings}>
-                            Open settings
-                          </button>
-                        </span>
-                      </div>
-                    ) : null}
-                  </div>
-                ) : (
-                  <ChatTimeline
-                    parts={chat.detail.parts}
-                    agentName={chat.sessionAgentName}
-                    projectPath={activeProject?.path ?? null}
-                    sessionState={chat.detail.state}
-                    pendingPermissionId={chat.pendingPermissionId}
-                    onRespondPermission={chat.handleRespondPermission}
-                    changesLocked={chat.changesLocked}
-                    changeBusy={chat.changeAction !== null}
-                    changeErrors={chat.changeErrors}
-                    onChangeAction={chat.handleChangeAction}
-                    onEditMessage={chat.handleEditMessage}
-                    onRetryMessage={chat.handleRetryMessage}
-                    projectId={activeProject?.id ?? null}
-                  />
-                )}
-              </div>
-
-              <ChatComposer
-                key={chat.detail.id}
-                sessionId={chat.detail.id}
-                state={chat.detail.state}
-                agentName={chat.sessionAgentName}
-                projectId={activeProject?.id ?? null}
-                projectPath={activeProject?.exists ? activeProject.path : null}
-                guidance={chat.guidance}
-                sending={chat.sending}
-                stopping={chat.stopping}
-                error={chat.composerError}
-                draftOverride={chat.draftOverride}
-                focusNonce={chat.focusComposerNonce}
-                queued={chat.activeQueue}
-                permissionMode={chat.detail.permissionMode ?? 'ask'}
-                permissionBusy={chat.permissionModeBusy}
-                roles={chat.rolePresets}
-                selectedRoleId={chat.selectedRoleId}
-                agentOptions={chat.agentOptions}
-                newChatAgentId={chat.newChatAgentId}
-                newChatAgentReady={chat.newChatAgentReady}
-                newChatModelId={chat.newChatModelId}
-                newChatEffort={chat.newChatEffort}
-                featureAgentConfig={featureAgentConfig}
-                configOptions={chat.detail.configOptions}
-                configBusyId={chat.configBusyId}
-                onConfigChange={(option, value) => void chat.handleConfigChange(option, value)}
-                onSelectAgent={onSelectAgent}
-                onSetFeatureAgent={onSetFeatureAgent}
-                onSelectRole={(roleId) => void chat.handleSelectRole(roleId)}
-                onChangePermissionMode={(mode) => void chat.handlePermissionModeChange(mode)}
-                onSend={chat.sendText}
-                onQueue={chat.handleQueueMessage}
-                onRemoveQueued={chat.handleRemoveQueued}
-                onCancel={chat.handleCancel}
-                onDismissError={chat.handleDismissError}
-              />
-            </>
-          ) : (
-            <div className="chat-panel__placeholder">
-              <div className="chat-welcome__glyph" aria-hidden="true">
-                <Icon name="message" size={22} />
-              </div>
-              <h3>Select a chat</h3>
-              <p>Choose a conversation from the list, or start a new chat with the agent.</p>
-              {chat.composerError ? (
-                <div className="chat-composer__error" role="alert">
-                  <Icon name="alert" size={15} />
-                  <span>{chat.composerError}</span>
-                </div>
-              ) : null}
+                <Icon name={chat.restarting ? 'refresh' : 'plug'} size={14} />
+                {chat.restarting ? 'Reconnecting…' : 'Reconnect agent'}
+              </button>
             </div>
-          )}
+          ) : null}
+
+          <div className="chat-timeline-wrap">
+            <div
+              className="chat-timeline"
+              ref={chat.timelineRef}
+              onScroll={chat.handleTimelineScroll}
+              data-testid="chat-timeline"
+            >
+              {chat.displayParts.length === 0 ? (
+                <div className="chat-welcome">
+                  <div className="chat-welcome__glyph" aria-hidden="true">
+                    <Icon name="terminal" size={18} />
+                  </div>
+                  <h3 className="label-with-tip">
+                    What are we building?
+                    <InfoTip
+                      text={`Ask ${chat.sessionAgentName} to explore, plan, or change code. Tool calls pause for your approval.`}
+                      label="Chat help"
+                    />
+                  </h3>
+                  <div
+                    className="chat-welcome__starters"
+                    data-testid="prompt-starters"
+                    aria-label="Prompt starters"
+                  >
+                    {PROMPT_STARTERS.map((starter) => (
+                      <button
+                        key={starter.label}
+                        type="button"
+                        className="chat-starter"
+                        title={starter.prompt}
+                        disabled={
+                          !chat.canUseProject ||
+                          (chat.detail !== null &&
+                            chat.detail.state !== 'ready' &&
+                            chat.detail.state !== 'detached')
+                        }
+                        onClick={() => chat.handleInsertPrompt(starter.prompt)}
+                      >
+                        {starter.label}
+                      </button>
+                    ))}
+                  </div>
+                  {chat.sessionAgent && chat.sessionAgent.status !== 'ready' ? (
+                    <div className="notice notice--warning">
+                      <Icon name="alert" size={16} />
+                      <span>
+                        {chat.sessionAgent.message ?? `${chat.sessionAgentName} is not ready yet.`}{' '}
+                        <button type="button" className="link-btn" onClick={onGoSettings}>
+                          Open settings
+                        </button>
+                      </span>
+                    </div>
+                  ) : null}
+                </div>
+              ) : (
+                <ChatTimeline
+                  parts={chat.displayParts}
+                  agentName={chat.sessionAgentName}
+                  projectPath={activeProject?.path ?? null}
+                  sessionState={chat.detail?.state ?? (chat.sending ? 'starting' : 'ready')}
+                  sending={chat.sending}
+                  optimisticPhase={chat.optimisticTurn?.phase ?? null}
+                  liveStreamPartIds={chat.liveStreamPartIds}
+                  onStreamTick={chat.scrollTimelineToBottom}
+                  pendingPermissionId={chat.pendingPermissionId}
+                  onRespondPermission={chat.handleRespondPermission}
+                  changesLocked={chat.changesLocked}
+                  changeBusy={chat.changeAction !== null}
+                  changeErrors={chat.changeErrors}
+                  onChangeAction={chat.handleChangeAction}
+                  onEditMessage={chat.handleEditMessage}
+                  onRetryMessage={chat.handleRetryMessage}
+                  projectId={activeProject?.id ?? null}
+                />
+              )}
+            </div>
+            {chat.isAwayFromBottom && chat.displayParts.length > 0 ? (
+              <button
+                type="button"
+                className="chat-scroll-bottom"
+                data-testid="chat-scroll-bottom"
+                onClick={chat.handleJumpToBottom}
+              >
+                <Icon name="arrowDown" size={13} />
+                <span>Jump to latest</span>
+              </button>
+            ) : null}
+          </div>
+
+          <ChatComposer
+            key={chat.composerInstanceKey}
+            sessionId={chat.detail?.id ?? DRAFT_SESSION_KEY}
+            state={chat.detail?.state ?? 'ready'}
+            agentName={chat.sessionAgentName}
+            projectId={activeProject?.id ?? null}
+            projectPath={activeProject?.exists ? activeProject.path : null}
+            guidance={chat.guidance}
+            sending={chat.sending}
+            stopping={chat.stopping}
+            error={chat.composerError}
+            draftOverride={chat.draftOverride}
+            focusNonce={chat.focusComposerNonce}
+            queued={chat.activeQueue}
+            permissionMode={chat.detail?.permissionMode ?? chat.draftPermissionMode}
+            permissionBusy={chat.permissionModeBusy}
+            roles={chat.rolePresets}
+            selectedRoleId={chat.selectedRoleId}
+            agentOptions={chat.agentOptions}
+            newChatAgentId={chat.newChatAgentId}
+            newChatAgentReady={chat.newChatAgentReady}
+            newChatModelId={chat.newChatModelId}
+            newChatEffort={chat.newChatEffort}
+            featureAgentConfig={featureAgentConfig}
+            configOptions={chat.detail?.configOptions}
+            configBusyId={chat.configBusyId}
+            onConfigChange={(option, value) => void chat.handleConfigChange(option, value)}
+            onSelectAgent={onSelectAgent}
+            onSetFeatureAgent={onSetFeatureAgent}
+            onSelectRole={(roleId) => void chat.handleSelectRole(roleId)}
+            onChangePermissionMode={(mode) => void chat.handlePermissionModeChange(mode)}
+            onSend={chat.sendText}
+            onQueue={chat.handleQueueMessage}
+            onRemoveQueued={chat.handleRemoveQueued}
+            onCancel={chat.handleCancel}
+            onDismissError={chat.handleDismissError}
+          />
         </section>
       )}
     </div>
