@@ -1,7 +1,7 @@
 {
   "name": "roblue",
   "productName": "Roblue",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "private": true,
   "description": "AI-native desktop studio for building Roblox games with AI agents installed on your machine.",
   "author": {
