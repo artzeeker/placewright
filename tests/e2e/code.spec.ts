@@ -206,7 +206,7 @@ test('explores files, edits Luau in Monaco, saves, and guards unsaved navigation
     await page.keyboard.type('-- unsaved local edit')
     await expect(page.getByText('Unsaved changes', { exact: true })).toBeVisible()
 
-    const leaveBtn = page.getByTestId('tab-studio')
+    const leaveBtn = page.getByTestId('tab-assets')
     await leaveBtn.click()
     const guardDialog = page.getByTestId('confirm-dialog')
     await expect(guardDialog).toBeVisible()
@@ -218,7 +218,7 @@ test('explores files, edits Luau in Monaco, saves, and guards unsaved navigation
     await expect(page.getByText('Unsaved changes', { exact: true })).toBeVisible()
 
     await clickAndAcceptDialog(page, leaveBtn, 'unsaved changes')
-    await expect(page.getByRole('heading', { name: 'Studio', exact: true })).toBeVisible()
+    await expect(page.getByTestId('assets-view')).toBeVisible({ timeout: 15_000 })
     expect(readFileSync(fixture.initPath, 'utf8')).toBe(savedContent)
 
     await openCodeView(page)
@@ -271,6 +271,11 @@ test('explores files, edits Luau in Monaco, saves, and guards unsaved navigation
     await expect.poll(() => existsSync(renamedPath)).toBe(false)
     await expect(tree.locator('.file-row[title="src/renamed.luau"]')).toHaveCount(0)
     await expect(page.locator('.editor-filebar')).toContainText('src/init.luau')
+
+    // Ctrl+W closes the active editor tab cleanly.
+    await page.keyboard.press('Control+w')
+    await expect(page.locator('.editor-tabs')).toHaveCount(0)
+    await expect(page.locator('.editor-filebar')).toHaveCount(0)
   } finally {
     if (app) {
       await app.close().catch(() => undefined)

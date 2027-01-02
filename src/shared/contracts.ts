@@ -860,6 +860,7 @@ export interface ChatSessionSummary {
   state: ChatSessionState
   error: string | null
   pinned: boolean
+  hasMessages?: boolean
   permissionMode: ChatPermissionMode
   modelId: string | null
   effort: string | null
@@ -1315,6 +1316,9 @@ export interface ProjectMapPreview {
 export interface ChatSendMessageOptions {
   roleId?: string | null
   chapterIds?: string[]
+  agentId?: AgentId | null
+  modelId?: string | null
+  effort?: string | null
 }
 
 export interface UserMessagePart extends TimelinePartBase {

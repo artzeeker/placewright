@@ -533,8 +533,30 @@
   color: var(--text);
 }
 
-.git-view .change-group__head h3 {
+.git-view .change-group__head {
+  padding: 2px 3px;
+}
+
+.git-view .change-group__toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  padding: 2px 4px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
   color: var(--muted);
+  cursor: pointer;
+}
+
+.git-view .change-group__toggle:hover {
+  color: var(--text);
+  background: var(--surface-subtle-2);
+}
+
+.git-view .change-group__head h3 {
+  color: inherit;
   font-size: 10.5px;
 }
 
@@ -547,27 +569,54 @@
 .git-view .git-hint {
   color: var(--muted);
   font-size: var(--text-xs);
+  padding: 2px 8px;
 }
 
 .git-view .git-file {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  grid-template-rows: auto auto;
+  display: flex;
   align-items: center;
-  gap: 4px 6px;
-  padding: 6px 8px 6px 10px;
-  border-radius: 10px;
+  gap: 5px;
+  min-height: 26px;
+  padding: 3px 6px 3px 8px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  font-size: 12px;
+  line-height: 1.35;
   cursor: pointer;
 }
 
 .git-view .git-file__path {
-  grid-column: 1 / -1;
-  grid-row: 1;
+  display: flex;
+  flex-direction: row;
+  align-items: baseline;
+  gap: 5px;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
 }
 
 .git-view .git-file__actions {
-  grid-column: 2;
-  grid-row: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+
+.git-view .git-file:hover .git-file__actions,
+.git-view .git-file:focus-within .git-file__actions,
+.git-view .git-file--conflicted .git-file__actions {
+  opacity: 1;
+}
+
+.git-view .git-file__action {
+  height: 20px;
+  padding: 0 5px;
+  border-radius: 6px;
+  font-size: 10.5px;
+  line-height: 1;
 }
 
 .git-view .git-file:hover {
@@ -590,9 +639,13 @@
 }
 
 .git-view .git-file__badge {
-  grid-column: 1;
-  grid-row: 2;
-  font-size: 9.5px;
+  flex-shrink: 0;
+  width: 14px;
+  text-align: center;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
 }
 
 .git-view .git-file__badge--added {
@@ -616,8 +669,20 @@
 }
 
 .git-view .git-file__name {
+  flex-shrink: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
   color: var(--text-soft);
-  font-size: var(--text-sm);
+  font-size: 12px;
+}
+
+.git-view .git-file__dir {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--faint);
+  font-size: 10.5px;
 }
 
 .git-view .git-file__orig {

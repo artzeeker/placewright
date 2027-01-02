@@ -21,6 +21,9 @@ interface CommandPaletteProps {
   onToggleRightPane: () => void
   onRefreshStudio: () => void
   onSelectProject: (project: Project) => void
+  onOpenStudio?: () => void
+  onOpenThumbnailTester?: () => void
+  onOpenPromoStudio?: () => void
   onOpenMarket?: () => void
   onOpenCompanion?: () => void
 }
@@ -56,6 +59,9 @@ export function CommandPalette({
   onToggleRightPane,
   onRefreshStudio,
   onSelectProject,
+  onOpenStudio,
+  onOpenThumbnailTester,
+  onOpenPromoStudio,
   onOpenMarket,
   onOpenCompanion
 }: CommandPaletteProps): React.JSX.Element {
@@ -185,15 +191,6 @@ export function CommandPalette({
             icon: 'cube' as IconName,
             hint: 'Ctrl 2',
             run: () => onNavigate('assets')
-          },
-          {
-            id: 'nav-studio',
-            group: 'Navigate',
-            title: 'Studio',
-            keywords: 'studio roblox cockpit playtest rojo',
-            icon: 'studio' as IconName,
-            hint: 'Ctrl 3',
-            run: () => onNavigate('studio')
           }
         ]
       : []),
@@ -297,6 +294,36 @@ export function CommandPalette({
     })
   }
 
+  if (activeProject && onOpenStudio) {
+    commands.push({
+      id: 'studio-cockpit',
+      group: 'Studio',
+      title: 'Studio & Rojo cockpit',
+      keywords: 'studio roblox cockpit playtest rojo console place',
+      icon: 'studio',
+      run: onOpenStudio
+    })
+  }
+  if (activeProject && onOpenThumbnailTester) {
+    commands.push({
+      id: 'studio-thumbnail-tester',
+      group: 'Studio',
+      title: 'Thumbnail Tester',
+      keywords: 'thumbnail icon tester preview roblox ctr crop',
+      icon: 'sparkles',
+      run: onOpenThumbnailTester
+    })
+  }
+  if (activeProject && onOpenPromoStudio) {
+    commands.push({
+      id: 'studio-promo-studio',
+      group: 'Studio',
+      title: 'Promo Studio',
+      keywords: 'promo video clip trailer short tiktok youtube ffmpeg',
+      icon: 'play',
+      run: onOpenPromoStudio
+    })
+  }
   if (activeProject && (rojoActive || rojoEnabled)) {
     commands.push({
       id: 'studio-rojo',

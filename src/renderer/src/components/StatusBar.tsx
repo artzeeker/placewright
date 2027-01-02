@@ -17,7 +17,8 @@ interface StatusBarProps {
   appInfo: AppInfo | null
   updateStatus: AppUpdateStatus | null
   studioChrome: StudioChromeState
-  onNavigate: (view: AppView) => void
+  studioOpen?: boolean
+  onOpenStudio: () => void
   onOpenSettings: (tab?: SettingsTab) => void
   onOpenEnvironment: () => void
   onOpenGit: () => void
@@ -40,7 +41,8 @@ export function StatusBar({
   appInfo,
   updateStatus,
   studioChrome,
-  onNavigate,
+  studioOpen = false,
+  onOpenStudio,
   onOpenSettings,
   onOpenEnvironment,
   onOpenGit,
@@ -102,16 +104,19 @@ export function StatusBar({
         {inProject ? (
           <button
             type="button"
-            className={`statusbar__item ${studioReady ? 'statusbar__item--live' : ''}`}
+            className={`statusbar__item ${studioReady ? 'statusbar__item--live' : ''} ${
+              studioOpen ? 'is-active' : ''
+            }`}
             data-testid="statusbar-studio"
+            aria-expanded={studioOpen}
             title={
               isPlaying
-                ? 'Roblox Studio is playtesting — open Studio tab'
+                ? 'Roblox Studio is playtesting — open Studio & Rojo'
                 : studioReady
-                  ? 'Roblox Studio connected — open Studio tab'
-                  : 'Roblox Studio is offline — open Studio tab'
+                  ? 'Roblox Studio connected — open Studio & Rojo'
+                  : 'Roblox Studio is offline — open Studio & Rojo'
             }
-            onClick={() => onNavigate('studio')}
+            onClick={onOpenStudio}
           >
             <span
               className={`status-dot status-dot--${

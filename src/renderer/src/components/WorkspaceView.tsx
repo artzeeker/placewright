@@ -205,6 +205,7 @@ export function WorkspaceView({
 
   const code = useCodeWorkspace({
     project,
+    editorActive: centerMode === 'editor',
     onDirtyChange,
     initialFilePath: initialCodeFile,
     onInitialFilePathHandled: onInitialCodeFileHandled,

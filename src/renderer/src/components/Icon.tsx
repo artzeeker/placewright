@@ -44,6 +44,7 @@ export type IconName =
   | 'cube'
   | 'wand'
   | 'download'
+  | 'more'
 
 const PATHS: Record<IconName, ReactNode> = {
   folder: (
@@ -241,6 +242,13 @@ const PATHS: Record<IconName, ReactNode> = {
     <>
       <path d="M12 4v11M7.5 10.5 12 15l4.5-4.5" />
       <path d="M5 19h14" />
+    </>
+  ),
+  more: (
+    <>
+      <circle cx="5" cy="12" r="1.5" fill="currentColor" stroke="none" />
+      <circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none" />
+      <circle cx="19" cy="12" r="1.5" fill="currentColor" stroke="none" />
     </>
   )
 }

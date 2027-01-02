@@ -169,7 +169,9 @@ export function SettingsView({
   const editorFontSize = settings?.editorFontSize ?? 13
   const rawStartupView: StartupView = settings?.startupView ?? 'projects'
   const startupView: StartupView =
-    rawStartupView === 'chat' || rawStartupView === 'code' ? 'workspace' : rawStartupView
+    rawStartupView === 'chat' || rawStartupView === 'code' || rawStartupView === 'studio'
+      ? 'workspace'
+      : rawStartupView
   const notificationsEnabled = settings?.desktopNotifications ?? true
   const autoCheckUpdatesEnabled =
     settings?.autoCheckUpdates ?? updateStatus?.autoCheckEnabled ?? true
@@ -842,7 +844,6 @@ export function SettingsView({
                   <option value="projects">Projects (Starter)</option>
                   <option value="workspace">Workspace (last project)</option>
                   <option value="assets">Assets (3D Forge)</option>
-                  <option value="studio">Studio</option>
                 </select>
               </div>
             </div>

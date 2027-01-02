@@ -267,6 +267,7 @@ function filterQuickOpenPaths(files: string[], query: string): string[] {
 
 export interface UseCodeWorkspaceOptions {
   project: Project | null
+  editorActive?: boolean
   onDirtyChange?: (dirty: boolean) => void
   initialFilePath?: string | null
   onInitialFilePathHandled?: () => void
@@ -277,6 +278,7 @@ export interface UseCodeWorkspaceOptions {
 
 export function useCodeWorkspace({
   project,
+  editorActive = true,
   onDirtyChange,
   initialFilePath,
   onInitialFilePathHandled,
@@ -386,6 +388,8 @@ export function useCodeWorkspace({
   projectIdRef.current = projectId
   const projectExistsRef = useRef(projectExists)
   projectExistsRef.current = projectExists
+  const editorActiveRef = useRef(editorActive)
+  editorActiveRef.current = editorActive
 
   const onDirtyChangeRef = useRef(onDirtyChange)
   onDirtyChangeRef.current = onDirtyChange
@@ -402,6 +406,7 @@ export function useCodeWorkspace({
     ((path: string, options?: { forceReload?: boolean }) => Promise<void>) | null
   >(null)
   const saveRef = useRef<(() => Promise<void>) | null>(null)
+  const closeTabRef = useRef<((path: string) => Promise<void>) | null>(null)
   const beginRenameRef = useRef<(node: FileNode) => void>(() => undefined)
   const handleDeleteNodeRef = useRef<(node: FileNode) => Promise<void>>(async () => undefined)
 
@@ -1680,6 +1685,7 @@ export function useCodeWorkspace({
 
   openFileRef.current = openFile
   saveRef.current = () => handleSave()
+  closeTabRef.current = handleCloseTab
   beginRenameRef.current = beginRename
   handleDeleteNodeRef.current = handleDeleteNode
   quickOpenOpenRef.current = quickOpenOpen
@@ -2011,6 +2017,17 @@ export function useCodeWorkspace({
         event.preventDefault()
         event.stopPropagation()
         openQuickOpenRef.current()
+        return
+      }
+      if (!event.shiftKey && key === 'w') {
+        if (!projectIdRef.current) {
+          return
+        }
+        event.preventDefault()
+        event.stopPropagation()
+        if (editorActiveRef.current && activePathRef.current) {
+          void closeTabRef.current?.(activePathRef.current)
+        }
       }
     }
     window.addEventListener('keydown', onKeyDownCapture, true)

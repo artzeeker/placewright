@@ -1,11 +1,17 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import type { KeyboardEvent as ReactKeyboardEvent } from 'react'
 import type {
+  AgentDetection,
+  AgentId,
+  ChatConfigOptionView,
   ChatPermissionMode,
   ChatSessionState,
+  FeatureAgentConfig,
   FileNode,
   RolePresetSummary
 } from '@shared/contracts'
+import { isAgentId } from '@shared/contracts'
+import { EffortSelect, ModelSelect } from './AgentModelPicker'
 import { Icon } from './Icon'
 import { getStudioCache, patchStudioCache } from '../lib/studioCache'
 
@@ -134,11 +140,23 @@ interface ChatComposerProps {
   stopping: boolean
   error: string | null
   draftOverride?: DraftOverride | null
+  focusNonce?: number
   queued: string[]
   permissionMode: ChatPermissionMode
   permissionBusy?: boolean
   roles?: RolePresetSummary[]
   selectedRoleId?: string | null
+  agentOptions: AgentDetection[]
+  newChatAgentId: AgentId
+  newChatAgentReady: boolean
+  newChatModelId: string | null
+  newChatEffort: string | null
+  featureAgentConfig?: FeatureAgentConfig
+  configOptions?: ChatConfigOptionView[]
+  configBusyId?: string | null
+  onConfigChange?: (option: ChatConfigOptionView, value: string) => void
+  onSelectAgent: (agentId: AgentId) => void
+  onSetFeatureAgent?: (config: FeatureAgentConfig) => void
   onSelectRole?: (roleId: string | null) => void
   onChangePermissionMode: (mode: ChatPermissionMode) => void
   onSend: (text: string) => Promise<boolean>
@@ -156,13 +174,12 @@ function previewQueued(message: string): string {
 function placeholderFor(state: ChatSessionState, agentName: string): string {
   switch (state) {
     case 'ready':
-      return `Ask ${agentName} to plan, explain, or change something…`
     case 'detached':
-      return 'History only — reconnect the agent to continue'
+      return `Ask ${agentName} anything…`
     case 'error':
-      return 'Agent disconnected — reconnect or create a new chat'
+      return 'Agent disconnected — reconnect to continue'
     case 'running':
-      return `Agent is working — queue a follow-up for ${agentName}…`
+      return `Queue a follow-up for ${agentName}…`
     default:
       return 'Connecting to the agent…'
   }
@@ -179,11 +196,23 @@ export const ChatComposer = memo(function ChatComposer({
   stopping,
   error,
   draftOverride = null,
+  focusNonce = 0,
   queued,
   permissionMode,
   permissionBusy = false,
   roles = [],
   selectedRoleId = null,
+  agentOptions,
+  newChatAgentId,
+  newChatAgentReady,
+  newChatModelId,
+  newChatEffort,
+  featureAgentConfig,
+  configOptions = [],
+  configBusyId = null,
+  onConfigChange,
+  onSelectAgent,
+  onSetFeatureAgent,
   onSelectRole,
   onChangePermissionMode,
   onSend,
@@ -201,10 +230,13 @@ export const ChatComposer = memo(function ChatComposer({
   const [filesLoading, setFilesLoading] = useState(false)
   const [toolHint, setToolHint] = useState<string | null>(null)
   const [attachingConsole, setAttachingConsole] = useState(false)
+  const [plusMenuOpen, setPlusMenuOpen] = useState(false)
 
   const textareaRef = useRef<HTMLTextAreaElement>(null)
+  const plusWrapRef = useRef<HTMLDivElement>(null)
   const previousSessionIdRef = useRef(sessionId)
   const appliedOverrideRef = useRef<number | null>(null)
+  const lastFocusNonceRef = useRef(focusNonce)
   const submitLockRef = useRef(false)
   const inputRef = useRef(input)
   inputRef.current = input
@@ -227,6 +259,40 @@ export const ChatComposer = memo(function ChatComposer({
   }, [])
 
   useEffect(() => {
+    if (focusNonce !== lastFocusNonceRef.current) {
+      lastFocusNonceRef.current = focusNonce
+      requestAnimationFrame(() => textareaRef.current?.focus())
+    }
+  }, [focusNonce])
+
+  useEffect(() => {
+    if (!plusMenuOpen) {
+      return
+    }
+    const handlePointerDown = (event: MouseEvent): void => {
+      if (
+        plusWrapRef.current &&
+        event.target instanceof Node &&
+        !plusWrapRef.current.contains(event.target)
+      ) {
+        setPlusMenuOpen(false)
+      }
+    }
+    const handleKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        setPlusMenuOpen(false)
+      }
+    }
+    document.addEventListener('mousedown', handlePointerDown)
+    window.addEventListener('keydown', handleKeyDown)
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown)
+      window.removeEventListener('keydown', handleKeyDown)
+    }
+  }, [plusMenuOpen])
+
+  useEffect(() => {
     if (previousSessionIdRef.current === sessionId) {
       return
     }
@@ -235,6 +301,7 @@ export const ChatComposer = memo(function ChatComposer({
     setMention(null)
     setMentionIndex(0)
     setToolHint(null)
+    setPlusMenuOpen(false)
   }, [sessionId])
 
   useEffect(() => {
@@ -265,7 +332,6 @@ export const ChatComposer = memo(function ChatComposer({
 
   const mentionOpen = mention !== null
 
-  // Load the project file list lazily the first time a mention is active.
   useEffect(() => {
     if (!mentionOpen || !projectId) {
       return
@@ -298,8 +364,11 @@ export const ChatComposer = memo(function ChatComposer({
     filteredFiles.length === 0 ? 0 : Math.min(mentionIndex, filteredFiles.length - 1)
 
   const isRunning = state === 'running' || state === 'cancelling'
-  const canType = projectPath !== null && ((state === 'ready' && !sending) || state === 'running')
-  const canSend = canType && state === 'ready' && input.trim().length > 0
+  const canType =
+    projectPath !== null &&
+    (((state === 'ready' || state === 'detached') && !sending) || state === 'running')
+  const canSend =
+    canType && (state === 'ready' || state === 'detached') && input.trim().length > 0
   const canQueue = canType && state === 'running' && input.trim().length > 0
 
   function showToolHint(message: string): void {
@@ -322,8 +391,6 @@ export const ChatComposer = memo(function ChatComposer({
     }
     const next = findMention(element.value, element.selectionStart ?? element.value.length)
     setMention((previous) => {
-      // Open the popover only from typing or the @file button; caret/focus
-      // changes may refine or dismiss it, never reopen a dismissed mention.
       if (previous === null) {
         return previous
       }
@@ -560,6 +627,16 @@ export const ChatComposer = memo(function ChatComposer({
     }
   }
 
+  const inlineStatus =
+    toolHint ??
+    (state === 'starting'
+      ? `Starting ${agentName}…`
+      : state === 'cancelling'
+        ? 'Waiting for the agent to cancel…'
+        : state === 'error'
+          ? 'Agent disconnected — reconnect to continue.'
+          : null)
+
   return (
     <div className="chat-composer">
       {error ? (
@@ -648,146 +725,257 @@ export const ChatComposer = memo(function ChatComposer({
           disabled={!canType}
           aria-label={`Message ${agentName}`}
         />
-        {state === 'running' ? (
-          <>
-            <button
-              type="button"
-              className="btn btn--primary chat-composer__send chat-composer__queue"
-              onClick={handleQueue}
-              disabled={!canQueue}
-            >
-              <Icon name="plus" size={14} />
-              Queue
-            </button>
-            <button
-              type="button"
-              className="btn btn--secondary chat-composer__send"
-              onClick={onCancel}
-              disabled={stopping}
-            >
-              <Icon name="stop" size={14} />
-              Stop
-            </button>
-          </>
-        ) : isRunning ? (
-          <button
-            type="button"
-            className="btn btn--secondary chat-composer__send"
-            onClick={onCancel}
-            disabled={stopping || state === 'cancelling'}
-          >
-            <Icon name="stop" size={14} />
-            {state === 'cancelling' ? 'Cancelling…' : 'Stop'}
-          </button>
-        ) : (
-          <button
-            type="button"
-            className="btn btn--primary chat-composer__send"
-            onClick={() => void handleSend()}
-            disabled={!canSend || sending}
-          >
-            <Icon name={sending ? 'refresh' : 'send'} size={15} />
-            {sending ? 'Starting…' : 'Send'}
-          </button>
-        )}
-      </div>
-      <div className="chat-composer__tools" role="toolbar" aria-label="Composer tools">
-        <button
-          type="button"
-          className="chat-composer__tool"
-          onClick={handleMentionButton}
-          disabled={!canType || !projectId}
-          title="Mention a project file"
-        >
-          @file
-        </button>
-        <button
-          type="button"
-          className="chat-composer__tool"
-          onClick={() => void handleAttachConsole()}
-          disabled={!canType || attachingConsole}
-          title="Attach Studio console output to your message"
-        >
-          {attachingConsole ? 'Reading console…' : 'Attach console'}
-        </button>
-        {guidance ? (
-          <button
-            type="button"
-            className="chat-composer__tool"
-            onClick={handleGuidanceShortcut}
-            disabled={!canType}
-            title="Insert an AGENTS.md guidance reminder"
-          >
-            AGENTS.md
-          </button>
-        ) : null}
-        {roles.length > 0 && onSelectRole ? (
-          <label
-            className="chat-composer__permission"
-            title="Select a specialist Roblox role preset for this chat"
-          >
-            <Icon name="sparkles" size={12} />
+        <div className="chat-composer__bar">
+          <div className="chat-composer__bar-left">
+            <div className="chat-composer__plus-wrap" ref={plusWrapRef}>
+              <button
+                type="button"
+                className={`chat-composer__plus-btn ${plusMenuOpen ? 'is-open' : ''}`}
+                data-testid="composer-plus-btn"
+                aria-label="Add context"
+                aria-haspopup="menu"
+                aria-expanded={plusMenuOpen}
+                title="Add context (file, console, guidance)"
+                disabled={!canType && !attachingConsole}
+                onClick={() => setPlusMenuOpen((open) => !open)}
+              >
+                <Icon name="plus" size={14} />
+              </button>
+              {plusMenuOpen ? (
+                <div
+                  className="chat-composer__plus-menu"
+                  role="menu"
+                  aria-label="Add context"
+                  data-testid="composer-plus-menu"
+                >
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="chat-composer__plus-item"
+                    disabled={!canType || !projectId}
+                    onClick={() => {
+                      setPlusMenuOpen(false)
+                      handleMentionButton()
+                    }}
+                  >
+                    <Icon name="file" size={13} />
+                    <span>Mention file (@)</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="chat-composer__plus-item"
+                    disabled={!canType || attachingConsole}
+                    onClick={() => {
+                      setPlusMenuOpen(false)
+                      void handleAttachConsole()
+                    }}
+                  >
+                    <Icon name="terminal" size={13} />
+                    <span>{attachingConsole ? 'Reading console…' : 'Attach Studio console'}</span>
+                  </button>
+                  {guidance ? (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="chat-composer__plus-item"
+                      disabled={!canType}
+                      onClick={() => {
+                        setPlusMenuOpen(false)
+                        handleGuidanceShortcut()
+                      }}
+                    >
+                      <Icon name="sparkles" size={13} />
+                      <span>Insert AGENTS.md guidance</span>
+                    </button>
+                  ) : null}
+                </div>
+              ) : null}
+            </div>
+
             <select
-              className="chat-composer__permission-select"
-              aria-label="Specialist role"
-              data-testid="chat-role-select"
-              value={selectedRoleId ?? ''}
-              disabled={state === 'detached'}
-              onChange={(event) => onSelectRole(event.target.value || null)}
+              className="chat-composer__select"
+              value={newChatAgentId}
+              aria-label="Agent for new chats"
+              onChange={(event) => {
+                if (isAgentId(event.target.value)) {
+                  if (onSetFeatureAgent) {
+                    onSetFeatureAgent({ agentId: event.target.value, modelId: null })
+                  } else {
+                    onSelectAgent(event.target.value)
+                  }
+                }
+              }}
+              disabled={agentOptions.length === 0}
             >
-              <option value="">General</option>
-              {roles.map((role) => (
-                <option key={role.id} value={role.id} title={role.shortDescription}>
-                  {role.label}
+              {agentOptions.map((candidate) => (
+                <option key={candidate.id} value={candidate.id}>
+                  {candidate.name}
+                  {candidate.status === 'ready' ? '' : ' (not ready)'}
                 </option>
               ))}
             </select>
-          </label>
-        ) : null}
-        <label
-          className="chat-composer__permission"
-          title="Control whether tool calls pause for approval in this chat"
-        >
-          <Icon name="shield" size={12} />
-          <select
-            className="chat-composer__permission-select"
-            aria-label="Permission mode"
-            data-testid="chat-permission-mode-select"
-            value={permissionMode}
-            disabled={state === 'detached' || permissionBusy}
-            onChange={(event) =>
-              onChangePermissionMode(event.target.value as ChatPermissionMode)
-            }
-          >
-            <option value="ask">Ask every time</option>
-            <option value="auto-read">Auto reads</option>
-            <option value="auto-edit">Auto edits</option>
-            <option value="full-auto">Allow all</option>
-          </select>
-        </label>
-        {toolHint ? (
-          <span className="chat-composer__tool-hint" role="status">
-            {toolHint}
-          </span>
-        ) : null}
+
+            {configOptions.length > 0 && onConfigChange ? (
+              <div className="chat-composer__controls" data-testid="chat-controls">
+                {configOptions.map((option) => (
+                  <select
+                    key={option.id}
+                    className="chat-composer__select"
+                    aria-label={option.name}
+                    title={option.category ? `${option.category} · ${option.name}` : option.name}
+                    value={option.currentValue}
+                    disabled={configBusyId !== null}
+                    onChange={(event) => onConfigChange(option, event.target.value)}
+                  >
+                    {option.options.some((choice) => choice.value === option.currentValue) ? null : (
+                      <option value={option.currentValue}>{option.currentValue}</option>
+                    )}
+                    {option.options.map((choice) => (
+                      <option key={choice.value} value={choice.value}>
+                        {choice.name}
+                      </option>
+                    ))}
+                  </select>
+                ))}
+              </div>
+            ) : (
+              <>
+                <ModelSelect
+                  agentId={newChatAgentId}
+                  modelId={newChatModelId}
+                  projectId={projectId}
+                  disabled={!newChatAgentReady}
+                  ariaLabel="Model for new chats"
+                  testId="chat-new-model-select"
+                  placeholder="Default model"
+                  className="chat-composer__select"
+                  onChange={(nextModel) => {
+                    onSetFeatureAgent?.({
+                      agentId: featureAgentConfig?.agentId ?? newChatAgentId,
+                      modelId: nextModel,
+                      effort: featureAgentConfig?.effort ?? null
+                    })
+                  }}
+                />
+                <EffortSelect
+                  agentId={newChatAgentId}
+                  effort={newChatEffort}
+                  projectId={projectId}
+                  disabled={!newChatAgentReady}
+                  hideWhenUnsupported
+                  ariaLabel="Effort for new chats"
+                  testId="chat-new-effort-select"
+                  placeholder="Effort"
+                  className="chat-composer__select"
+                  onChange={(nextEffort) => {
+                    onSetFeatureAgent?.({
+                      agentId: featureAgentConfig?.agentId ?? newChatAgentId,
+                      modelId: featureAgentConfig?.modelId ?? null,
+                      effort: nextEffort
+                    })
+                  }}
+                />
+              </>
+            )}
+          </div>
+
+          <div className="chat-composer__bar-right">
+            {roles.length > 0 && onSelectRole ? (
+              <label
+                className="chat-composer__permission"
+                title="Select a specialist Roblox role preset for this chat"
+              >
+                <Icon name="sparkles" size={11} />
+                <select
+                  className="chat-composer__select chat-composer__select--subtle"
+                  aria-label="Specialist role"
+                  data-testid="chat-role-select"
+                  value={selectedRoleId ?? ''}
+                  onChange={(event) => onSelectRole(event.target.value || null)}
+                >
+                  <option value="">General</option>
+                  {roles.map((role) => (
+                    <option key={role.id} value={role.id} title={role.shortDescription}>
+                      {role.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ) : null}
+
+            <label
+              className="chat-composer__permission"
+              title="Control whether tool calls pause for approval in this chat"
+            >
+              <Icon name="shield" size={11} />
+              <select
+                className="chat-composer__select chat-composer__select--subtle"
+                aria-label="Permission mode"
+                data-testid="chat-permission-mode-select"
+                value={permissionMode}
+                disabled={permissionBusy}
+                onChange={(event) =>
+                  onChangePermissionMode(event.target.value as ChatPermissionMode)
+                }
+              >
+                <option value="ask">Ask every time</option>
+                <option value="auto-read">Auto reads</option>
+                <option value="auto-edit">Auto edits</option>
+                <option value="full-auto">Allow all</option>
+              </select>
+            </label>
+
+            {state === 'running' ? (
+              <>
+                <button
+                  type="button"
+                  className="btn btn--primary chat-composer__send chat-composer__queue"
+                  onClick={handleQueue}
+                  disabled={!canQueue}
+                >
+                  <Icon name="plus" size={14} />
+                  Queue
+                </button>
+                <button
+                  type="button"
+                  className="btn btn--secondary chat-composer__send"
+                  onClick={onCancel}
+                  disabled={stopping}
+                >
+                  <Icon name="stop" size={14} />
+                  Stop
+                </button>
+              </>
+            ) : isRunning ? (
+              <button
+                type="button"
+                className="btn btn--secondary chat-composer__send"
+                onClick={onCancel}
+                disabled={stopping || state === 'cancelling'}
+              >
+                <Icon name="stop" size={14} />
+                {state === 'cancelling' ? 'Cancelling…' : 'Stop'}
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="btn btn--primary chat-composer__send"
+                onClick={() => void handleSend()}
+                disabled={!canSend || sending}
+              >
+                <Icon name={sending ? 'refresh' : 'send'} size={14} />
+                {sending ? 'Starting…' : 'Send'}
+              </button>
+            )}
+          </div>
+        </div>
       </div>
-      <div className="chat-composer__hint">
-        {state === 'ready' && projectPath ? (
-          <>
-            Working in <code>{projectPath}</code> · Enter to send, Shift+Enter for a new line
-          </>
-        ) : state === 'detached' ? (
-          'History only — reconnect the agent or create a new chat to continue.'
-        ) : state === 'error' ? (
-          'Agent disconnected — reconnect or create a new chat to continue.'
-        ) : state === 'running' ? (
-          'Agent is working. Queue a follow-up or Stop to cancel the current turn.'
-        ) : state === 'starting' ? (
-          `Starting ${agentName}…`
-        ) : state === 'cancelling' ? (
-          'Waiting for the agent to cancel…'
-        ) : null}
-      </div>
+      {inlineStatus ? (
+        <div className="chat-composer__hint" role="status">
+          {inlineStatus}
+        </div>
+      ) : null}
     </div>
   )
 })

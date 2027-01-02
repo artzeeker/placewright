@@ -157,8 +157,8 @@ process.exit(1)
     await expect(confirmDialog).toHaveCount(0)
     await expect(page.getByText('AI commit created')).toBeVisible({ timeout: 15_000 })
 
-    // 4. Verify tracked place file card in StudioView (no syncback toggle/button).
-    await page.getByTestId('tab-studio').click()
+    // 4. Verify tracked place file card in StudioDialog (no syncback toggle/button).
+    await page.getByTestId('statusbar-studio').click()
     await expect(page.getByTestId('studio-scene-card')).toBeVisible({ timeout: 15_000 })
     await expect(page.getByTestId('studio-scene-card')).toContainText('Tracked in Git', {
       timeout: 15_000

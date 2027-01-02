@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type RefObject } from 'react'
 import type {
   Project,
   RojoServerStatus,
@@ -25,6 +25,11 @@ import '../styles/views-quiet-studio.css'
 interface StudioViewProps {
   project: Project | null
   onGoProjects: () => void
+  embedded?: boolean
+  onClose?: () => void
+  closeButtonRef?: RefObject<HTMLButtonElement | null>
+  onOpenThumbnailTester?: () => void
+  onOpenPromoStudio?: () => void
 }
 
 type StatusMode = 'initial' | 'refresh' | 'poll'
@@ -109,7 +114,15 @@ function capConsoleText(text: string): string {
   return text.length > MAX_CONSOLE_CHARS ? text.slice(text.length - MAX_CONSOLE_CHARS) : text
 }
 
-export function StudioView({ project, onGoProjects }: StudioViewProps): React.JSX.Element {
+export function StudioView({
+  project,
+  onGoProjects,
+  embedded = false,
+  onClose,
+  closeButtonRef,
+  onOpenThumbnailTester,
+  onOpenPromoStudio
+}: StudioViewProps): React.JSX.Element {
   const projectId = project?.id ?? ''
   const projectExists = project?.exists ?? false
   const envState = useProjectEnvironment(projectId)
@@ -733,48 +746,60 @@ export function StudioView({ project, onGoProjects }: StudioViewProps): React.JS
     }
   }
 
-  return (
-    <div className="view studio-view">
-      <header className="page-header code-page-header">
-        <div>
-          <h1>Studio</h1>
-        </div>
-        <div className="studio-header__actions">
-          {project && project.exists ? (
-            <>
-              <button
-                type="button"
-                className="btn btn--secondary btn--small"
-                onClick={() => setThumbTesterOpen(true)}
-                data-testid="studio-open-thumbnail-btn"
-              >
-                <Icon name="sparkles" size={14} />
-                Thumbnail Tester
-              </button>
-              <button
-                type="button"
-                className="btn btn--secondary btn--small"
-                onClick={() => setPromoOpen(true)}
-                data-testid="studio-open-promo-btn"
-              >
-                <Icon name="play" size={14} />
-                Promo Studio
-              </button>
-              <button
-                type="button"
-                className="btn btn--secondary btn--small"
-                onClick={handleRefresh}
-                disabled={loading || busy}
-                data-testid="studio-refresh"
-              >
-                <Icon name="refresh" size={14} />
-                {loading ? 'Refreshing…' : 'Refresh'}
-              </button>
-            </>
-          ) : null}
-        </div>
-      </header>
+  const headerActions = (
+    <div className="studio-header__actions">
+      {project && project.exists ? (
+        <>
+          <button
+            type="button"
+            className="btn btn--secondary btn--small"
+            onClick={() =>
+              onOpenThumbnailTester ? onOpenThumbnailTester() : setThumbTesterOpen(true)
+            }
+            data-testid="studio-open-thumbnail-btn"
+          >
+            <Icon name="sparkles" size={14} />
+            Thumbnail Tester
+          </button>
+          <button
+            type="button"
+            className="btn btn--secondary btn--small"
+            onClick={() => (onOpenPromoStudio ? onOpenPromoStudio() : setPromoOpen(true))}
+            data-testid="studio-open-promo-btn"
+          >
+            <Icon name="play" size={14} />
+            Promo Studio
+          </button>
+          <button
+            type="button"
+            className="btn btn--secondary btn--small"
+            onClick={handleRefresh}
+            disabled={loading || busy}
+            data-testid="studio-refresh"
+          >
+            <Icon name="refresh" size={14} />
+            {loading ? 'Refreshing…' : 'Refresh'}
+          </button>
+        </>
+      ) : null}
+      {embedded && onClose ? (
+        <button
+          ref={closeButtonRef}
+          type="button"
+          className="icon-btn studio-dialog__close"
+          aria-label="Close Studio dialog"
+          title="Close"
+          data-testid="studio-dialog-close"
+          onClick={onClose}
+        >
+          <Icon name="close" size={16} />
+        </button>
+      ) : null}
+    </div>
+  )
 
+  const bodyContent = (
+    <>
       {!project ? (
         <section className="chat-empty card">
           <div className="chat-empty__glyph" aria-hidden="true">
@@ -1331,7 +1356,7 @@ export function StudioView({ project, onGoProjects }: StudioViewProps): React.JS
           </div>
         </>
       )}
-      {thumbTesterOpen && project ? (
+      {!onOpenThumbnailTester && thumbTesterOpen && project ? (
         <ThumbnailTesterModal
           projectId={project.id}
           projectName={project.name}
@@ -1339,13 +1364,47 @@ export function StudioView({ project, onGoProjects }: StudioViewProps): React.JS
           onClose={() => setThumbTesterOpen(false)}
         />
       ) : null}
-      {promoOpen && project ? (
+      {!onOpenPromoStudio && promoOpen && project ? (
         <PromoStudioModal
           projectId={project.id}
           projectName={project.name}
           onClose={() => setPromoOpen(false)}
         />
       ) : null}
+    </>
+  )
+
+  if (embedded) {
+    return (
+      <div className="studio-view studio-view--embedded">
+        <header className="studio-dialog__head">
+          <div className="studio-dialog__title-group">
+            <div className="studio-dialog__icon" aria-hidden="true">
+              <Icon name="studio" size={18} />
+            </div>
+            <div className="studio-dialog__titles">
+              <h2 id="studio-dialog-title">Studio</h2>
+              <p className="studio-dialog__subtitle">
+                Place file, Rojo sync, Roblox Studio MCP &amp; console
+              </p>
+            </div>
+          </div>
+          {headerActions}
+        </header>
+        <div className="studio-dialog__body">{bodyContent}</div>
+      </div>
+    )
+  }
+
+  return (
+    <div className="view studio-view">
+      <header className="page-header code-page-header">
+        <div>
+          <h1>Studio</h1>
+        </div>
+        {headerActions}
+      </header>
+      {bodyContent}
     </div>
   )
 }

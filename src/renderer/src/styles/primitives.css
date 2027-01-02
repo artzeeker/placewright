@@ -633,6 +633,11 @@
   color: var(--text);
 }
 
+.statusbar__item.is-active {
+  background: var(--surface-subtle-3);
+  color: var(--text);
+}
+
 .statusbar__item:disabled {
   color: var(--faint);
   cursor: not-allowed;

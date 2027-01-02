@@ -166,8 +166,9 @@ test('chats with an ACP agent, approves tool permission, and persists the transc
     await expect(persistedTimeline.getByText('hello agent')).toBeVisible()
     await expect(persistedTimeline.getByText('Run test command').first()).toBeVisible()
     await expect(persistedTimeline.getByText('Allowed!')).toBeVisible()
-    await expect(page.locator('.chat-history-banner')).toContainText('earlier session')
-    await expect(page.getByLabel('Message DeepSeek Harness')).toBeDisabled()
+    await expect(page.locator('.chat-history-banner')).toHaveCount(0)
+    await expect(page.locator('.chat-panel__sub .pill').first()).toHaveText('Saved')
+    await expect(page.getByLabel('Message DeepSeek Harness')).toBeEnabled()
   } finally {
     if (app) {
       await app.close().catch(() => undefined)
@@ -224,18 +225,57 @@ test('rejects permission and cancels an in-flight turn from the chat composer', 
     await expect(timeline.locator('pre code').first()).toContainText('print("hi")')
     await expect(textarea).toBeEnabled()
 
-    // Closing a chat asks for confirmation through the shared accessible dialog.
-    const closeChat = page.getByRole('button', { name: 'Close chat', exact: true })
-    await closeChat.click()
-    const closeDialog = page.getByTestId('confirm-dialog')
-    await expect(closeDialog).toBeVisible()
-    await expect(closeDialog).toHaveAttribute('role', 'alertdialog')
-    await expect(closeDialog).toContainText('Close this chat?')
-    await closeDialog.getByTestId('confirm-dialog-cancel').click()
-    await expect(closeDialog).toHaveCount(0)
-    await expect(closeChat).toBeEnabled()
-    await clickAndAcceptDialog(page, closeChat, 'Close this chat?')
-    await expect(page.locator('.chat-history-banner--reconnect')).toBeVisible({
+    // Test smart New chat (reuses existing empty session), 3-dots menu rename/pin/delete.
+    const sessionsList = page.getByTestId('chat-sessions-list')
+    const initialCount = await sessionsList.locator('.chat-session-wrap').count()
+    await page.getByRole('button', { name: 'New chat' }).first().click()
+    await expect(textarea).toBeEnabled()
+    const countAfterFirstNew = await sessionsList.locator('.chat-session-wrap').count()
+    expect(countAfterFirstNew).toBe(initialCount + 1)
+    await page.getByRole('button', { name: 'New chat' }).first().click()
+    await expect(sessionsList.locator('.chat-session-wrap')).toHaveCount(countAfterFirstNew)
+
+    const emptyRow = sessionsList.locator('.chat-session-wrap').first()
+    await emptyRow.hover()
+    await emptyRow.locator('.chat-session__more').click()
+    const sessionMenu = page.getByTestId('chat-session-menu')
+    await expect(sessionMenu).toBeVisible()
+    await expect(sessionMenu.getByRole('menuitem', { name: 'Close chat' })).toHaveCount(0)
+    await sessionMenu.getByRole('menuitem', { name: 'Rename' }).click()
+    const renameInput = sessionsList.getByLabel('Chat title')
+    await expect(renameInput).toBeVisible()
+    await renameInput.fill('Renamed chat')
+    await renameInput.press('Enter')
+    await expect(sessionsList).toContainText('Renamed chat', { timeout: 15_000 })
+
+    const renamedRow = sessionsList.locator('.chat-session-wrap').filter({ hasText: 'Renamed chat' })
+    await renamedRow.hover()
+    await renamedRow.locator('.chat-session__more').click()
+    await page.getByTestId('chat-session-menu').getByRole('menuitem', { name: 'Pin' }).click()
+    await expect(renamedRow).toContainText('Pinned', { timeout: 15_000 })
+
+    await renamedRow.hover()
+    await renamedRow.locator('.chat-session__more').click()
+    const deleteMenuItem = page
+      .getByTestId('chat-session-menu')
+      .getByRole('menuitem', { name: 'Delete chat' })
+    await deleteMenuItem.click()
+    const deleteDialog = page.getByTestId('confirm-dialog')
+    await expect(deleteDialog).toBeVisible()
+    await expect(deleteDialog).toHaveAttribute('role', 'alertdialog')
+    await expect(deleteDialog).toContainText('Delete this chat?')
+    await deleteDialog.getByTestId('confirm-dialog-cancel').click()
+    await expect(deleteDialog).toHaveCount(0)
+    await expect(renamedRow).toBeVisible()
+
+    await renamedRow.hover()
+    await renamedRow.locator('.chat-session__more').click()
+    await clickAndAcceptDialog(
+      page,
+      page.getByTestId('chat-session-menu').getByRole('menuitem', { name: 'Delete chat' }),
+      'Delete this chat?'
+    )
+    await expect(sessionsList.locator('.chat-session-wrap')).toHaveCount(initialCount, {
       timeout: 15_000
     })
   } finally {
@@ -303,7 +343,17 @@ test('selects omp as the active agent, authenticates it, and uses it for new cha
       'omp'
     )
     await expect(page.getByTestId('chat-timeline').getByText('Allowed!')).toBeVisible()
-    await expect(page.getByLabel('Message omp')).toBeDisabled()
+    const resumedInput = page.getByLabel('Message omp')
+    await expect(resumedInput).toBeEnabled()
+    await resumedInput.fill('follow up after relaunch')
+    await page.getByRole('button', { name: 'Send' }).click()
+    await expect(page.getByTestId('chat-timeline').getByText('follow up after relaunch')).toBeVisible({
+      timeout: 15_000
+    })
+    await page.getByTestId('chat-timeline').getByRole('button', { name: 'Allow once' }).click()
+    await expect(page.getByTestId('chat-timeline').getByText('Allowed!')).toHaveCount(2, {
+      timeout: 20_000
+    })
   } finally {
     if (app) {
       await app.close().catch(() => undefined)
@@ -341,7 +391,8 @@ test('opens AGENTS.md in the Code view from Chat guidance', async () => {
     const tree = page.getByLabel('Project files').getByRole('tree', { name: 'Files' })
     await tree.locator('.file-row[title="notes.luau"]').click()
     await expect(page.locator('.editor-filebar')).toContainText('notes.luau')
-    await page.getByTestId('tab-studio').click()
+    await page.getByTestId('tab-assets').click()
+    await expect(page.getByTestId('assets-view')).toBeVisible({ timeout: 15_000 })
     await page.getByTestId('tab-workspace').click()
     await expect(page.locator('.editor-filebar')).toContainText('notes.luau')
 

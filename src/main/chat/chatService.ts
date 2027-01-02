@@ -923,19 +923,18 @@ export class ChatService {
       throw new Error('Message is too long.')
     }
 
-    const runtime = this.runtimes.get(sessionId)
-    if (!runtime) {
-      throw new Error('This chat is from a previous app session. Start a new chat to continue.')
-    }
-
     await this.withSessionLock(sessionId, async () => {
       this.assertNotShuttingDown()
-      const activeRuntime = this.runtimes.get(sessionId)
-      if (!activeRuntime) {
-        throw new Error('This chat is from a previous app session. Start a new chat to continue.')
-      }
-      if (activeRuntime !== runtime) {
-        throw new Error('This chat is no longer available. Start a new chat to continue.')
+      let runtime = this.runtimes.get(sessionId)
+      let hydratedFromDetached = false
+      if (!runtime) {
+        const record = this.deps.repository.findSession(sessionId)
+        if (!record) {
+          throw new Error('Chat session not found.')
+        }
+        runtime = this.createRuntime(record, this.deps.repository.listParts(sessionId))
+        this.runtimes.set(sessionId, runtime)
+        hydratedFromDetached = true
       }
       if (runtime.closed) {
         throw new Error('This chat is closed. Start a new chat to continue.')
@@ -957,10 +956,47 @@ export class ChatService {
         throw new Error(`Project folder not found: ${project.path}`)
       }
 
+      if (
+        runtime.parts.length === 0 &&
+        !runtime.client &&
+        options &&
+        (options.agentId !== undefined ||
+          options.modelId !== undefined ||
+          options.effort !== undefined)
+      ) {
+        const nextAgentId =
+          options.agentId && isAgentId(options.agentId)
+            ? options.agentId
+            : runtime.record.agentId
+        const nextModelId =
+          options.modelId !== undefined
+            ? options.modelId?.trim() || null
+            : (runtime.record.modelId ?? null)
+        const nextEffort =
+          options.effort !== undefined
+            ? options.effort?.trim() || null
+            : (runtime.record.effort ?? null)
+        runtime.record.agentId = nextAgentId
+        runtime.record.modelId = nextModelId
+        runtime.record.effort = nextEffort
+        this.deps.repository.updateSessionAgentConfig(
+          runtime.record.id,
+          nextAgentId,
+          nextModelId,
+          nextEffort
+        )
+      }
+
+      const hadPreviousParts = runtime.parts.length > 0
+      const previousAcpSessionId = runtime.acpSessionId ?? runtime.record.acpSessionId
+      const wasDisconnected = !runtime.client?.isConnected || !runtime.acpSessionId
+
       runtime.busy = true
 
       try {
-        await this.ensureConnected(runtime, project.path)
+        const connectResult = await this.ensureConnected(runtime, project.path, {
+          resumeSessionId: wasDisconnected ? (previousAcpSessionId ?? null) : null
+        })
 
         if (runtime.closed || this.shuttingDown) {
           throw new Error('This chat was closed while connecting to the agent.')
@@ -1003,6 +1039,11 @@ export class ChatService {
 
         runtime.currentTurn = { turnId, baseline }
 
+        const resumePrefix =
+          wasDisconnected && hadPreviousParts && !connectResult.resumedNative
+            ? this.buildResumeContextPrefix(runtime.parts)
+            : null
+
         const turnContext = this.deps.playbookService
           ? this.deps.playbookService.buildTurnContext({
               projectId: project.id,
@@ -1012,9 +1053,17 @@ export class ChatService {
             })
           : null
 
-        const promptForAgent = turnContext?.promptPrefix
-          ? `${turnContext.promptPrefix}\n\n---\n\nUser request:\n${content}`
-          : content
+        const promptSections: string[] = []
+        if (resumePrefix) {
+          promptSections.push(resumePrefix)
+        }
+        if (turnContext?.promptPrefix) {
+          promptSections.push(turnContext.promptPrefix)
+        }
+        const promptForAgent =
+          promptSections.length > 0
+            ? `${promptSections.join('\n\n---\n\n')}\n\n---\n\nUser request:\n${content}`
+            : content
 
         const now = new Date().toISOString()
         const userPart: UserMessagePart = {
@@ -1076,6 +1125,9 @@ export class ChatService {
             runtime.state = runtime.client?.isConnected ? 'ready' : 'error'
             this.emitSession(runtime)
           }
+        } else if (hydratedFromDetached && this.runtimes.get(sessionId) === runtime) {
+          this.runtimes.delete(sessionId)
+          this.emit({ type: 'session_updated', session: this.detachedSummary(runtime.record) })
         }
         throw error
       } finally {
@@ -1582,6 +1634,7 @@ export class ChatService {
       state: runtime.state,
       error: runtime.error,
       pinned: record.pinned,
+      hasMessages: runtime.parts.length > 0,
       permissionMode: isChatPermissionMode(record.permissionMode)
         ? record.permissionMode
         : 'ask',
@@ -1603,6 +1656,7 @@ export class ChatService {
       state: 'detached',
       error: null,
       pinned: record.pinned,
+      hasMessages: Boolean(record.hasMessages),
       permissionMode: isChatPermissionMode(record.permissionMode)
         ? record.permissionMode
         : 'ask',
@@ -1700,13 +1754,52 @@ export class ChatService {
     }
   }
 
+  private buildResumeContextPrefix(parts: readonly TimelinePart[]): string | null {
+    const entries: string[] = []
+    for (const part of parts) {
+      if (part.kind === 'user_message') {
+        const text = part.text.trim()
+        if (text) entries.push(`User: ${text}`)
+      } else if (part.kind === 'agent_message') {
+        const text = part.text.trim()
+        if (text) entries.push(`Assistant: ${text}`)
+      }
+    }
+    if (entries.length === 0) {
+      return null
+    }
+    const maxMessages = 12
+    const maxChars = 8_000
+    const recent = entries.slice(-maxMessages)
+    const selected: string[] = []
+    let totalChars = 0
+    for (let index = recent.length - 1; index >= 0; index -= 1) {
+      const entry = recent[index]
+      if (selected.length > 0 && totalChars + entry.length > maxChars) {
+        break
+      }
+      const trimmed =
+        entry.length > maxChars ? `${entry.slice(0, maxChars - 1)}…` : entry
+      selected.unshift(trimmed)
+      totalChars += trimmed.length
+    }
+    if (selected.length === 0) {
+      return null
+    }
+    return [
+      '[Previous conversation history — continuing this session after reconnect]',
+      ...selected,
+      '[End of previous conversation history. Respond naturally to the new user request below.]'
+    ].join('\n\n')
+  }
+
   private async ensureConnected(
     runtime: RuntimeSession,
     projectPath: string,
     options: { resumeSessionId?: string | null } = {}
-  ): Promise<void> {
+  ): Promise<{ resumedNative: boolean }> {
     if (runtime.client?.isConnected && runtime.acpSessionId) {
-      return
+      return { resumedNative: true }
     }
 
     if (runtime.client) {
@@ -1824,6 +1917,7 @@ export class ChatService {
 
       const resumeSessionId = options.resumeSessionId ?? null
       let sessionId: string | null = null
+      let resumedNative = false
       let initialConfigOptions: ChatConfigOptionView[] | null = null
       if (resumeSessionId) {
         const capabilities = initialize.agentCapabilities
@@ -1844,6 +1938,7 @@ export class ChatService {
             assertStillActive()
             initialConfigOptions = mapConfigOptions(loaded.configOptions)
             sessionId = resumeSessionId
+            resumedNative = true
           } catch (error) {
             assertStillActive()
             this.deps.logger.warn('Could not load ACP session; trying another option', {
@@ -1865,6 +1960,7 @@ export class ChatService {
             assertStillActive()
             initialConfigOptions = mapConfigOptions(resumed.configOptions)
             sessionId = resumeSessionId
+            resumedNative = true
           } catch (error) {
             assertStillActive()
             this.deps.logger.warn('Could not resume ACP session; starting a fresh session', {
@@ -1923,6 +2019,7 @@ export class ChatService {
       if (!runtime.closed && !this.shuttingDown) {
         this.emitSession(runtime)
       }
+      return { resumedNative }
     } catch (error) {
       runtime.client = null
       runtime.acpSessionId = null

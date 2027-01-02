@@ -3,7 +3,7 @@ import type { Project } from '@shared/contracts'
 import type { StudioChromeState } from '../hooks/useStudioChromeState'
 import { Icon } from './Icon'
 
-export type AppView = 'starter' | 'workspace' | 'assets' | 'studio' | 'settings'
+export type AppView = 'starter' | 'workspace' | 'assets' | 'settings'
 export type SettingsTab = 'general' | 'agents' | 'integrations' | 'updates'
 
 export function TopTabBar({
@@ -13,7 +13,6 @@ export function TopTabBar({
   projects,
   pendingChangesCount = 0,
   gitDirtyCount = 0,
-  studioLive = false,
   updateAvailable = false,
   studioChrome,
   onNavigate,
@@ -25,6 +24,7 @@ export function TopTabBar({
   onAddProject,
   onOpenPalette,
   onOpenEnvironment,
+  onOpenStudio,
   onOpenCompanion
 }: {
   view: AppView
@@ -33,7 +33,6 @@ export function TopTabBar({
   projects: Project[]
   pendingChangesCount?: number
   gitDirtyCount?: number
-  studioLive?: boolean
   updateAvailable?: boolean
   studioChrome: StudioChromeState
   onNavigate: (view: AppView) => void
@@ -45,6 +44,7 @@ export function TopTabBar({
   onAddProject: () => void
   onOpenPalette: () => void
   onOpenEnvironment: () => void
+  onOpenStudio: () => void
   onOpenCompanion?: () => void
 }): React.JSX.Element {
   const project = inProject ? activeProject : null
@@ -208,6 +208,19 @@ export function TopTabBar({
                     type="button"
                     role="menuitem"
                     className="project-menu__item"
+                    data-testid="menu-open-studio"
+                    onClick={() => {
+                      setMenuOpen(false)
+                      onOpenStudio()
+                    }}
+                  >
+                    <Icon name="studio" size={14} />
+                    <span className="project-menu__item-text">Studio &amp; Rojo…</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="project-menu__item"
                     onClick={() => {
                       setMenuOpen(false)
                       onOpenEnvironment()
@@ -255,23 +268,6 @@ export function TopTabBar({
             onClick={() => onNavigate('assets')}
           >
             <span>Assets</span>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={view === 'studio'}
-            data-testid="tab-studio"
-            className={`top-tab ${view === 'studio' ? 'is-active' : ''}`}
-            onClick={() => onNavigate('studio')}
-          >
-            <span>Studio</span>
-            {studioLive ? (
-              <span
-                className="top-tab__dot top-tab__dot--live"
-                aria-hidden="true"
-                data-testid="nav-studio-live-dot"
-              />
-            ) : null}
           </button>
         </nav>
       ) : null}

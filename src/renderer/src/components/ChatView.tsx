@@ -57,65 +57,40 @@ export function ChatView({
 
   return (
     <div className="view chat-view chat-view--center" data-testid="chat-center-view">
-      <header className="chat-center-toolbar">
-        <div className="chat-center-toolbar__pickers">
-          <select
-            className="chat-config__select"
-            value={chat.newChatAgentId}
-            aria-label="Agent for new chats"
-            onChange={(event) => {
-              if (isAgentId(event.target.value)) {
-                if (onSetFeatureAgent) {
-                  onSetFeatureAgent({ agentId: event.target.value, modelId: null })
-                } else {
-                  onSelectAgent(event.target.value)
-                }
-              }
-            }}
-            disabled={chat.agentOptions.length === 0}
-          >
-            {chat.agentOptions.map((candidate) => (
-              <option key={candidate.id} value={candidate.id}>
-                {candidate.name}
-                {candidate.status === 'ready' ? '' : ' (not ready)'}
-              </option>
-            ))}
-          </select>
-          <ModelSelect
-            agentId={chat.newChatAgentId}
-            modelId={chat.newChatModelId}
-            projectId={activeProject?.id}
-            disabled={!chat.newChatAgentReady}
-            ariaLabel="Model for new chats"
-            testId="chat-new-model-select"
-            placeholder="Default model"
-            className="chat-config__select chat-agent-select--agent"
-            onChange={(nextModel) => {
-              onSetFeatureAgent?.({
-                agentId: featureAgentConfig?.agentId ?? chat.newChatAgentId,
-                modelId: nextModel,
-                effort: featureAgentConfig?.effort ?? null
-              })
-            }}
-          />
-          <EffortSelect
-            agentId={chat.newChatAgentId}
-            effort={chat.newChatEffort}
-            projectId={activeProject?.id}
-            disabled={!chat.newChatAgentReady}
-            hideWhenUnsupported
-            ariaLabel="Effort for new chats"
-            testId="chat-new-effort-select"
-            placeholder="Effort"
-            className="chat-config__select chat-agent-select--effort"
-            onChange={(nextEffort) => {
-              onSetFeatureAgent?.({
-                agentId: featureAgentConfig?.agentId ?? chat.newChatAgentId,
-                modelId: featureAgentConfig?.modelId ?? null,
-                effort: nextEffort
-              })
-            }}
-          />
+      <header className="chat-header">
+        <div className="chat-header__left" title={activeProject?.path}>
+          {chat.detail ? (
+            <>
+              <h2 className="chat-header__title" title={chat.detail.title}>
+                {chat.detail.title}
+              </h2>
+              <div className="chat-panel__sub">
+                <StatusPill
+                  className="chat-panel__state-pill"
+                  tone={chatStateTone(chat.detail.state)}
+                  dot
+                >
+                  {chatStateLabel(chat.detail.state)}
+                </StatusPill>
+                {chat.usageDisplay ? (
+                  <>
+                    <span className="chat-panel__sep" aria-hidden="true">
+                      ·
+                    </span>
+                    <span
+                      className="chat-usage"
+                      data-testid="usage-chip"
+                      title={chat.usageDisplay.title}
+                    >
+                      {chat.usageDisplay.text}
+                    </span>
+                  </>
+                ) : null}
+              </div>
+            </>
+          ) : (
+            <span className="chat-header__placeholder">Chat</span>
+          )}
         </div>
 
         <div className="chat-center-toolbar__chips">
@@ -560,6 +535,65 @@ export function ChatView({
               </button>
             ) : null}
           </div>
+          <div className="chat-empty-pickers">
+            <select
+              className="chat-composer__select"
+              value={chat.newChatAgentId}
+              aria-label="Agent for new chats"
+              onChange={(event) => {
+                if (isAgentId(event.target.value)) {
+                  if (onSetFeatureAgent) {
+                    onSetFeatureAgent({ agentId: event.target.value, modelId: null })
+                  } else {
+                    onSelectAgent(event.target.value)
+                  }
+                }
+              }}
+              disabled={chat.agentOptions.length === 0}
+            >
+              {chat.agentOptions.map((candidate) => (
+                <option key={candidate.id} value={candidate.id}>
+                  {candidate.name}
+                  {candidate.status === 'ready' ? '' : ' (not ready)'}
+                </option>
+              ))}
+            </select>
+            <ModelSelect
+              agentId={chat.newChatAgentId}
+              modelId={chat.newChatModelId}
+              projectId={activeProject?.id}
+              disabled={!chat.newChatAgentReady}
+              ariaLabel="Model for new chats"
+              testId="chat-new-model-select"
+              placeholder="Default model"
+              className="chat-composer__select"
+              onChange={(nextModel) => {
+                onSetFeatureAgent?.({
+                  agentId: featureAgentConfig?.agentId ?? chat.newChatAgentId,
+                  modelId: nextModel,
+                  effort: featureAgentConfig?.effort ?? null
+                })
+              }}
+            />
+            <EffortSelect
+              agentId={chat.newChatAgentId}
+              effort={chat.newChatEffort}
+              projectId={activeProject?.id}
+              disabled={!chat.newChatAgentReady}
+              hideWhenUnsupported
+              ariaLabel="Effort for new chats"
+              testId="chat-new-effort-select"
+              placeholder="Effort"
+              className="chat-composer__select"
+              onChange={(nextEffort) => {
+                onSetFeatureAgent?.({
+                  agentId: featureAgentConfig?.agentId ?? chat.newChatAgentId,
+                  modelId: featureAgentConfig?.modelId ?? null,
+                  effort: nextEffort
+                })
+              }}
+            />
+          </div>
         </section>
       ) : (
         <section className="chat-panel chat-panel--center" aria-label="Conversation">
@@ -570,150 +604,6 @@ export function ChatView({
             </div>
           ) : chat.detail ? (
             <>
-              <div className="chat-panel__head">
-                <div className="chat-panel__titles" title={activeProject.path}>
-                  {chat.renaming ? (
-                    <div className="chat-rename">
-                      <input
-                        type="text"
-                        className="chat-rename__input"
-                        aria-label="Chat title"
-                        value={chat.renameValue}
-                        autoFocus
-                        maxLength={200}
-                        disabled={chat.headerAction === 'rename'}
-                        onChange={(event) => chat.setRenameValue(event.target.value)}
-                        onFocus={(event) => event.currentTarget.select()}
-                        onKeyDown={(event) => {
-                          if (event.key === 'Enter') {
-                            event.preventDefault()
-                            void chat.handleSubmitRename()
-                          } else if (event.key === 'Escape') {
-                            event.preventDefault()
-                            chat.setRenaming(false)
-                            chat.setRenameValue(chat.detail!.title)
-                          }
-                        }}
-                        onBlur={() => {
-                          if (chat.headerActionRef.current !== 'rename') {
-                            chat.setRenaming(false)
-                          }
-                        }}
-                      />
-                    </div>
-                  ) : (
-                    <h2>{chat.detail.title}</h2>
-                  )}
-                  <div className="chat-panel__sub">
-                    <StatusPill
-                      className="chat-panel__state-pill"
-                      tone={chatStateTone(chat.detail.state)}
-                      dot
-                    >
-                      {chatStateLabel(chat.detail.state)}
-                    </StatusPill>
-                    <span className="chat-panel__sep" aria-hidden="true">
-                      ·
-                    </span>
-                    <span>{chat.sessionAgentName}</span>
-                  </div>
-                  {chat.detail.configOptions.length > 0 || chat.usageDisplay ? (
-                    <div className="chat-panel__controls" data-testid="chat-controls">
-                      {chat.detail.configOptions.map((option) => (
-                        <label
-                          key={option.id}
-                          className="chat-config"
-                          title={
-                            option.category ? `${option.category} · ${option.name}` : option.name
-                          }
-                        >
-                          <span className="chat-config__label">{option.name}</span>
-                          <select
-                            className="chat-config__select"
-                            aria-label={option.name}
-                            value={option.currentValue}
-                            disabled={chat.configBusyId !== null}
-                            onChange={(event) =>
-                              void chat.handleConfigChange(option, event.target.value)
-                            }
-                          >
-                            {option.options.some(
-                              (choice) => choice.value === option.currentValue
-                            ) ? null : (
-                              <option value={option.currentValue}>{option.currentValue}</option>
-                            )}
-                            {option.options.map((choice) => (
-                              <option key={choice.value} value={choice.value}>
-                                {choice.name}
-                              </option>
-                            ))}
-                          </select>
-                        </label>
-                      ))}
-                      {chat.usageDisplay ? (
-                        <span
-                          className="chat-usage"
-                          data-testid="usage-chip"
-                          title={chat.usageDisplay.title}
-                        >
-                          {chat.usageDisplay.text}
-                        </span>
-                      ) : null}
-                    </div>
-                  ) : null}
-                </div>
-                <div className="chat-panel__actions">
-                  {!chat.renaming ? (
-                    <button
-                      type="button"
-                      className="btn btn--ghost btn--small"
-                      onClick={chat.handleStartRename}
-                      disabled={chat.headerAction !== null || chat.sessionAction !== null}
-                      title="Rename this chat"
-                    >
-                      Rename
-                    </button>
-                  ) : null}
-                  <button
-                    type="button"
-                    className="btn btn--ghost btn--small"
-                    onClick={() => void chat.handleTogglePin()}
-                    disabled={chat.headerAction !== null || chat.sessionAction !== null}
-                    title={chat.detail.pinned ? 'Unpin this chat' : 'Pin this chat to the top'}
-                  >
-                    {chat.detail.pinned ? 'Unpin' : 'Pin'}
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn--ghost btn--small"
-                    onClick={() => void chat.handleExportSession()}
-                    disabled={chat.headerAction !== null || chat.sessionAction !== null}
-                    title="Export this chat as Markdown"
-                  >
-                    {chat.headerAction === 'export' ? 'Exporting…' : 'Export'}
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn--ghost btn--small"
-                    onClick={() => void chat.handleCloseSession()}
-                    disabled={chat.detail.state === 'detached' || chat.sessionAction !== null}
-                    title="Stop the agent process; the transcript stays in local history"
-                  >
-                    {chat.sessionAction === 'close' ? 'Closing…' : 'Close chat'}
-                  </button>
-                  <button
-                    type="button"
-                    className="icon-btn icon-btn--danger"
-                    aria-label="Delete chat"
-                    title="Delete chat and local transcript"
-                    onClick={() => void chat.handleDeleteSession()}
-                    disabled={chat.sessionAction !== null}
-                  >
-                    <Icon name="trash" size={16} />
-                  </button>
-                </div>
-              </div>
-
               {chat.sessionNotice ? (
                 <div className="chat-quiet-notice" role="status">
                   <Icon name="check" size={14} />
@@ -721,24 +611,6 @@ export function ChatView({
                 </div>
               ) : null}
 
-              {chat.detail.state === 'detached' ? (
-                <div className="chat-history-banner chat-history-banner--reconnect">
-                  <Icon name="info" size={15} />
-                  <span>
-                    This transcript is from an earlier session. Reconnect the agent to keep
-                    chatting in this chat.
-                  </span>
-                  <button
-                    type="button"
-                    className="btn btn--secondary btn--small chat-reconnect-btn"
-                    onClick={() => void chat.handleRestartSession()}
-                    disabled={chat.restarting}
-                  >
-                    <Icon name={chat.restarting ? 'refresh' : 'plug'} size={14} />
-                    {chat.restarting ? 'Reconnecting…' : 'Reconnect agent'}
-                  </button>
-                </div>
-              ) : null}
               {chat.detail.state === 'error' ? (
                 <div
                   className="chat-history-banner chat-history-banner--danger chat-history-banner--reconnect"
@@ -776,6 +648,27 @@ export function ChatView({
                         label="Chat help"
                       />
                     </h3>
+                    <div
+                      className="chat-welcome__starters"
+                      data-testid="prompt-starters"
+                      aria-label="Prompt starters"
+                    >
+                      {PROMPT_STARTERS.map((starter) => (
+                        <button
+                          key={starter.label}
+                          type="button"
+                          className="chat-starter"
+                          title={starter.prompt}
+                          disabled={
+                            !chat.canUseProject ||
+                            (chat.detail?.state !== 'ready' && chat.detail?.state !== 'detached')
+                          }
+                          onClick={() => chat.handleInsertPrompt(starter.prompt)}
+                        >
+                          {starter.label}
+                        </button>
+                      ))}
+                    </div>
                     {chat.sessionAgent && chat.sessionAgent.status !== 'ready' ? (
                       <div className="notice notice--warning">
                         <Icon name="alert" size={16} />
@@ -807,28 +700,6 @@ export function ChatView({
                 )}
               </div>
 
-              {chat.detail.parts.length === 0 ? (
-                <div
-                  className="chat-starters"
-                  data-testid="prompt-starters"
-                  aria-label="Prompt starters"
-                >
-                  <span className="chat-starters__label">Try</span>
-                  {PROMPT_STARTERS.map((starter) => (
-                    <button
-                      key={starter.label}
-                      type="button"
-                      className="chat-starter"
-                      title={starter.prompt}
-                      disabled={!chat.canUseProject || chat.detail?.state !== 'ready'}
-                      onClick={() => chat.handleInsertPrompt(starter.prompt)}
-                    >
-                      {starter.label}
-                    </button>
-                  ))}
-                </div>
-              ) : null}
-
               <ChatComposer
                 key={chat.detail.id}
                 sessionId={chat.detail.id}
@@ -841,11 +712,23 @@ export function ChatView({
                 stopping={chat.stopping}
                 error={chat.composerError}
                 draftOverride={chat.draftOverride}
+                focusNonce={chat.focusComposerNonce}
                 queued={chat.activeQueue}
                 permissionMode={chat.detail.permissionMode ?? 'ask'}
                 permissionBusy={chat.permissionModeBusy}
                 roles={chat.rolePresets}
                 selectedRoleId={chat.selectedRoleId}
+                agentOptions={chat.agentOptions}
+                newChatAgentId={chat.newChatAgentId}
+                newChatAgentReady={chat.newChatAgentReady}
+                newChatModelId={chat.newChatModelId}
+                newChatEffort={chat.newChatEffort}
+                featureAgentConfig={featureAgentConfig}
+                configOptions={chat.detail.configOptions}
+                configBusyId={chat.configBusyId}
+                onConfigChange={(option, value) => void chat.handleConfigChange(option, value)}
+                onSelectAgent={onSelectAgent}
+                onSetFeatureAgent={onSetFeatureAgent}
                 onSelectRole={(roleId) => void chat.handleSelectRole(roleId)}
                 onChangePermissionMode={(mode) => void chat.handlePermissionModeChange(mode)}
                 onSend={chat.sendText}

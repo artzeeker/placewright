@@ -2261,6 +2261,24 @@ export function registerIpcHandlers(services: IpcServices): void {
           return entry.trim()
         })
       }
+      if (record.agentId !== undefined) {
+        if (record.agentId !== null && (typeof record.agentId !== 'string' || !isAgentId(record.agentId))) {
+          throw new Error('agentId must be a valid agent id or null.')
+        }
+        options.agentId = record.agentId
+      }
+      if (record.modelId !== undefined) {
+        if (record.modelId !== null && typeof record.modelId !== 'string') {
+          throw new Error('modelId must be a string or null.')
+        }
+        options.modelId = record.modelId
+      }
+      if (record.effort !== undefined) {
+        if (record.effort !== null && typeof record.effort !== 'string') {
+          throw new Error('effort must be a string or null.')
+        }
+        options.effort = record.effort
+      }
       await services.chatService.sendMessage(id, text, options)
     },
     { mutating: true }

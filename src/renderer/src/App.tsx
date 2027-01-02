@@ -32,19 +32,16 @@ import { ErrorBoundary } from './components/ErrorBoundary'
 import { ProjectsView } from './components/ProjectsView'
 import { MarketExplorerModal } from './components/MarketExplorerModal'
 import { PhoneCompanionModal } from './components/PhoneCompanionModal'
+import { PromoStudioModal } from './components/PromoStudioModal'
 import { ScaffoldWizard } from './components/ScaffoldWizard'
 import { SettingsView } from './components/SettingsView'
 import { SetupPipeline } from './components/SetupPipeline'
 import { StatusBar } from './components/StatusBar'
-import { StudioView } from './components/StudioView'
+import { StudioDialog } from './components/StudioDialog'
+import { ThumbnailTesterModal } from './components/ThumbnailTesterModal'
 import { TopTabBar, type AppView, type SettingsTab } from './components/TopTabBar'
 import { useStudioChromeState } from './hooks/useStudioChromeState'
-import {
-  getStudioCache,
-  patchStudioCache,
-  subscribeStudioCache,
-  type StudioProjectCache
-} from './lib/studioCache'
+import { getStudioCache, patchStudioCache } from './lib/studioCache'
 import { refreshEnvironment } from './lib/environment'
 import { applyDocumentTheme } from './lib/theme'
 
@@ -73,11 +70,10 @@ function mapStartupView(startupView: StartupView | undefined): AppView {
     case 'workspace':
     case 'chat':
     case 'code':
+    case 'studio':
       return 'workspace'
     case 'assets':
       return 'assets'
-    case 'studio':
-      return 'studio'
     case 'projects':
     default:
       return 'starter'
@@ -103,6 +99,9 @@ export default function App() {
   const [loading, setLoading] = useState(true)
   const [scaffoldOpen, setScaffoldOpen] = useState(false)
   const [environmentOpen, setEnvironmentOpen] = useState(false)
+  const [studioOpen, setStudioOpen] = useState(false)
+  const [thumbTesterOpen, setThumbTesterOpen] = useState(false)
+  const [promoStudioOpen, setPromoStudioOpen] = useState(false)
   const [marketOpen, setMarketOpen] = useState(false)
   const [companionOpen, setCompanionOpen] = useState(false)
   const [setupPipelineOpen, setSetupPipelineOpen] = useState(false)
@@ -125,10 +124,6 @@ export default function App() {
     dirtyCount: number
   }>({ branch: null, dirtyCount: 0 })
   const [pendingChangesCount, setPendingChangesCount] = useState(0)
-  const [studioCacheState, setStudioCacheState] = useState<{
-    projectId: string
-    cache: StudioProjectCache | null
-  }>({ projectId: '', cache: null })
 
   const overrideDraftsRef = useRef<Partial<Record<AgentId, string>>>({})
   const allowUnloadRef = useRef(false)
@@ -343,7 +338,7 @@ export default function App() {
       if (nextView === view) {
         return
       }
-      if (nextView === 'workspace' || nextView === 'assets' || nextView === 'studio') {
+      if (nextView === 'workspace' || nextView === 'assets') {
         if (!activeProjectIdRef.current) {
           setView('starter')
           return
@@ -352,6 +347,11 @@ export default function App() {
       if (view === 'workspace' && nextView !== 'workspace') {
         const ok = await confirmLeaveDirtyCode()
         if (!ok) return
+      }
+      if (nextView === 'starter') {
+        setStudioOpen(false)
+        setThumbTesterOpen(false)
+        setPromoStudioOpen(false)
       }
       if (nextView !== 'settings') {
         setReturnView(nextView)
@@ -409,9 +409,9 @@ export default function App() {
         } else {
           void handleOpenSettings()
         }
-      } else if (activeProjectIdRef.current && (key === '1' || key === '2' || key === '3')) {
+      } else if (activeProjectIdRef.current && (key === '1' || key === '2')) {
         event.preventDefault()
-        const target: AppView = key === '1' ? 'workspace' : key === '2' ? 'assets' : 'studio'
+        const target: AppView = key === '1' ? 'workspace' : 'assets'
         void handleNavigate(target)
       }
     }
@@ -454,20 +454,6 @@ export default function App() {
     return () => {
       void window.roblue.scene.unwatch().catch(() => undefined)
     }
-  }, [activeProject?.id])
-
-  useEffect(() => {
-    const id = activeProject?.id
-    if (!id) {
-      setStudioCacheState({ projectId: '', cache: null })
-      return
-    }
-    setStudioCacheState({ projectId: id, cache: getStudioCache(id) })
-    return subscribeStudioCache((changedProjectId) => {
-      if (changedProjectId === id) {
-        setStudioCacheState({ projectId: id, cache: getStudioCache(id) })
-      }
-    })
   }, [activeProject?.id])
 
   const refreshStudioStatus = useCallback(async (): Promise<void> => {
@@ -664,6 +650,9 @@ export default function App() {
         setSettings((current) => (current ? { ...current, activeProjectId: '' } : current))
         setProbeResult(null)
         setProbeError(null)
+        setStudioOpen(false)
+        setThumbTesterOpen(false)
+        setPromoStudioOpen(false)
         setReturnView('starter')
         setView('starter')
       }
@@ -1220,25 +1209,6 @@ export default function App() {
     setRequestedChatDraft(null)
   }, [])
 
-  const studioCache =
-    activeProject && studioCacheState.projectId === activeProject.id
-      ? studioCacheState.cache
-      : null
-  const studioStatus = studioCache?.status ?? null
-  const rojoLiveForActiveProject = Boolean(
-    activeProject &&
-      studioStatus &&
-      (studioStatus.rojo.state === 'running' || studioStatus.rojo.state === 'starting') &&
-      studioStatus.rojo.projectId === activeProject.id
-  )
-  const studioLive = Boolean(
-    (studioStatus &&
-      studioStatus.mcp.state === 'connected' &&
-      studioStatus.mcp.supported &&
-      studioStatus.studios.length > 0) ||
-      rojoLiveForActiveProject
-  )
-
   const updateAvailableHint =
     updateStatus?.phase === 'available' || updateStatus?.phase === 'downloaded'
   const showUpdateBanner = Boolean(
@@ -1254,7 +1224,6 @@ export default function App() {
     activeProject &&
       (view === 'workspace' ||
         view === 'assets' ||
-        view === 'studio' ||
         (view === 'settings' && returnView !== 'starter'))
   )
   const studioChrome = useStudioChromeState(inProject ? activeProject : null)
@@ -1269,7 +1238,6 @@ export default function App() {
         projects={projects}
         pendingChangesCount={pendingChangesCount}
         gitDirtyCount={gitSummary.dirtyCount}
-        studioLive={studioLive}
         updateAvailable={updateAvailableHint}
         studioChrome={studioChrome}
         onNavigate={(nextView) => void handleNavigate(nextView)}
@@ -1281,6 +1249,7 @@ export default function App() {
         onAddProject={() => void handleAddProject()}
         onOpenPalette={() => setPaletteOpen(true)}
         onOpenEnvironment={() => setEnvironmentOpen(true)}
+        onOpenStudio={() => setStudioOpen(true)}
         onOpenCompanion={() => setCompanionOpen(true)}
       />
 
@@ -1409,7 +1378,7 @@ export default function App() {
             <p>Opening your workspace…</p>
           </div>
         ) : view === 'starter' ? (
-          <ErrorBoundary scope="projects">
+          <ErrorBoundary key="projects" scope="projects">
             <ProjectsView
               projects={projects}
               activeProjectId={activeProjectId}
@@ -1425,7 +1394,7 @@ export default function App() {
             />
           </ErrorBoundary>
         ) : view === 'workspace' ? (
-          <ErrorBoundary scope="workspace">
+          <ErrorBoundary key="workspace" scope="workspace">
             <Suspense fallback={<div className="view-loading">Loading Workspace…</div>}>
               <WorkspaceView
                 project={activeProject}
@@ -1463,7 +1432,7 @@ export default function App() {
             </Suspense>
           </ErrorBoundary>
         ) : view === 'assets' ? (
-          <ErrorBoundary scope="assets">
+          <ErrorBoundary key="assets" scope="assets">
             <Suspense fallback={<div className="view-loading">Loading 3D Asset Forge…</div>}>
               <AssetsView
                 project={activeProject}
@@ -1480,15 +1449,8 @@ export default function App() {
               />
             </Suspense>
           </ErrorBoundary>
-        ) : view === 'studio' ? (
-          <ErrorBoundary scope="studio">
-            <StudioView
-              project={activeProject}
-              onGoProjects={() => void handleNavigate('starter')}
-            />
-          </ErrorBoundary>
         ) : (
-          <ErrorBoundary scope="settings">
+          <ErrorBoundary key="settings" scope="settings">
             <SettingsView
               initialTab={settingsTab}
               settings={settings}
@@ -1563,7 +1525,8 @@ export default function App() {
         appInfo={appInfo}
         updateStatus={updateStatus}
         studioChrome={studioChrome}
-        onNavigate={(nextView) => void handleNavigate(nextView)}
+        studioOpen={studioOpen}
+        onOpenStudio={() => setStudioOpen((open) => !open)}
         onOpenSettings={(tab) => void handleOpenSettings(tab)}
         onOpenEnvironment={() => setEnvironmentOpen(true)}
         onOpenGit={() => {
@@ -1594,8 +1557,44 @@ export default function App() {
           onToggleRightPane={() => setToggleRightSignal((n) => n + 1)}
           onRefreshStudio={() => void refreshStudioStatus()}
           onSelectProject={(project) => void handleOpenProject(project)}
+          onOpenStudio={() => setStudioOpen(true)}
+          onOpenThumbnailTester={() => setThumbTesterOpen(true)}
+          onOpenPromoStudio={() => setPromoStudioOpen(true)}
           onOpenMarket={() => setMarketOpen(true)}
           onOpenCompanion={() => setCompanionOpen(true)}
+        />
+      ) : null}
+
+      {studioOpen ? (
+        <ErrorBoundary scope="studio">
+          <StudioDialog
+            project={activeProject}
+            suppressEscape={thumbTesterOpen || promoStudioOpen || paletteOpen}
+            onClose={() => setStudioOpen(false)}
+            onGoProjects={() => {
+              setStudioOpen(false)
+              void handleNavigate('starter')
+            }}
+            onOpenThumbnailTester={() => setThumbTesterOpen(true)}
+            onOpenPromoStudio={() => setPromoStudioOpen(true)}
+          />
+        </ErrorBoundary>
+      ) : null}
+
+      {thumbTesterOpen && activeProject ? (
+        <ThumbnailTesterModal
+          projectId={activeProject.id}
+          projectName={activeProject.name}
+          initialImageDataUrl={null}
+          onClose={() => setThumbTesterOpen(false)}
+        />
+      ) : null}
+
+      {promoStudioOpen && activeProject ? (
+        <PromoStudioModal
+          projectId={activeProject.id}
+          projectName={activeProject.name}
+          onClose={() => setPromoStudioOpen(false)}
         />
       ) : null}
 

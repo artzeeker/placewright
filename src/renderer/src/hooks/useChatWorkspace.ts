@@ -355,8 +355,9 @@ export function useChatWorkspace({
   const [applyingMap, setApplyingMap] = useState(false)
   const [playbookError, setPlaybookError] = useState<string | null>(null)
   const [sessionFilter, setSessionFilter] = useState('')
-  const [renaming, setRenaming] = useState(false)
+  const [renamingSessionId, setRenamingSessionId] = useState<string | null>(null)
   const [renameValue, setRenameValue] = useState('')
+  const [focusComposerNonce, setFocusComposerNonce] = useState(0)
   const [headerAction, setHeaderAction] = useState<'rename' | 'pin' | 'export' | null>(null)
   const [sessionNotice, setSessionNotice] = useState<string | null>(null)
   const [configBusyId, setConfigBusyId] = useState<string | null>(null)
@@ -369,6 +370,8 @@ export function useChatWorkspace({
   const { confirm, dialog: confirmDialog } = useConfirmDialog()
 
   const selectedRef = useRef<string | null>(null)
+  const sessionsRef = useRef<ChatSessionSummary[]>([])
+  sessionsRef.current = sessions
   const projectIdRef = useRef('')
   const detailRef = useRef<ChatSessionDetail | null>(null)
   const detailLoadingRef = useRef(false)
@@ -382,6 +385,13 @@ export function useChatWorkspace({
   const restartingRef = useRef(false)
   const pendingEventsRef = useRef<ChatEvent[]>([])
   const bufferedDeltasRef = useRef<Map<string, string>>(new Map())
+  const renamingSessionIdRef = useRef<string | null>(null)
+  renamingSessionIdRef.current = renamingSessionId
+  const newChatConfigRef = useRef<{
+    agentId: AgentId
+    modelId: string | null
+    effort: string | null
+  }>({ agentId: activeAgentId, modelId: null, effort: null })
   const rafRef = useRef<number | null>(null)
   const skipNextLoadSessionIdRef = useRef<string | null>(null)
   const draftNonceRef = useRef(0)
@@ -531,7 +541,7 @@ export function useChatWorkspace({
     setCreating(false)
     setSessionsLoaded(false)
     setSessionFilter('')
-    setRenaming(false)
+    setRenamingSessionId(null)
     setRenameValue('')
     setHeaderAction(null)
     setSessionNotice(null)
@@ -758,7 +768,7 @@ export function useChatWorkspace({
           setChangeAction(null)
           setSessionAction(null)
           setRestarting(false)
-          setRenaming(false)
+          setRenamingSessionId(null)
           setRenameValue('')
           setHeaderAction(null)
           setConfigBusyId(null)
@@ -888,13 +898,23 @@ export function useChatWorkspace({
     featureAgentConfig?.modelId ?? defaultModelByAgent?.[newChatAgentId] ?? null
   const newChatEffort =
     featureAgentConfig?.effort ?? defaultEffortByAgent?.[newChatAgentId] ?? null
+  newChatConfigRef.current = {
+    agentId: newChatAgentId,
+    modelId: newChatModelId,
+    effort: newChatEffort
+  }
   const activeAgentName = newChatAgent?.name ?? agentDisplayName(newChatAgentId)
   const newChatAgentReady = newChatAgent?.status === 'ready'
+  const effectiveDetailAgentId = detail
+    ? detail.parts.length === 0
+      ? newChatAgentId
+      : detail.agentId
+    : newChatAgentId
   const sessionAgent = detail
-    ? (agents.find((candidate) => candidate.id === detail.agentId) ?? null)
+    ? (agents.find((candidate) => candidate.id === effectiveDetailAgentId) ?? null)
     : null
   const sessionAgentName = detail
-    ? (sessionAgent?.name ?? agentDisplayName(detail.agentId))
+    ? (sessionAgent?.name ?? agentDisplayName(effectiveDetailAgentId))
     : activeAgentName
   const agentOptions = agents.length > 0 ? agents : agent ? [agent] : []
   const guidanceBadge = !guidanceLoaded ? '…' : guidance ? 'AGENTS.md' : 'No AGENTS.md'
@@ -946,6 +966,22 @@ export function useChatWorkspace({
       return
     }
     onActivateChatRef.current?.()
+    if (
+      detailRef.current &&
+      detailRef.current.parts.length === 0 &&
+      detailRef.current.state !== 'error'
+    ) {
+      setFocusComposerNonce((n) => n + 1)
+      return
+    }
+    const existingEmpty = sessionsRef.current.find(
+      (session) => session.hasMessages === false && session.state !== 'error'
+    )
+    if (existingEmpty) {
+      handleSelectSession(existingEmpty.id)
+      setFocusComposerNonce((n) => n + 1)
+      return
+    }
     const projectIdAtStart = projectIdRef.current
     creatingRef.current = true
     setCreating(true)
@@ -982,7 +1018,7 @@ export function useChatWorkspace({
       setChangeErrors({})
       setComposerError(null)
       setDraftOverride(null)
-      setRenaming(false)
+      setRenamingSessionId(null)
       setRenameValue('')
       setHeaderAction(null)
       headerActionRef.current = null
@@ -1037,7 +1073,7 @@ export function useChatWorkspace({
     setSessionAction(null)
     setRestarting(false)
     setDraftOverride(null)
-    setRenaming(false)
+    setRenamingSessionId(null)
     setRenameValue('')
     setHeaderAction(null)
     setConfigBusyId(null)
@@ -1100,9 +1136,26 @@ export function useChatWorkspace({
     setComposerError(null)
     try {
       const roleId = selectedRoleIdRef.current
-      const result = roleId
-        ? await window.roblue.chat.sendMessage(sessionId, content, { roleId })
-        : await window.roblue.chat.sendMessage(sessionId, content)
+      const isEmptySession = detailRef.current?.id === sessionId && detailRef.current.parts.length === 0
+      const cfg = newChatConfigRef.current
+      const sendOptions: {
+        roleId?: string | null
+        agentId?: AgentId | null
+        modelId?: string | null
+        effort?: string | null
+      } = {}
+      if (roleId) {
+        sendOptions.roleId = roleId
+      }
+      if (isEmptySession) {
+        sendOptions.agentId = cfg.agentId
+        sendOptions.modelId = cfg.modelId
+        sendOptions.effort = cfg.effort
+      }
+      const result =
+        Object.keys(sendOptions).length > 0
+          ? await window.roblue.chat.sendMessage(sessionId, content, sendOptions)
+          : await window.roblue.chat.sendMessage(sessionId, content)
       if (selectedRef.current !== sessionId || projectIdRef.current !== projectIdAtStart) {
         return false
       }
@@ -1442,12 +1495,11 @@ export function useChatWorkspace({
     }
   }, [confirm])
 
-  const handleDeleteSession = useCallback(async (): Promise<void> => {
-    const current = detailRef.current
-    if (!current || sessionActionRef.current) {
+  const handleDeleteSession = useCallback(async (targetSessionId?: string): Promise<void> => {
+    const sessionId = targetSessionId ?? detailRef.current?.id ?? null
+    if (!sessionId || sessionActionRef.current) {
       return
     }
-    const sessionId = current.id
     const projectIdAtStart = projectIdRef.current
     const confirmed = await confirm({
       title: 'Delete this chat?',
@@ -1458,12 +1510,7 @@ export function useChatWorkspace({
     if (!confirmed) {
       return
     }
-    if (
-      selectedRef.current !== sessionId ||
-      projectIdRef.current !== projectIdAtStart ||
-      detailRef.current?.id !== sessionId ||
-      sessionActionRef.current
-    ) {
+    if (projectIdRef.current !== projectIdAtStart || sessionActionRef.current) {
       return
     }
 
@@ -1472,7 +1519,7 @@ export function useChatWorkspace({
     setComposerError(null)
     try {
       const result = await window.roblue.chat.deleteSession(sessionId)
-      if (selectedRef.current !== sessionId || projectIdRef.current !== projectIdAtStart) {
+      if (projectIdRef.current !== projectIdAtStart) {
         return
       }
       if (!result.ok) {
@@ -1489,36 +1536,40 @@ export function useChatWorkspace({
       if (selectedSessionByProject.get(projectIdAtStart) === sessionId) {
         selectedSessionByProject.delete(projectIdAtStart)
       }
+      if (renamingSessionIdRef.current === sessionId) {
+        setRenamingSessionId(null)
+        setRenameValue('')
+      }
       sessionActionRef.current = null
       setSessionAction(null)
-      selectedRef.current = null
-      detailRef.current = null
-      detailLoadingRef.current = false
-      pendingEventsRef.current = []
-      clearBufferedDeltas()
-      pendingPermissionIdRef.current = null
-      changeActionRef.current = null
-      restartingRef.current = false
-      headerActionRef.current = null
-      configBusyRef.current = null
-      cancelRequestedRef.current = null
-      setSelectedSessionId(null)
-      setDetail(null)
-      setDetailLoading(false)
-      setDraftOverride(null)
-      setPendingPermissionId(null)
-      setChangeAction(null)
-      setRestarting(false)
-      setRenaming(false)
-      setRenameValue('')
-      setHeaderAction(null)
-      setConfigBusyId(null)
+      if (selectedRef.current === sessionId) {
+        selectedRef.current = null
+        detailRef.current = null
+        detailLoadingRef.current = false
+        pendingEventsRef.current = []
+        clearBufferedDeltas()
+        pendingPermissionIdRef.current = null
+        changeActionRef.current = null
+        restartingRef.current = false
+        headerActionRef.current = null
+        configBusyRef.current = null
+        cancelRequestedRef.current = null
+        setSelectedSessionId(null)
+        setDetail(null)
+        setDetailLoading(false)
+        setDraftOverride(null)
+        setPendingPermissionId(null)
+        setChangeAction(null)
+        setRestarting(false)
+        setHeaderAction(null)
+        setConfigBusyId(null)
+      }
     } catch (caught) {
-      if (selectedRef.current === sessionId && projectIdRef.current === projectIdAtStart) {
+      if (projectIdRef.current === projectIdAtStart) {
         setComposerError(errorMessage(caught))
       }
     } finally {
-      if (sessionActionRef.current === 'delete' && selectedRef.current === sessionId) {
+      if (sessionActionRef.current === 'delete') {
         sessionActionRef.current = null
         setSessionAction(null)
       }
@@ -1647,32 +1698,45 @@ export function useChatWorkspace({
     }
   }
 
-  function handleStartRename(): void {
-    const current = detailRef.current
-    if (!current || headerActionRef.current) {
+  function findTargetSession(targetSessionId?: string): ChatSessionSummary | null {
+    const id = targetSessionId ?? detailRef.current?.id ?? null
+    if (!id) return null
+    const fromList = sessionsRef.current.find((session) => session.id === id)
+    if (fromList) return fromList
+    return detailRef.current?.id === id ? toSummary(detailRef.current) : null
+  }
+
+  function handleStartRename(targetSessionId?: string): void {
+    const target = findTargetSession(targetSessionId)
+    if (!target || headerActionRef.current) {
       return
     }
-    setRenameValue(current.title)
-    setRenaming(true)
+    setRenameValue(target.title)
+    setRenamingSessionId(target.id)
+  }
+
+  function handleCancelRename(): void {
+    setRenamingSessionId(null)
+    setRenameValue('')
   }
 
   async function handleSubmitRename(): Promise<void> {
-    const current = detailRef.current
-    if (!current || !beginHeaderAction('rename')) {
+    const target = findTargetSession(renamingSessionIdRef.current ?? undefined)
+    if (!target || !beginHeaderAction('rename')) {
       return
     }
     const trimmed = renameValue.trim()
-    if (!trimmed || trimmed === current.title) {
-      setRenaming(false)
+    if (!trimmed || trimmed === target.title) {
+      setRenamingSessionId(null)
       endHeaderAction('rename')
       return
     }
-    const sessionId = current.id
+    const sessionId = target.id
     const projectIdAtStart = projectIdRef.current
     setComposerError(null)
     try {
       const result = await window.roblue.chat.renameSession(sessionId, trimmed)
-      if (selectedRef.current !== sessionId || projectIdRef.current !== projectIdAtStart) {
+      if (projectIdRef.current !== projectIdAtStart) {
         return
       }
       if (!result.ok) {
@@ -1684,10 +1748,10 @@ export function useChatWorkspace({
       setDetail((previous) =>
         previous && previous.id === summary.id ? { ...previous, ...summary } : previous
       )
-      setRenaming(false)
+      setRenamingSessionId(null)
       showSessionNotice(`Renamed to "${summary.title}".`)
     } catch (caught) {
-      if (selectedRef.current === sessionId && projectIdRef.current === projectIdAtStart) {
+      if (projectIdRef.current === projectIdAtStart) {
         setComposerError(errorMessage(caught))
       }
     } finally {
@@ -1695,18 +1759,18 @@ export function useChatWorkspace({
     }
   }
 
-  async function handleTogglePin(): Promise<void> {
-    const current = detailRef.current
-    if (!current || !beginHeaderAction('pin')) {
+  async function handleTogglePin(targetSessionId?: string): Promise<void> {
+    const target = findTargetSession(targetSessionId)
+    if (!target || !beginHeaderAction('pin')) {
       return
     }
-    const sessionId = current.id
+    const sessionId = target.id
     const projectIdAtStart = projectIdRef.current
-    const nextPinned = !current.pinned
+    const nextPinned = !target.pinned
     setComposerError(null)
     try {
       const result = await window.roblue.chat.setSessionPinned(sessionId, nextPinned)
-      if (selectedRef.current !== sessionId || projectIdRef.current !== projectIdAtStart) {
+      if (projectIdRef.current !== projectIdAtStart) {
         return
       }
       if (!result.ok) {
@@ -1720,7 +1784,7 @@ export function useChatWorkspace({
       )
       showSessionNotice(summary.pinned ? 'Chat pinned to top.' : 'Chat unpinned.')
     } catch (caught) {
-      if (selectedRef.current === sessionId && projectIdRef.current === projectIdAtStart) {
+      if (projectIdRef.current === projectIdAtStart) {
         setComposerError(errorMessage(caught))
       }
     } finally {
@@ -1728,17 +1792,17 @@ export function useChatWorkspace({
     }
   }
 
-  async function handleExportSession(): Promise<void> {
-    const current = detailRef.current
-    if (!current || !beginHeaderAction('export')) {
+  async function handleExportSession(targetSessionId?: string): Promise<void> {
+    const target = findTargetSession(targetSessionId)
+    if (!target || !beginHeaderAction('export')) {
       return
     }
-    const sessionId = current.id
+    const sessionId = target.id
     const projectIdAtStart = projectIdRef.current
     setComposerError(null)
     try {
       const result = await window.roblue.chat.exportSession(sessionId)
-      if (selectedRef.current !== sessionId || projectIdRef.current !== projectIdAtStart) {
+      if (projectIdRef.current !== projectIdAtStart) {
         return
       }
       if (!result.ok) {
@@ -1751,7 +1815,7 @@ export function useChatWorkspace({
         showSessionNotice('Export cancelled.')
       }
     } catch (caught) {
-      if (selectedRef.current === sessionId && projectIdRef.current === projectIdAtStart) {
+      if (projectIdRef.current === projectIdAtStart) {
         setComposerError(errorMessage(caught))
       }
     } finally {
@@ -1979,10 +2043,10 @@ export function useChatWorkspace({
     setPlaybookError,
     sessionFilter,
     setSessionFilter,
-    renaming,
-    setRenaming,
+    renamingSessionId,
     renameValue,
     setRenameValue,
+    focusComposerNonce,
     headerAction,
     sessionNotice,
     configBusyId,
@@ -2036,6 +2100,7 @@ export function useChatWorkspace({
     handleConfigChange,
     handlePermissionModeChange,
     handleStartRename,
+    handleCancelRename,
     handleSubmitRename,
     handleTogglePin,
     handleExportSession,

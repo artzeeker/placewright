@@ -17,7 +17,7 @@ export function chatStateLabel(state: ChatSessionState): string {
     case 'cancelling':
       return 'Cancelling…'
     case 'detached':
-      return 'History only'
+      return 'Saved'
     case 'error':
       return 'Disconnected'
     default:

@@ -16,6 +16,7 @@ export interface StoredChatSession {
   createdAt: string
   updatedAt: string
   pinned: boolean
+  hasMessages?: boolean
   permissionMode?: ChatPermissionMode
   modelId?: string | null
   effort?: string | null
@@ -36,6 +37,7 @@ interface ChatSessionRow {
   created_at: string
   updated_at: string
   pinned: number
+  has_messages?: number
   permission_mode?: string | null
   model_id?: string | null
   effort?: string | null
@@ -75,6 +77,7 @@ function fromSessionRow(row: ChatSessionRow): StoredChatSession {
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     pinned: Number(row.pinned) === 1,
+    hasMessages: Number(row.has_messages ?? 0) === 1,
     permissionMode: isChatPermissionMode(row.permission_mode)
       ? row.permission_mode
       : 'ask',
@@ -106,7 +109,8 @@ export class ChatRepository {
     const rows = projectId
       ? (this.db
           .prepare(
-            `SELECT id, project_id, title, agent_id, acp_session_id, created_at, updated_at, pinned, permission_mode, model_id, effort
+            `SELECT id, project_id, title, agent_id, acp_session_id, created_at, updated_at, pinned, permission_mode, model_id, effort,
+                    EXISTS(SELECT 1 FROM timeline_parts p WHERE p.session_id = chat_sessions.id) AS has_messages
              FROM chat_sessions
              WHERE project_id = ?
              ORDER BY pinned DESC, updated_at DESC, created_at DESC`
@@ -114,7 +118,8 @@ export class ChatRepository {
           .all(projectId) as unknown as ChatSessionRow[])
       : (this.db
           .prepare(
-            `SELECT id, project_id, title, agent_id, acp_session_id, created_at, updated_at, pinned, permission_mode, model_id, effort
+            `SELECT id, project_id, title, agent_id, acp_session_id, created_at, updated_at, pinned, permission_mode, model_id, effort,
+                    EXISTS(SELECT 1 FROM timeline_parts p WHERE p.session_id = chat_sessions.id) AS has_messages
              FROM chat_sessions
              ORDER BY pinned DESC, updated_at DESC, created_at DESC`
           )
@@ -126,7 +131,8 @@ export class ChatRepository {
   findSession(id: string): StoredChatSession | null {
     const row = this.db
       .prepare(
-        `SELECT id, project_id, title, agent_id, acp_session_id, created_at, updated_at, pinned, permission_mode, model_id, effort
+        `SELECT id, project_id, title, agent_id, acp_session_id, created_at, updated_at, pinned, permission_mode, model_id, effort,
+                EXISTS(SELECT 1 FROM timeline_parts p WHERE p.session_id = chat_sessions.id) AS has_messages
          FROM chat_sessions WHERE id = ?`
       )
       .get(id) as unknown as ChatSessionRow | undefined
@@ -210,6 +216,19 @@ export class ChatRepository {
     this.db
       .prepare('UPDATE chat_sessions SET effort = ? WHERE id = ?')
       .run(cleaned, id)
+  }
+
+  updateSessionAgentConfig(
+    id: string,
+    agentId: string,
+    modelId: string | null,
+    effort: string | null
+  ): void {
+    const cleanedModel = typeof modelId === 'string' && modelId.trim() ? modelId.trim() : null
+    const cleanedEffort = typeof effort === 'string' && effort.trim() ? effort.trim() : null
+    this.db
+      .prepare('UPDATE chat_sessions SET agent_id = ?, model_id = ?, effort = ? WHERE id = ?')
+      .run(agentId, cleanedModel, cleanedEffort, id)
   }
 
   insertPermissionAudit(entry: PermissionAuditEntry): void {

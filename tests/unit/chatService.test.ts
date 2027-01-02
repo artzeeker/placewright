@@ -11,7 +11,7 @@ import {
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AGENT_IDS } from '@shared/contracts'
 import type {
   ChangeFileEntry,
@@ -31,6 +31,7 @@ import { PlaybookService } from '../../src/main/playbook/playbookService'
 import { DeepSeekHarnessDetector } from '../../src/main/agents/deepseekHarnessDetector'
 import { AgentService, type AgentDetectorLike } from '../../src/main/agents/agentService'
 import { ProcessSupervisor } from '../../src/main/process/processSupervisor'
+import { AcpClient } from '../../src/main/acp/acpClient'
 import { Logger } from '../../src/main/logging/logger'
 import {
   ChatService,
@@ -766,11 +767,84 @@ process.stdin.on('data', (chunk) => {
     expect(supervisor.list().filter((entry) => entry.id === `chat-${session.id}`)).toHaveLength(0)
     const closed = chatService.getSession(session.id)
     expect(closed.state).toBe('detached')
+    expect(closed.hasMessages).toBe(true)
     expect(closed.parts.length).toBeGreaterThan(0)
 
-    await expect(chatService.sendMessage(session.id, 'after close')).rejects.toThrow(
-      /previous app session|closed/i
-    )
+    const promptSpy = vi.spyOn(AcpClient.prototype, 'prompt')
+    try {
+      await chatService.sendMessage(session.id, 'after close')
+      const reconnectedPending = await waitForPendingPermission(session.id)
+      chatService.respondPermission(reconnectedPending.permissionId, 'allow')
+      await waitFor(
+        () => chatService.getSession(session.id).state === 'ready',
+        'reconnected turn completes'
+      )
+      expect(promptSpy).toHaveBeenCalledTimes(1)
+      expect(promptSpy.mock.calls[0]?.[1]).toBe('after close')
+    } finally {
+      promptSpy.mockRestore()
+    }
+  })
+
+  it('injects recent conversation history when auto-reconnect cannot resume natively', async () => {
+    const session = createSession()
+    await chatService.sendMessage(session.id, 'hello')
+    const pending = await waitForPendingPermission(session.id)
+    chatService.respondPermission(pending.permissionId, 'allow')
+    await waitForAllowedTurn(session.id)
+
+    await chatService.closeSession(session.id)
+
+    const resumeSpy = vi
+      .spyOn(AcpClient.prototype, 'resumeSession')
+      .mockRejectedValueOnce(new Error('resume unsupported'))
+    const promptSpy = vi.spyOn(AcpClient.prototype, 'prompt')
+    try {
+      await chatService.sendMessage(session.id, 'after fallback')
+      const reconnectedPending = await waitForPendingPermission(session.id)
+      chatService.respondPermission(reconnectedPending.permissionId, 'allow')
+      await waitFor(
+        () => chatService.getSession(session.id).state === 'ready',
+        'fallback reconnected turn completes'
+      )
+      expect(resumeSpy).toHaveBeenCalledTimes(1)
+      expect(promptSpy).toHaveBeenCalledTimes(1)
+      expect(promptSpy.mock.calls[0]?.[1]).toContain('[Previous conversation history')
+      expect(promptSpy.mock.calls[0]?.[1]).toContain('User: hello')
+      expect(promptSpy.mock.calls[0]?.[1]).toContain('after fallback')
+    } finally {
+      resumeSpy.mockRestore()
+      promptSpy.mockRestore()
+    }
+  })
+
+  it('tracks hasMessages and applies model/effort overrides on the first message of an empty session', async () => {
+    const session = createSession()
+    expect(chatService.getSession(session.id).hasMessages).toBe(false)
+    expect(
+      chatService.listSessions(projectId).find((item) => item.id === session.id)?.hasMessages
+    ).toBe(false)
+
+    const setConfigSpy = vi
+      .spyOn(AcpClient.prototype, 'setConfigOption')
+      .mockResolvedValue([])
+    try {
+      await chatService.sendMessage(session.id, 'first prompt', {
+        modelId: 'custom-model',
+        effort: 'high'
+      })
+      const pending = await waitForPendingPermission(session.id)
+      chatService.respondPermission(pending.permissionId, 'allow')
+      await waitForAllowedTurn(session.id)
+    } finally {
+      setConfigSpy.mockRestore()
+    }
+
+    const stored = repository.findSession(session.id)
+    expect(stored?.modelId).toBe('custom-model')
+    expect(stored?.effort).toBe('high')
+    expect(stored?.hasMessages).toBe(true)
+    expect(chatService.getSession(session.id).hasMessages).toBe(true)
   })
 
   it('deletes a chat session and its transcript', async () => {

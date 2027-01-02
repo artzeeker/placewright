@@ -153,6 +153,17 @@ test('initializes, stages, commits, inspects history graph, and manages branches
     await expect(page.getByTestId('git-file-unstaged-README.md')).toBeVisible()
     await expect(page.getByTestId('git-file-unstaged-src/init.luau')).toBeVisible()
 
+    // Collapse and expand Changes and Staged sections.
+    await page.getByTestId('git-toggle-changes').click()
+    await expect(page.getByTestId('git-file-unstaged-README.md')).toHaveCount(0)
+    await page.getByTestId('git-toggle-changes').click()
+    await expect(page.getByTestId('git-file-unstaged-README.md')).toBeVisible()
+
+    await page.getByTestId('git-toggle-staged').click()
+    await expect(page.getByTestId('git-toggle-staged')).toHaveAttribute('aria-expanded', 'false')
+    await page.getByTestId('git-toggle-staged').click()
+    await expect(page.getByTestId('git-toggle-staged')).toHaveAttribute('aria-expanded', 'true')
+
     // Previewing a file diff opens inside the center pane by clicking the row directly.
     const readmeRow = page.getByTestId('git-file-unstaged-README.md')
     await expect(readmeRow.getByRole('button', { name: 'Diff', exact: true })).toHaveCount(0)
@@ -393,7 +404,7 @@ test('surfaces merge conflicts and completes the merge after resolving and stagi
     })
     await expect(page.getByTestId('git-conflict-banner')).toContainText('1 conflict')
     const conflictRow = page.getByTestId('git-file-unstaged-shared.txt')
-    await expect(conflictRow).toContainText('Conflicted')
+    await expect(conflictRow.getByLabel('Conflicted')).toBeVisible()
     const commitButton = page.getByRole('button', { name: 'Commit staged changes' })
     await page.getByLabel('Commit', { exact: true }).fill('Resolve merge conflict')
     await expect(commitButton).toBeDisabled()

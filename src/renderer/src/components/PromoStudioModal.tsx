@@ -57,6 +57,17 @@ export function PromoStudioModal({
     })
   }, [refreshFfmpeg])
 
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape' && !rendering && !installing) {
+        event.preventDefault()
+        onClose()
+      }
+    }
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [installing, onClose, rendering])
+
   const handleInstallFfmpeg = async (): Promise<void> => {
     setInstalling(true)
     setError(null)

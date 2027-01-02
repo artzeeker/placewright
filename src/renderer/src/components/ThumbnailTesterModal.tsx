@@ -60,6 +60,17 @@ export function ThumbnailTesterModal({
   const fileInputRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        onClose()
+      }
+    }
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [onClose])
+
+  useEffect(() => {
     let cancelled = false
     void window.roblue.market
       .getSnapshot()
