@@ -18,7 +18,9 @@ interface StatusBarProps {
   updateStatus: AppUpdateStatus | null
   studioChrome: StudioChromeState
   studioOpen?: boolean
+  mcpOpen?: boolean
   onOpenStudio: () => void
+  onOpenMcp: () => void
   onOpenSettings: (tab?: SettingsTab) => void
   onOpenEnvironment: () => void
   onOpenGit: () => void
@@ -42,7 +44,9 @@ export function StatusBar({
   updateStatus,
   studioChrome,
   studioOpen = false,
+  mcpOpen = false,
   onOpenStudio,
+  onOpenMcp,
   onOpenSettings,
   onOpenEnvironment,
   onOpenGit,
@@ -178,10 +182,11 @@ export function StatusBar({
         {mcpTotalCount > 0 || inProject ? (
           <button
             type="button"
-            className="statusbar__item"
+            className={`statusbar__item ${mcpOpen ? 'is-active' : ''}`}
             data-testid="statusbar-mcp"
-            title="Configure MCP servers"
-            onClick={() => onOpenSettings('integrations')}
+            aria-expanded={mcpOpen}
+            title="Inspect MCP servers"
+            onClick={onOpenMcp}
           >
             <Icon name="plug" size={11} />
             <span>MCP {mcpReadyCount}</span>

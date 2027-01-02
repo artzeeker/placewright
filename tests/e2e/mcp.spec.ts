@@ -165,11 +165,35 @@ test('shares built-in required Roblox Studio MCP and custom HTTP MCP across all 
     await expect(customRow).toContainText('1 tool', { timeout: 15_000 })
     await expect(customRow).toContainText('e2e_lookup')
 
-    // Open Workspace (Chat pane), verify indicator shows 2 active, test echo-mcp with DeepSeek Harness
+    // Open Workspace (Chat pane), verify indicator shows 2 active, and opens MCP modal (not Settings)
     await page.getByTestId('tab-workspace').click()
-    await expect(page.getByTestId('chat-mcp-indicator')).toContainText('2 active', {
-      timeout: 10_000
+    const mcpIndicator = page.getByTestId('chat-mcp-indicator')
+    await expect(mcpIndicator).toContainText('2 active', { timeout: 10_000 })
+    await mcpIndicator.click()
+    const mcpDialog = page.getByTestId('mcp-dialog')
+    await expect(mcpDialog).toBeVisible()
+    await expect(page.getByTestId('workspace-view')).toBeVisible()
+    await expect(page.getByTestId('mcp-dialog-server-roblox-studio')).toBeVisible()
+    await expect(mcpDialog).toContainText('custom-http')
+    const testRobloxBtn = page.getByTestId('mcp-dialog-test-roblox-studio')
+    await testRobloxBtn.click()
+    await expect(testRobloxBtn).toHaveText('Test', { timeout: 15_000 })
+    await expect(testRobloxBtn).toBeEnabled()
+    await expect(page.getByTestId('mcp-dialog-probe-roblox-studio')).toContainText('5 tools', {
+      timeout: 15_000
     })
+    await page.keyboard.press('Escape')
+    await expect(mcpDialog).toHaveCount(0)
+
+    // Status bar MCP button also opens the modal, and Open MCP Settings routes directly to MCP & Cloud tab
+    await page.getByTestId('statusbar-mcp').click()
+    await expect(mcpDialog).toBeVisible()
+    await page.getByTestId('mcp-dialog-open-settings').click()
+    await expect(mcpDialog).toHaveCount(0)
+    await expect(page.getByTestId('settings-tab-integrations')).toHaveAttribute('aria-selected', 'true')
+    await expect(page.getByTestId('mcp-servers-card')).toBeVisible()
+    await page.getByTestId('tab-workspace').click()
+    await expect(page.getByTestId('workspace-view')).toBeVisible()
 
     await page.getByRole('button', { name: 'New chat' }).first().click()
     const dshComposer = page.getByLabel('Message DeepSeek Harness')

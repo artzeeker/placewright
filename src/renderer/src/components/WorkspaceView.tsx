@@ -91,6 +91,7 @@ export interface WorkspaceViewProps {
   onSetGitFeatureAgent?: (config: FeatureAgentConfig) => void
   onGoStarter: () => void
   onGoSettings: () => void
+  onOpenMcp?: () => void
   onDirtyChange?: (dirty: boolean) => void
   onAutoStartConsumed: () => void
   onInitialChatDraftConsumed: () => void
@@ -125,6 +126,7 @@ export function WorkspaceView({
   onSetGitFeatureAgent,
   onGoStarter,
   onGoSettings,
+  onOpenMcp,
   onDirtyChange,
   onAutoStartConsumed,
   onInitialChatDraftConsumed,
@@ -507,6 +509,7 @@ export function WorkspaceView({
           onSetChatFeatureAgent={onSetChatFeatureAgent}
           onGoStarter={onGoStarter}
           onGoSettings={onGoSettings}
+          onOpenMcp={onOpenMcp}
           onOpenCodeFile={handleOpenCodeFile}
           onAuditPaths={(paths) => {
             setAuditScopePaths(paths)

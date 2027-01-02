@@ -15,6 +15,7 @@ import {
   changeStatusLabel,
   changeStatusTone
 } from '../lib/chat'
+import { pushToast } from '../lib/toast'
 
 interface ReviewEntry {
   sessionId: string
@@ -87,8 +88,6 @@ export function ReviewPanel({
   const [selected, setSelected] = useState<SelectedFile | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
-  const [actionError, setActionError] = useState<string | null>(null)
-  const [actionNotice, setActionNotice] = useState<string | null>(null)
   const [busyKey, setBusyKey] = useState<string | null>(null)
   const [qaRunningKey, setQaRunningKey] = useState<string | null>(null)
   const [qaImages, setQaImages] = useState<Record<string, string>>({})
@@ -226,7 +225,6 @@ export function ReviewPanel({
       setEntries([])
       setSelected(null)
       setError(null)
-      setActionError(null)
       setBusyKey(null)
     }
     let cancelled = false
@@ -335,7 +333,6 @@ export function ReviewPanel({
       return
     }
     setBusyKey(`${entry.part.id}:${action}:${singlePath ?? '*'}`)
-    setActionError(null)
     try {
       const result = await window.roblue.chat.decideChanges(
         entry.sessionId,
@@ -347,7 +344,7 @@ export function ReviewPanel({
         return
       }
       if (!result.ok) {
-        setActionError(result.error)
+        pushToast({ message: result.error, tone: 'danger' })
         return
       }
       const updated = result.value
@@ -367,7 +364,10 @@ export function ReviewPanel({
       onFilesChangedRef.current?.()
     } catch (caught) {
       if (projectIdRef.current === projectIdAtStart) {
-        setActionError(caught instanceof Error ? caught.message : 'The review action failed.')
+        pushToast({
+          message: caught instanceof Error ? caught.message : 'The review action failed.',
+          tone: 'danger'
+        })
       }
     } finally {
       if (projectIdRef.current === projectIdAtStart) {
@@ -420,8 +420,6 @@ export function ReviewPanel({
   async function handleRunQa(entry: ReviewEntry): Promise<void> {
     const key = `${entry.sessionId}:${entry.part.turnId}`
     if (qaRunningKey !== null) return
-    setActionError(null)
-    setActionNotice(null)
     setQaRunningKey(key)
     try {
       const res = await window.roblue.chat.runQaPlaytest({
@@ -429,15 +427,19 @@ export function ReviewPanel({
         turnId: entry.part.turnId
       })
       if (!res.ok) {
-        setActionError(res.error)
+        pushToast({ message: res.error, tone: 'danger' })
         return
       }
       patchPartInState(entry.sessionId, res.value)
-      setActionNotice(
-        `QA playtest finished (${res.value.qaReport?.status ?? 'done'}) in ${res.value.qaReport?.studioName ?? 'Studio'}.`
-      )
+      pushToast({
+        message: `QA playtest finished (${res.value.qaReport?.status ?? 'done'}) in ${res.value.qaReport?.studioName ?? 'Studio'}.`,
+        tone: 'success'
+      })
     } catch (caught) {
-      setActionError(caught instanceof Error ? caught.message : 'QA playtest failed.')
+      pushToast({
+        message: caught instanceof Error ? caught.message : 'QA playtest failed.',
+        tone: 'danger'
+      })
     } finally {
       setQaRunningKey(null)
     }
@@ -446,8 +448,6 @@ export function ReviewPanel({
   async function handleAttachSnapshot(entry: ReviewEntry): Promise<void> {
     const key = `${entry.sessionId}:${entry.part.turnId}:snap`
     if (qaRunningKey !== null) return
-    setActionError(null)
-    setActionNotice(null)
     setQaRunningKey(key)
     try {
       const res = await window.roblue.chat.attachQaSnapshot({
@@ -455,13 +455,19 @@ export function ReviewPanel({
         turnId: entry.part.turnId
       })
       if (!res.ok) {
-        setActionError(res.error)
+        pushToast({ message: res.error, tone: 'danger' })
         return
       }
       patchPartInState(entry.sessionId, res.value)
-      setActionNotice('Attached current Studio screenshot and console snapshot.')
+      pushToast({
+        message: 'Attached current Studio screenshot and console snapshot.',
+        tone: 'success'
+      })
     } catch (caught) {
-      setActionError(caught instanceof Error ? caught.message : 'Snapshot capture failed.')
+      pushToast({
+        message: caught instanceof Error ? caught.message : 'Snapshot capture failed.',
+        tone: 'danger'
+      })
     } finally {
       setQaRunningKey(null)
     }
@@ -475,8 +481,6 @@ export function ReviewPanel({
     const key = `${entry.sessionId}:${entry.part.turnId}`
     const feedback = (feedbackByTurn[key] ?? '').trim()
     if (!feedback || busy) return
-    setActionError(null)
-    setActionNotice(null)
     setBusyKey(`${entry.part.id}:request`)
     try {
       const res = await window.roblue.chat.requestChanges({
@@ -486,23 +490,28 @@ export function ReviewPanel({
         includeConsole: includeConsoleByTurn[key] !== false
       })
       if (!res.ok) {
-        setActionError(res.error)
+        pushToast({ message: res.error, tone: 'danger' })
         return
       }
       setFeedbackByTurn((prev) => ({ ...prev, [key]: '' }))
       if (res.value.dispatched) {
-        setActionNotice('Sent change request to the originating chat session.')
+        pushToast({
+          message: 'Sent change request to the originating chat session.',
+          tone: 'success'
+        })
         onOpenRequestedChat?.(entry.sessionId)
       } else {
-        setActionNotice(
-          res.value.reason ?? 'Copied change request draft to Chat.'
-        )
+        pushToast({
+          message: res.value.reason ?? 'Copied change request draft to Chat.',
+          tone: 'info'
+        })
         onOpenRequestedChat?.(entry.sessionId, res.value.prompt)
       }
     } catch (caught) {
-      setActionError(
-        caught instanceof Error ? caught.message : 'Could not send change request.'
-      )
+      pushToast({
+        message: caught instanceof Error ? caught.message : 'Could not send change request.',
+        tone: 'danger'
+      })
     } finally {
       setBusyKey(null)
     }
@@ -525,35 +534,6 @@ export function ReviewPanel({
           {loading ? 'Refreshing…' : 'Refresh'}
         </button>
       </div>
-
-      {actionError ? (
-        <div className="notice notice--danger" role="alert">
-          <Icon name="alert" size={16} />
-          <span>{actionError}</span>
-          <button
-            type="button"
-            className="global-error__close"
-            aria-label="Dismiss review error"
-            onClick={() => setActionError(null)}
-          >
-            <Icon name="close" size={14} />
-          </button>
-        </div>
-      ) : null}
-      {actionNotice ? (
-        <div className="notice notice--info" role="status">
-          <Icon name="info" size={16} />
-          <span>{actionNotice}</span>
-          <button
-            type="button"
-            className="global-error__close"
-            aria-label="Dismiss review notice"
-            onClick={() => setActionNotice(null)}
-          >
-            <Icon name="close" size={14} />
-          </button>
-        </div>
-      ) : null}
 
       {loading && entries.length === 0 ? (
         <div className="review-loading" role="status">

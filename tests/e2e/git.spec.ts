@@ -163,6 +163,17 @@ test('initializes, stages, commits, inspects history graph, and manages branches
     )
     expect(changesBeforeStaged).toBe(true)
     await expect(page.getByTestId('git-commit-dock')).toBeVisible()
+    // Stashes live behind the toolbar overflow menu instead of cluttering Changes.
+    await expect(page.getByTestId('git-stashes')).toHaveCount(0)
+    await page.getByTestId('git-more-btn').click()
+    const gitMoreMenu = page.getByTestId('git-more-menu')
+    await expect(gitMoreMenu).toBeVisible()
+    await gitMoreMenu.getByRole('menuitem', { name: /Manage stashes/i }).click()
+    const stashesDialog = page.getByTestId('git-stashes-dialog')
+    await expect(stashesDialog).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(stashesDialog).toHaveCount(0)
+
     const tabOverflow = await page.locator('.git-pane__tabs').evaluate((el) => ({
       scrollWidth: el.scrollWidth,
       clientWidth: el.clientWidth
@@ -195,7 +206,9 @@ test('initializes, stages, commits, inspects history graph, and manages branches
     await expect(page.locator('.editor-filebar')).toContainText('README.md')
     await expect(page.getByTestId('git-toolbar')).toBeVisible({ timeout: 20_000 })
 
-    // Stage all and create the first commit.
+    // Stage all and create the first commit; verify toast floats with 0px toolbar shift and auto-dismisses.
+    const toolbarBeforeCommit = await page.getByTestId('git-toolbar').boundingBox()
+    expect(toolbarBeforeCommit).not.toBeNull()
     await page.getByRole('button', { name: 'Stage all', exact: true }).click()
     await expect(page.getByTestId('git-file-staged-README.md')).toBeVisible({
       timeout: 15_000
@@ -203,6 +216,15 @@ test('initializes, stages, commits, inspects history graph, and manages branches
     await page.getByLabel('Commit', { exact: true }).fill('Initial commit')
     await page.getByRole('button', { name: 'Commit staged changes' }).click()
     await expect(page.getByText('Working tree clean')).toBeVisible({ timeout: 20_000 })
+    const commitToast = page
+      .getByTestId('toast-host')
+      .getByTestId('toast')
+      .filter({ hasText: 'Commit created.' })
+    await expect(commitToast).toBeVisible()
+    await expect(page.locator('.git-banner')).toHaveCount(0)
+    const toolbarDuringToast = await page.getByTestId('git-toolbar').boundingBox()
+    expect(toolbarDuringToast?.y).toBe(toolbarBeforeCommit?.y)
+    await expect(commitToast).toHaveCount(0, { timeout: 7_000 })
     expect(rawGit(fixture.projectDir, ['log', '-1', '--format=%s']).trim()).toBe(
       'Initial commit'
     )
@@ -544,6 +566,12 @@ process.exit(1)
       'Signed in as @testuser',
       { timeout: 20_000 }
     )
+    const oauthInputStyle = await page.getByLabel('GitHub OAuth Client ID').evaluate((el) => {
+      const style = window.getComputedStyle(el)
+      return { backgroundColor: style.backgroundColor, borderRadius: style.borderRadius }
+    })
+    expect(oauthInputStyle.backgroundColor).not.toBe('rgb(255, 255, 255)')
+    expect(parseFloat(oauthInputStyle.borderRadius)).toBeGreaterThan(0)
     const publishForm = page.getByTestId('github-publish-form')
     await expect(publishForm).toBeVisible()
     await page.getByLabel('Repository name').fill('demo-fake')

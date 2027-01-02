@@ -169,6 +169,7 @@
   --z-modal: 900;
   --z-palette: 1100;
   --z-confirm: 1200;
+  --z-toast: 1300;
 
   /* ---------- Window Chrome Metrics ---------- */
   --topbar-height: 40px;

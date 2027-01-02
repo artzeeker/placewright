@@ -24,8 +24,11 @@ import { agentDisplayName, BUILTIN_ROBLOX_MCP_ID } from '@shared/contracts'
 import { clearChatDraft, DRAFT_SESSION_KEY, getChatDraft } from '../components/ChatComposer'
 import type { DraftOverride } from '../components/ChatComposer'
 import { useConfirmDialog } from '../components/ConfirmDialog'
+import { pushToast } from '../lib/toast'
 
 export { DRAFT_SESSION_KEY }
+
+export type ChatToolModalTab = 'playbook' | 'guidance' | 'audit'
 
 export interface OptimisticTurn {
   clientId: string
@@ -361,30 +364,30 @@ export function useChatWorkspace({
   const [restarting, setRestarting] = useState(false)
   const [guidance, setGuidance] = useState<string | null>(null)
   const [guidanceLoaded, setGuidanceLoaded] = useState(false)
-  const [guidanceOpen, setGuidanceOpen] = useState(false)
   const [guidanceError, setGuidanceError] = useState<string | null>(null)
   const [playbookChapters, setPlaybookChapters] = useState<PlaybookChapterSummary[]>([])
   const [rolePresets, setRolePresets] = useState<RolePresetSummary[]>([])
   const [playbookConfig, setPlaybookConfig] = useState<ProjectPlaybookConfig | null>(null)
-  const [playbookOpen, setPlaybookOpen] = useState(false)
   const [selectedRoleId, setSelectedRoleId] = useState<string | null>(null)
   const [projectMapPreview, setProjectMapPreview] = useState<ProjectMapPreview | null>(null)
   const [mappingProject, setMappingProject] = useState(false)
   const [applyingMap, setApplyingMap] = useState(false)
   const [playbookError, setPlaybookError] = useState<string | null>(null)
+  const [activeToolModal, setActiveToolModal] = useState<ChatToolModalTab | null>(null)
   const [sessionFilter, setSessionFilter] = useState('')
   const [renamingSessionId, setRenamingSessionId] = useState<string | null>(null)
   const [renameValue, setRenameValue] = useState('')
   const [focusComposerNonce, setFocusComposerNonce] = useState(0)
   const [headerAction, setHeaderAction] = useState<'rename' | 'pin' | 'export' | null>(null)
-  const [sessionNotice, setSessionNotice] = useState<string | null>(null)
   const [configBusyId, setConfigBusyId] = useState<string | null>(null)
   const [permissionModeBusy, setPermissionModeBusy] = useState(false)
-  const [auditOpen, setAuditOpen] = useState(false)
   const [auditLoading, setAuditLoading] = useState(false)
   const [auditEntries, setAuditEntries] = useState<PermissionAuditEntry[]>([])
   const [auditError, setAuditError] = useState<string | null>(null)
   const [queuedBySession, setQueuedBySession] = useState<Record<string, string[]>>({})
+  const guidanceOpen = activeToolModal === 'guidance'
+  const playbookOpen = activeToolModal === 'playbook'
+  const auditOpen = activeToolModal === 'audit'
   const { confirm, dialog: confirmDialog } = useConfirmDialog()
 
   const selectedRef = useRef<string | null>(null)
@@ -419,11 +422,14 @@ export function useChatWorkspace({
   const skipNextLoadSessionIdRef = useRef<string | null>(null)
   const draftNonceRef = useRef(0)
   const timelineRef = useRef<HTMLDivElement>(null)
+  const timelineContentRef = useRef<HTMLDivElement>(null)
   const stickToBottomRef = useRef(true)
   const isAwayFromBottomRef = useRef(false)
+  const lastScrollTopRef = useRef(0)
+  const programmaticScrollRef = useRef(false)
+  const programmaticScrollRafRef = useRef<number | null>(null)
   const headerActionRef = useRef<'rename' | 'pin' | 'export' | null>(null)
   const configBusyRef = useRef<string | null>(null)
-  const noticeTimerRef = useRef<number | null>(null)
   const auditRequestRef = useRef(0)
   const queuedRef = useRef<Record<string, string[]>>({})
   const cancelRequestedRef = useRef<string | null>(null)
@@ -484,9 +490,9 @@ export function useChatWorkspace({
 
   useEffect(() => {
     return () => {
-      if (noticeTimerRef.current !== null) {
-        window.clearTimeout(noticeTimerRef.current)
-        noticeTimerRef.current = null
+      if (programmaticScrollRafRef.current !== null) {
+        cancelAnimationFrame(programmaticScrollRafRef.current)
+        programmaticScrollRafRef.current = null
       }
     }
   }, [])
@@ -533,6 +539,7 @@ export function useChatWorkspace({
     sendEpochRef.current += 1
     isAwayFromBottomRef.current = false
     stickToBottomRef.current = true
+    lastScrollTopRef.current = 0
     detailRef.current = null
     detailLoadingRef.current = false
     pendingEventsRef.current = []
@@ -554,10 +561,6 @@ export function useChatWorkspace({
     queuedRef.current = {}
     cancelRequestedRef.current = null
     turnStateRef.current = null
-    if (noticeTimerRef.current !== null) {
-      window.clearTimeout(noticeTimerRef.current)
-      noticeTimerRef.current = null
-    }
 
     setSessions([])
     setSelectedSessionId(null)
@@ -582,9 +585,8 @@ export function useChatWorkspace({
     setRenamingSessionId(null)
     setRenameValue('')
     setHeaderAction(null)
-    setSessionNotice(null)
     setConfigBusyId(null)
-    setAuditOpen(false)
+    setActiveToolModal(null)
     setAuditLoading(false)
     setAuditEntries([])
     setAuditError(null)
@@ -732,7 +734,7 @@ export function useChatWorkspace({
   useEffect(() => {
     setGuidance(null)
     setGuidanceError(null)
-    setGuidanceOpen(false)
+    setActiveToolModal((current) => (current === 'guidance' ? null : current))
 
     if (!projectId || !activeProject?.exists) {
       setGuidanceLoaded(true)
@@ -894,13 +896,6 @@ export function useChatWorkspace({
     }
   }, [clearBufferedDeltas, flushDeltas])
 
-  useEffect(() => {
-    const element = timelineRef.current
-    if (element && stickToBottomRef.current) {
-      element.scrollTop = element.scrollHeight
-    }
-  }, [detail?.id, detail?.parts, optimisticTurn])
-
   const canUseProject = Boolean(activeProject?.exists)
   const agentReady = agent?.status === 'ready'
   const canCreateChat = canUseProject && agentReady
@@ -1024,23 +1019,62 @@ export function useChatWorkspace({
     return [...baseParts, optimisticTurn.userPart]
   }, [detail?.id, detail?.parts, draftNewChat, optimisticTurn])
 
-  const handleTimelineScroll = useCallback(() => {
+  const scrollTimelineToBottom = useCallback(() => {
     const element = timelineRef.current
-    if (!element) return
-    const atBottom = element.scrollHeight - element.scrollTop - element.clientHeight < 96
-    stickToBottomRef.current = atBottom
-    const nextAway = !atBottom
-    if (isAwayFromBottomRef.current !== nextAway) {
-      isAwayFromBottomRef.current = nextAway
-      setIsAwayFromBottom(nextAway)
+    if (!element || !stickToBottomRef.current) {
+      return
+    }
+    programmaticScrollRef.current = true
+    element.scrollTop = element.scrollHeight
+    lastScrollTopRef.current = element.scrollTop
+    if (programmaticScrollRafRef.current !== null) {
+      cancelAnimationFrame(programmaticScrollRafRef.current)
+    }
+    programmaticScrollRafRef.current = requestAnimationFrame(() => {
+      programmaticScrollRef.current = false
+      programmaticScrollRafRef.current = null
+    })
+  }, [])
+
+  const handleTimelineWheel = useCallback((event: React.WheelEvent<HTMLDivElement>) => {
+    if (event.deltaY >= 0) {
+      return
+    }
+    const element = timelineRef.current
+    if (!element || element.scrollHeight <= element.clientHeight + 4) {
+      return
+    }
+    stickToBottomRef.current = false
+    if (!isAwayFromBottomRef.current) {
+      isAwayFromBottomRef.current = true
+      setIsAwayFromBottom(true)
     }
   }, [])
 
-  const scrollTimelineToBottom = useCallback(() => {
+  const handleTimelineScroll = useCallback(() => {
     const element = timelineRef.current
-    if (element && stickToBottomRef.current) {
-      element.scrollTop = element.scrollHeight
+    if (!element) {
+      return
     }
+    const currentTop = element.scrollTop
+    const distanceFromBottom = element.scrollHeight - currentTop - element.clientHeight
+    const atBottom = distanceFromBottom <= 32
+    if (atBottom) {
+      stickToBottomRef.current = true
+      if (isAwayFromBottomRef.current) {
+        isAwayFromBottomRef.current = false
+        setIsAwayFromBottom(false)
+      }
+    } else if (!programmaticScrollRef.current && currentTop < lastScrollTopRef.current - 2) {
+      // Only disengage auto-follow when the user actually moves scrollTop upward,
+      // never because streaming content increased scrollHeight before layout settled.
+      stickToBottomRef.current = false
+      if (!isAwayFromBottomRef.current) {
+        isAwayFromBottomRef.current = true
+        setIsAwayFromBottom(true)
+      }
+    }
+    lastScrollTopRef.current = currentTop
   }, [])
 
   const handleJumpToBottom = useCallback(() => {
@@ -1051,9 +1085,43 @@ export function useChatWorkspace({
     }
     const element = timelineRef.current
     if (element) {
+      programmaticScrollRef.current = true
       element.scrollTo({ top: element.scrollHeight, behavior: 'smooth' })
+      lastScrollTopRef.current = element.scrollTop
+      if (programmaticScrollRafRef.current !== null) {
+        cancelAnimationFrame(programmaticScrollRafRef.current)
+      }
+      programmaticScrollRafRef.current = requestAnimationFrame(() => {
+        programmaticScrollRef.current = false
+        programmaticScrollRafRef.current = null
+      })
     }
   }, [])
+
+  const hasTimelineParts = displayParts.length > 0
+  useEffect(() => {
+    const scroller = timelineRef.current
+    if (!scroller || typeof ResizeObserver === 'undefined') {
+      return
+    }
+    const content = timelineContentRef.current
+    const observer = new ResizeObserver(() => {
+      if (stickToBottomRef.current) {
+        scrollTimelineToBottom()
+      }
+    })
+    observer.observe(scroller)
+    if (content) {
+      observer.observe(content)
+    }
+    return () => {
+      observer.disconnect()
+    }
+  }, [detail?.id, draftNewChat, hasTimelineParts, scrollTimelineToBottom])
+
+  useEffect(() => {
+    scrollTimelineToBottom()
+  }, [detail?.id, detail?.parts, optimisticTurn, scrollTimelineToBottom])
 
   async function handleNewChat(): Promise<void> {
     if (
@@ -1089,6 +1157,7 @@ export function useChatWorkspace({
     sendingRef.current = false
     stickToBottomRef.current = true
     isAwayFromBottomRef.current = false
+    lastScrollTopRef.current = 0
     setDraftNewChat(true)
     setSelectedSessionId(null)
     setDetail(null)
@@ -1108,7 +1177,6 @@ export function useChatWorkspace({
     setRenameValue('')
     setHeaderAction(null)
     setConfigBusyId(null)
-    setSessionNotice(null)
     setComposerInstanceKey((key) => key + 1)
     setFocusComposerNonce((n) => n + 1)
   }
@@ -1140,6 +1208,7 @@ export function useChatWorkspace({
     sendingRef.current = false
     isAwayFromBottomRef.current = false
     stickToBottomRef.current = true
+    lastScrollTopRef.current = 0
     setSelectedSessionId(null)
     setDetail(null)
     setDetailLoading(false)
@@ -1159,7 +1228,6 @@ export function useChatWorkspace({
     setRenameValue('')
     setHeaderAction(null)
     setConfigBusyId(null)
-    setSessionNotice(null)
     setComposerInstanceKey((key) => key + 1)
   }, [clearBufferedDeltas])
 
@@ -1193,6 +1261,7 @@ export function useChatWorkspace({
     liveStreamPartIdsRef.current = new Set()
     isAwayFromBottomRef.current = false
     stickToBottomRef.current = true
+    lastScrollTopRef.current = 0
     detailRef.current = null
     pendingPermissionIdRef.current = null
     changeActionRef.current = null
@@ -1220,7 +1289,6 @@ export function useChatWorkspace({
     setRenameValue('')
     setHeaderAction(null)
     setConfigBusyId(null)
-    setSessionNotice(null)
     setComposerInstanceKey((key) => key + 1)
   }, [])
 
@@ -1248,7 +1316,7 @@ export function useChatWorkspace({
 
   useEffect(() => {
     setPlaybookConfig(null)
-    setPlaybookOpen(false)
+    setActiveToolModal((current) => (current === 'playbook' ? null : current))
     setProjectMapPreview(null)
     setPlaybookError(null)
     setSelectedRoleId(null)
@@ -1897,14 +1965,7 @@ export function useChatWorkspace({
   const handleDismissError = useCallback(() => setComposerError(null), [])
 
   function showSessionNotice(message: string): void {
-    setSessionNotice(message)
-    if (noticeTimerRef.current !== null) {
-      window.clearTimeout(noticeTimerRef.current)
-    }
-    noticeTimerRef.current = window.setTimeout(() => {
-      noticeTimerRef.current = null
-      setSessionNotice(null)
-    }, 6000)
+    pushToast({ message, tone: 'success' })
   }
 
   function beginHeaderAction(action: 'rename' | 'pin' | 'export'): boolean {
@@ -2156,13 +2217,49 @@ export function useChatWorkspace({
     }
   }
 
+  const openToolModal = useCallback(
+    (tab: ChatToolModalTab): void => {
+      setProjectMapPreview(null)
+      setActiveToolModal(tab)
+      if (tab === 'audit') {
+        void loadPermissionAudit(projectIdRef.current)
+      }
+    },
+    []
+  )
+
+  const closeToolModal = useCallback((): void => {
+    setActiveToolModal(null)
+    setProjectMapPreview(null)
+  }, [])
+
+  const setGuidanceOpen = useCallback((value: boolean | ((prev: boolean) => boolean)): void => {
+    setActiveToolModal((current) => {
+      const next = typeof value === 'function' ? value(current === 'guidance') : value
+      return next ? 'guidance' : current === 'guidance' ? null : current
+    })
+  }, [])
+
+  const setPlaybookOpen = useCallback((value: boolean | ((prev: boolean) => boolean)): void => {
+    setActiveToolModal((current) => {
+      const next = typeof value === 'function' ? value(current === 'playbook') : value
+      return next ? 'playbook' : current === 'playbook' ? null : current
+    })
+  }, [])
+
+  const setAuditOpen = useCallback((value: boolean | ((prev: boolean) => boolean)): void => {
+    setActiveToolModal((current) => {
+      const next = typeof value === 'function' ? value(current === 'audit') : value
+      return next ? 'audit' : current === 'audit' ? null : current
+    })
+  }, [])
+
   function handleToggleAudit(): void {
-    if (auditOpen) {
-      setAuditOpen(false)
+    if (activeToolModal === 'audit') {
+      closeToolModal()
       return
     }
-    setAuditOpen(true)
-    void loadPermissionAudit(projectId)
+    openToolModal('audit')
   }
 
   const handleInsertPrompt = useCallback((text: string) => {
@@ -2305,7 +2402,7 @@ export function useChatWorkspace({
         setGuidance(projectMapPreview.mergedAgentsMd)
         setGuidanceLoaded(true)
         setProjectMapPreview(null)
-        setSessionNotice('Updated AGENTS.md with project architecture map.')
+        showSessionNotice('Updated AGENTS.md with project architecture map.')
       }
     } catch (caught) {
       setPlaybookError(errorMessage(caught))
@@ -2348,6 +2445,9 @@ export function useChatWorkspace({
     restarting,
     guidance,
     guidanceLoaded,
+    activeToolModal,
+    openToolModal,
+    closeToolModal,
     guidanceOpen,
     setGuidanceOpen,
     guidanceError,
@@ -2371,7 +2471,6 @@ export function useChatWorkspace({
     setRenameValue,
     focusComposerNonce,
     headerAction,
-    sessionNotice,
     configBusyId,
     permissionModeBusy,
     auditOpen,
@@ -2380,6 +2479,7 @@ export function useChatWorkspace({
     auditEntries,
     auditError,
     timelineRef,
+    timelineContentRef,
     stickToBottomRef,
     headerActionRef,
     canUseProject,
@@ -2405,6 +2505,7 @@ export function useChatWorkspace({
     usageDisplay,
     activeQueue,
     handleTimelineScroll,
+    handleTimelineWheel,
     scrollTimelineToBottom,
     handleJumpToBottom,
     handleNewChat,

@@ -99,10 +99,19 @@
   min-width: 0;
   padding: 0;
   border: 0;
+  border-radius: 0;
   outline: none;
   background: transparent;
+  box-shadow: none;
   color: var(--text);
   font-size: var(--text-sm);
+}
+
+.code-explorer__filter-input:hover:not(:disabled),
+.code-explorer__filter-input:focus {
+  border: 0;
+  box-shadow: none;
+  outline: none;
 }
 
 .code-explorer__filter-input::placeholder {
@@ -944,6 +953,7 @@
 
 .workspace-search__field:focus-within {
   border-color: var(--accent-border-strong);
+  box-shadow: var(--accent-ring);
 }
 
 .workspace-search__field > svg {
@@ -955,10 +965,19 @@
   min-width: 0;
   padding: 0;
   border: 0;
+  border-radius: 0;
   outline: none;
   background: transparent;
+  box-shadow: none;
   color: var(--text);
   font-size: var(--text-sm);
+}
+
+.workspace-search__input:hover:not(:disabled),
+.workspace-search__input:focus {
+  border: 0;
+  box-shadow: none;
+  outline: none;
 }
 
 .workspace-search__input::placeholder {
@@ -1144,10 +1163,19 @@
   min-width: 0;
   padding: 0;
   border: 0;
+  border-radius: 0;
   outline: none;
   background: transparent;
+  box-shadow: none;
   color: var(--text);
   font-size: var(--text-base);
+}
+
+.quick-open__input:hover:not(:disabled),
+.quick-open__input:focus {
+  border: 0;
+  box-shadow: none;
+  outline: none;
 }
 
 .quick-open__input::placeholder {

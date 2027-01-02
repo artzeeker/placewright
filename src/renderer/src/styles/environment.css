@@ -353,3 +353,61 @@
   font-size: 12px;
   line-height: 1.45;
 }
+
+/* ---------- MCP Quick Dialog ---------- */
+
+.env-tool--disabled {
+  border-color: var(--border);
+  opacity: 0.72;
+}
+
+.mcp-dialog__row-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.mcp-dialog__toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--text-xs);
+  color: var(--text-soft);
+  cursor: pointer;
+}
+
+.mcp-dialog__probe {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+  color: var(--success-text);
+  font-size: var(--text-xs);
+}
+
+.mcp-dialog__probe--error {
+  color: var(--danger-text);
+}
+
+.mcp-dialog__tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.mcp-dialog__tool-chip {
+  padding: 1px 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  background: var(--surface-recessed);
+  color: var(--text-soft);
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+}
+
+.mcp-dialog__more {
+  color: var(--muted);
+  font-size: var(--text-2xs);
+}

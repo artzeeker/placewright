@@ -98,6 +98,7 @@
 .settings-view select,
 .settings-view input[type='text'],
 .settings-view input[type='password'],
+.settings-view input[type='email'],
 .settings-view input[type='number'],
 .settings-view input[type='url'],
 .override-form input[type='text'],
@@ -123,6 +124,7 @@
 .settings-view select:hover:not(:disabled),
 .settings-view input[type='text']:hover:not(:disabled),
 .settings-view input[type='password']:hover:not(:disabled),
+.settings-view input[type='email']:hover:not(:disabled),
 .settings-view input[type='number']:hover:not(:disabled),
 .settings-view input[type='url']:hover:not(:disabled) {
   border-color: var(--border-strong);
@@ -131,6 +133,7 @@
 .settings-view select:focus,
 .settings-view input[type='text']:focus,
 .settings-view input[type='password']:focus,
+.settings-view input[type='email']:focus,
 .settings-view input[type='number']:focus,
 .settings-view input[type='url']:focus {
   border-color: var(--accent-border-strong);
@@ -394,7 +397,8 @@
 
 .u-input-grow {
   flex: 1 1 220px;
-  min-width: 180px;
+  min-width: 0;
+  width: 100%;
 }
 
 .u-code-wide {
@@ -488,7 +492,7 @@
   border-radius: 0;
   background: transparent;
   box-shadow: none;
-  color: var(--text);
+  color: var(--text-soft);
   outline: none;
 }
 
@@ -497,6 +501,7 @@
   border: 0;
   box-shadow: none;
   background: transparent;
+  color: var(--text);
 }
 
 .agent-picker-model {
@@ -705,4 +710,165 @@
 
 .status-dot--accent {
   background: var(--accent);
+}
+
+/* ---------- Floating Toast Notifications ---------- */
+
+.toast-host {
+  position: fixed;
+  top: calc(var(--topbar-height) + 10px);
+  right: 14px;
+  z-index: var(--z-toast);
+  width: min(360px, calc(100vw - 28px));
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.toast {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 10px 12px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background: var(--surface-overlay-strong);
+  backdrop-filter: blur(var(--blur-glass));
+  box-shadow: var(--shadow-popover);
+  color: var(--text);
+  pointer-events: auto;
+  overflow: hidden;
+  animation: toastIn 180ms var(--ease-standard) both;
+}
+
+.toast--info {
+  border-color: var(--info-border);
+}
+
+.toast--info .toast__icon {
+  background: var(--info-soft);
+  color: var(--info-text);
+}
+
+.toast--info .toast__progress {
+  background: var(--info);
+}
+
+.toast--success {
+  border-color: var(--success-border);
+}
+
+.toast--success .toast__icon {
+  background: var(--success-soft);
+  color: var(--success-text);
+}
+
+.toast--success .toast__progress {
+  background: var(--success);
+}
+
+.toast--warning {
+  border-color: var(--warning-border);
+}
+
+.toast--warning .toast__icon {
+  background: var(--warning-soft);
+  color: var(--warning-text);
+}
+
+.toast--warning .toast__progress {
+  background: var(--warning);
+}
+
+.toast--danger {
+  border-color: var(--danger-border-strong);
+}
+
+.toast--danger .toast__icon {
+  background: var(--danger-soft);
+  color: var(--danger-text);
+}
+
+.toast--danger .toast__progress {
+  background: var(--danger);
+}
+
+.toast__icon {
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: var(--radius-2xs);
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+.toast__message {
+  margin: 0;
+  flex: 1;
+  min-width: 0;
+  font-size: var(--text-sm);
+  line-height: 1.45;
+  color: var(--text);
+  word-break: break-word;
+  max-height: 96px;
+  overflow-y: auto;
+}
+
+.toast__close {
+  width: 22px;
+  height: 22px;
+  color: var(--muted);
+  flex-shrink: 0;
+}
+
+.toast__close:hover {
+  color: var(--text);
+}
+
+.toast__progress {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  transform-origin: left center;
+  opacity: 0.85;
+  animation-name: toastProgress;
+  animation-timing-function: linear;
+  animation-fill-mode: forwards;
+}
+
+.toast.is-paused .toast__progress,
+.toast:hover .toast__progress,
+.toast:focus-within .toast__progress {
+  animation-play-state: paused;
+}
+
+@keyframes toastIn {
+  from {
+    opacity: 0;
+    transform: translateY(-8px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes toastProgress {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .toast {
+    animation: none;
+  }
 }

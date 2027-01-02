@@ -34,6 +34,183 @@ button {
   color: inherit;
 }
 
+button svg {
+  display: block;
+  flex-shrink: 0;
+}
+
+/* ---------- Zero-specificity themed form defaults ---------- */
+
+:where(
+  input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='color']):not([type='file']):not([type='hidden']),
+  textarea,
+  select
+) {
+  height: var(--control-height-md);
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xs);
+  background-color: var(--surface-recessed);
+  color: var(--text);
+  font-size: var(--text-sm);
+  outline: none;
+  transition:
+    border-color var(--duration-fast) var(--ease-standard),
+    box-shadow var(--duration-fast) var(--ease-standard),
+    background-color var(--duration-fast) var(--ease-standard);
+}
+
+:where(textarea) {
+  height: auto;
+  padding: 8px 10px;
+  line-height: 1.5;
+}
+
+:where(
+  input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='color']):not([type='file']):not([type='hidden']):hover:not(:disabled),
+  textarea:hover:not(:disabled),
+  select:hover:not(:disabled)
+) {
+  border-color: var(--border-strong);
+}
+
+:where(
+  input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='color']):not([type='file']):not([type='hidden']):focus,
+  textarea:focus,
+  select:focus
+) {
+  border-color: var(--accent-border-strong);
+  box-shadow: var(--accent-ring);
+  outline: none;
+}
+
+:where(
+  input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='color']):not([type='file']):not([type='hidden']):disabled,
+  textarea:disabled,
+  select:disabled
+) {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+:where(input[type='checkbox'], input[type='radio']) {
+  accent-color: var(--accent);
+}
+
+/* ---------- Unified themed select dropdown popups ---------- */
+
+select option {
+  background-color: var(--panel);
+  color: var(--text);
+}
+
+select optgroup {
+  background-color: var(--panel);
+  color: var(--muted);
+}
+
+@supports (appearance: base-select) {
+  select,
+  select::picker(select) {
+    appearance: base-select;
+  }
+
+  select {
+    display: inline-flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    line-height: 1.25;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  select::picker-icon {
+    content: '';
+    width: 5px;
+    height: 5px;
+    margin-left: auto;
+    flex-shrink: 0;
+    border-right: 1.5px solid var(--muted);
+    border-bottom: 1.5px solid var(--muted);
+    transform: translateY(-1px) rotate(45deg);
+    transition:
+      transform var(--duration-fast) var(--ease-standard),
+      border-color var(--duration-fast) var(--ease-standard);
+  }
+
+  select:hover:not(:disabled)::picker-icon {
+    border-color: var(--text-soft);
+  }
+
+  select:open::picker-icon {
+    transform: translateY(1.5px) rotate(225deg);
+    border-color: var(--accent-strong);
+  }
+
+  select::picker(select) {
+    margin-block: 4px;
+    padding: 4px;
+    min-width: anchor-size(width);
+    max-width: min(320px, 85vw);
+    max-height: 300px;
+    overflow-y: auto;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-sm);
+    background-color: var(--panel);
+    color: var(--text);
+    box-shadow: var(--shadow-popover);
+  }
+
+  select optgroup {
+    padding: 6px 8px 3px;
+    background-color: transparent;
+    color: var(--muted);
+    font-size: var(--text-2xs);
+    font-weight: 700;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+  }
+
+  select option {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 28px;
+    padding: 5px 9px;
+    border-radius: var(--radius-2xs);
+    background-color: transparent;
+    color: var(--text-soft);
+    font-size: var(--text-xs);
+    font-weight: 500;
+    line-height: 1.35;
+    cursor: pointer;
+    transition:
+      background-color var(--duration-fast) var(--ease-standard),
+      color var(--duration-fast) var(--ease-standard);
+  }
+
+  select option:hover,
+  select option:focus {
+    background-color: var(--surface-elevated);
+    color: var(--text);
+  }
+
+  select option:checked {
+    background-color: var(--accent-soft);
+    color: var(--accent-strong);
+    font-weight: 600;
+  }
+
+  select option::checkmark {
+    order: 1;
+    margin-left: auto;
+    color: var(--accent-strong);
+    font-size: var(--text-xs);
+  }
+}
+
 input::placeholder,
 textarea::placeholder {
   color: var(--muted);
@@ -498,12 +675,15 @@ textarea::placeholder {
 .global-error__close {
   display: grid;
   place-items: center;
+  flex-shrink: 0;
   width: 26px;
   height: 26px;
+  padding: 0;
   border: 0;
   border-radius: var(--radius-pill);
   background: transparent;
   color: inherit;
+  line-height: 0;
   cursor: pointer;
 }
 
@@ -694,12 +874,15 @@ textarea::placeholder {
 .icon-btn {
   display: inline-grid;
   place-items: center;
+  flex-shrink: 0;
   width: 30px;
   height: 30px;
+  padding: 0;
   border: 1px solid transparent;
   border-radius: var(--radius-pill);
   background: transparent;
   color: var(--muted);
+  line-height: 0;
   cursor: pointer;
   transition:
     background 120ms ease,
@@ -2472,7 +2655,7 @@ textarea::placeholder {
     box-shadow 0.15s ease;
 }
 
-.chat-composer__box:focus-within {
+.chat-composer__box:has(textarea:focus) {
   outline: 2px solid transparent;
   outline-offset: 2px;
   border-color: var(--accent-border-strong);
@@ -2486,7 +2669,9 @@ textarea::placeholder {
   max-height: 180px;
   padding: 6px 6px;
   border: 0;
+  border-radius: 0;
   background: transparent;
+  box-shadow: none;
   color: var(--text);
   font: inherit;
   font-size: var(--text-base);
@@ -2494,6 +2679,13 @@ textarea::placeholder {
   resize: none;
   outline: none;
   field-sizing: content;
+}
+
+.chat-composer textarea:hover:not(:disabled),
+.chat-composer textarea:focus {
+  border: 0;
+  box-shadow: none;
+  outline: none;
 }
 
 .chat-composer textarea::placeholder {

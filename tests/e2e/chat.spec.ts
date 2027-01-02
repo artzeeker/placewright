@@ -223,6 +223,7 @@ test('rejects permission and cancels an in-flight turn from the chat composer', 
     await expect(timeline.locator('strong', { hasText: 'Bold' })).toBeVisible()
     await expect(timeline.locator('code', { hasText: 'inline' })).toBeVisible()
     await expect(timeline.locator('pre code').first()).toContainText('print("hi")')
+    await expect(page.getByTestId('chat-scroll-bottom')).toHaveCount(0)
     await expect(textarea).toBeEnabled()
 
     // Ephemeral draft New chat: does not create a sidebar row until first send,
@@ -231,6 +232,12 @@ test('rejects permission and cancels an in-flight turn from the chat composer', 
     const initialCount = await sessionsList.locator('.chat-session-wrap').count()
     await page.getByRole('button', { name: 'New chat' }).first().click()
     await expect(textarea).toBeEnabled()
+    await textarea.focus()
+    const focusStyle = await textarea.evaluate((el) => {
+      const style = window.getComputedStyle(el)
+      return { boxShadow: style.boxShadow, borderTopWidth: style.borderTopWidth }
+    })
+    expect(focusStyle).toEqual({ boxShadow: 'none', borderTopWidth: '0px' })
     await expect(page.getByText('What are we building?')).toBeVisible()
     await expect(sessionsList.locator('.chat-session-wrap')).toHaveCount(initialCount)
 
@@ -407,10 +414,36 @@ test('opens AGENTS.md in the Code view from Chat guidance', async () => {
     await addProject(app, page, fixture)
     await openChatView(page)
 
+    // Verify icon buttons have zero UA padding and select controls use the dark theme.
+    const kitsBtnPadding = await page
+      .getByTestId('open-kits-btn')
+      .evaluate((el) => window.getComputedStyle(el).padding)
+    expect(kitsBtnPadding).toBe('0px')
+    const agentSelectBg = await page
+      .getByRole('combobox', { name: 'Agent for new chats' })
+      .evaluate((el) => window.getComputedStyle(el).backgroundColor)
+    expect(agentSelectBg).not.toBe('rgb(255, 255, 255)')
+
+    // Guidance, Playbook, and Audit live in one mutually-exclusive tabbed modal.
     await page.getByRole('button', { name: 'Guidance', exact: true }).click()
-    const guidance = page.getByLabel('Project guidance')
+    const toolsDialog = page.getByTestId('chat-tools-dialog')
+    await expect(toolsDialog).toBeVisible()
+    await expect(toolsDialog.getByLabel('Project guidance')).toContainText('Use Luau.')
+    await toolsDialog.getByTestId('chat-tools-tab-playbook').click()
+    await expect(toolsDialog.getByTestId('chat-playbook-panel')).toBeVisible()
+    await expect(toolsDialog.getByLabel('Project guidance')).toHaveCount(0)
+    await toolsDialog.getByTestId('chat-tools-tab-audit').click()
+    await expect(toolsDialog.getByTestId('permission-audit-panel')).toBeVisible()
+    await expect(toolsDialog.getByTestId('chat-playbook-panel')).toHaveCount(0)
+    await page.keyboard.press('Escape')
+    await expect(toolsDialog).toHaveCount(0)
+
+    await page.getByRole('button', { name: 'Guidance', exact: true }).click()
+    await expect(toolsDialog).toBeVisible()
+    const guidance = toolsDialog.getByLabel('Project guidance')
     await expect(guidance).toContainText('Use Luau.')
     await guidance.getByRole('button', { name: 'Edit in Code', exact: true }).click()
+    await expect(toolsDialog).toHaveCount(0)
 
     await expect(page.getByTestId('workspace-view')).toBeVisible()
     await expect(page.locator('.editor-filebar')).toContainText('AGENTS.md')

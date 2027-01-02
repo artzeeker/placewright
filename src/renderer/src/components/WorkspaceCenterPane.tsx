@@ -72,6 +72,7 @@ interface WorkspaceCenterPaneProps {
   onSetChatFeatureAgent?: (config: FeatureAgentConfig) => void
   onGoStarter: () => void
   onGoSettings: () => void
+  onOpenMcp?: () => void
   onOpenCodeFile: (relativePath: string) => void
   onAuditPaths?: (paths: string[]) => void
 }
@@ -100,6 +101,7 @@ export function WorkspaceCenterPane({
   onSetChatFeatureAgent,
   onGoStarter,
   onGoSettings,
+  onOpenMcp,
   onOpenCodeFile,
   onAuditPaths
 }: WorkspaceCenterPaneProps): React.JSX.Element {
@@ -117,7 +119,11 @@ export function WorkspaceCenterPane({
 
   return (
     <section className="workspace-center" aria-label="Chat, editor, and diff">
-      <div className="workspace-center__head">
+      <div
+        className={`workspace-center__head ${
+          centerMode === 'editor' && activeTab?.loadedFile ? 'workspace-center__head--editor' : ''
+        }`}
+      >
         <div className="workspace-center__left-controls">
           {leftCollapsed ? (
             <button
@@ -130,6 +136,9 @@ export function WorkspaceCenterPane({
               <Icon name="panelLeft" size={14} />
             </button>
           ) : null}
+        </div>
+
+        <div className="workspace-center__center-controls">
           <div className="code-tabs workspace-center__tabs" role="tablist" aria-label="Center workspace">
             <button
               type="button"
@@ -299,6 +308,7 @@ export function WorkspaceCenterPane({
           onSetFeatureAgent={onSetChatFeatureAgent}
           onGoProjects={onGoStarter}
           onGoSettings={onGoSettings}
+          onOpenMcp={onOpenMcp}
           onOpenCodeFile={onOpenCodeFile}
         />
       </div>
@@ -419,53 +429,6 @@ export function WorkspaceCenterPane({
                 </button>
               </div>
             </div>
-          </div>
-        ) : null}
-
-        {code.saveError ? (
-          <div className="notice notice--danger editor-notice" role="alert">
-            <Icon name="alert" size={15} />
-            <span>{code.saveError}</span>
-          </div>
-        ) : null}
-
-        {code.toolNotice ? (
-          <div
-            className={`notice editor-notice code-inline-notice code-inline-notice--${code.toolNotice.tone}`}
-            role={code.toolNotice.tone === 'error' ? 'alert' : 'status'}
-            data-testid="code-tool-notice"
-          >
-            <Icon name={code.toolNotice.tone === 'info' ? 'info' : 'alert'} size={15} />
-            <span>{code.toolNotice.message}</span>
-            <button
-              type="button"
-              className="code-inline-notice__dismiss"
-              aria-label="Dismiss notice"
-              title="Dismiss"
-              onClick={() => code.setToolNotice(null)}
-            >
-              <Icon name="close" size={12} />
-            </button>
-          </div>
-        ) : null}
-
-        {code.lintResult && !code.lintResult.available && code.lintResult.message ? (
-          <div
-            className="notice editor-notice code-inline-notice code-inline-notice--info"
-            role="status"
-            data-testid="lint-unavailable"
-          >
-            <Icon name="info" size={15} />
-            <span>{code.lintResult.message}</span>
-            <button
-              type="button"
-              className="code-inline-notice__dismiss"
-              aria-label="Dismiss lint notice"
-              title="Dismiss"
-              onClick={() => code.setLintResult(null)}
-            >
-              <Icon name="close" size={12} />
-            </button>
           </div>
         ) : null}
 

@@ -7,7 +7,6 @@ import type {
 } from '@shared/contracts'
 import { isAgentId } from '@shared/contracts'
 import {
-  auditBadge,
   DRAFT_SESSION_KEY,
   PROMPT_STARTERS,
   type ChatWorkspaceController
@@ -17,6 +16,7 @@ import { formatRelativeTime } from '../lib/format'
 import { EffortSelect, ModelSelect } from './AgentModelPicker'
 import { ChatComposer } from './ChatComposer'
 import { ChatTimeline } from './ChatTimeline'
+import { ChatToolsDialog } from './ChatToolsDialog'
 import { Icon } from './Icon'
 import { InfoTip } from './InfoTip'
 import { StatusPill } from './StatusPill'
@@ -32,6 +32,7 @@ interface ChatViewProps {
   onSetFeatureAgent?: (config: FeatureAgentConfig) => void
   onGoProjects: () => void
   onGoSettings: () => void
+  onOpenMcp?: () => void
   onOpenCodeFile?: (relativePath: string) => void
 }
 
@@ -45,6 +46,7 @@ export function ChatView({
   onSetFeatureAgent,
   onGoProjects,
   onGoSettings,
+  onOpenMcp,
   onOpenCodeFile
 }: ChatViewProps): React.JSX.Element {
   // Keep newly streamed output visible when switching back from Editor or Diff.
@@ -116,7 +118,11 @@ export function ChatView({
               aria-label="Playbook"
               aria-expanded={chat.playbookOpen}
               title="Roblox engineering Playbook & Project Mapper"
-              onClick={() => chat.setPlaybookOpen((open) => !open)}
+              onClick={() =>
+                chat.activeToolModal === 'playbook'
+                  ? chat.closeToolModal()
+                  : chat.openToolModal('playbook')
+              }
             >
               <Icon name="sparkles" size={12} />
               <span>Playbook</span>
@@ -136,12 +142,16 @@ export function ChatView({
             <button
               type="button"
               className={`btn btn--ghost btn--small chat-guidance-toggle chat-quiet-chip ${
-                chat.guidance ? 'has-guidance' : ''
+                chat.guidanceOpen || chat.guidance ? 'has-guidance' : ''
               }`}
               aria-label="Guidance"
               aria-expanded={chat.guidanceOpen}
               title={chat.guidance ? 'View AGENTS.md' : 'No AGENTS.md'}
-              onClick={() => chat.setGuidanceOpen((open) => !open)}
+              onClick={() =>
+                chat.activeToolModal === 'guidance'
+                  ? chat.closeToolModal()
+                  : chat.openToolModal('guidance')
+              }
             >
               <Icon name="file" size={12} />
               <span>Guidance</span>
@@ -160,7 +170,7 @@ export function ChatView({
             data-testid="chat-mcp-indicator"
             aria-label={`MCP servers: ${chat.mcpBadgeText}`}
             title={chat.mcpTitle}
-            onClick={onGoSettings}
+            onClick={onOpenMcp ?? onGoSettings}
           >
             <Icon name="plug" size={12} />
             <span>MCP</span>
@@ -193,271 +203,6 @@ export function ChatView({
           ) : null}
         </div>
       </header>
-
-      {chat.guidanceOpen && activeProject && activeProject.exists ? (
-        <section className="chat-guidance-panel card" aria-label="Project guidance">
-          <div className="chat-guidance-panel__head">
-            <div className="chat-guidance-panel__titles">
-              <p className="eyebrow">Project guidance</p>
-              <h2>AGENTS.md</h2>
-            </div>
-            <div className="chat-guidance-panel__actions">
-              <button
-                type="button"
-                className="btn btn--secondary btn--small"
-                data-testid="map-existing-game-btn"
-                onClick={() => void chat.handleMapExistingGame()}
-                disabled={chat.mappingProject}
-              >
-                <Icon name="folder" size={14} />
-                {chat.mappingProject ? 'Mapping…' : 'Map existing game'}
-              </button>
-              <button
-                type="button"
-                className="btn btn--primary btn--small"
-                onClick={chat.handleInsertGuidance}
-                disabled={
-                  !chat.guidance || (!chat.detail && !chat.draftNewChat) || !chat.canUseProject
-                }
-              >
-                <Icon name="plus" size={14} />
-                Insert into message
-              </button>
-              <button
-                type="button"
-                className="btn btn--secondary btn--small"
-                onClick={() => onOpenCodeFile?.('AGENTS.md')}
-                disabled={!chat.guidance}
-                title={
-                  onOpenCodeFile
-                    ? 'Open AGENTS.md in the code editor'
-                    : 'Open the code editor to edit AGENTS.md'
-                }
-              >
-                <Icon name="code" size={14} />
-                Edit in Code
-              </button>
-              <button
-                type="button"
-                className="icon-btn"
-                aria-label="Close guidance"
-                title="Close guidance"
-                onClick={() => chat.setGuidanceOpen(false)}
-              >
-                <Icon name="close" size={15} />
-              </button>
-            </div>
-          </div>
-          {!chat.guidanceLoaded ? (
-            <p className="chat-guidance-panel__empty">Loading guidance…</p>
-          ) : chat.guidance ? (
-            <pre className="chat-guidance-panel__content">{chat.guidance}</pre>
-          ) : (
-            <p className="chat-guidance-panel__empty">
-              {chat.guidanceError ??
-                'No AGENTS.md found in this project. Add AGENTS.md to give the agent project-specific guidance.'}
-            </p>
-          )}
-        </section>
-      ) : null}
-
-      {chat.playbookOpen && activeProject && activeProject.exists ? (
-        <section
-          className="chat-guidance-panel card chat-playbook-panel"
-          aria-label="Roblox Playbook"
-          data-testid="chat-playbook-panel"
-        >
-          <div className="chat-guidance-panel__head">
-            <div className="chat-guidance-panel__titles">
-              <p className="eyebrow">Roblox Playbook</p>
-              <h2>Engineering &amp; Design Chapters</h2>
-            </div>
-            <div className="chat-guidance-panel__actions">
-              <label className="chat-playbook-automatch">
-                <input
-                  type="checkbox"
-                  checked={chat.playbookConfig?.autoMatch ?? true}
-                  onChange={(event) => void chat.handleToggleAutoMatch(event.target.checked)}
-                />
-                <span>Auto-match prompts</span>
-              </label>
-              <button
-                type="button"
-                className="btn btn--secondary btn--small"
-                onClick={() => void chat.handleMapExistingGame()}
-                disabled={chat.mappingProject}
-              >
-                <Icon name="folder" size={14} />
-                {chat.mappingProject ? 'Mapping…' : 'Map existing game'}
-              </button>
-              <button
-                type="button"
-                className="icon-btn"
-                aria-label="Close Playbook"
-                onClick={() => chat.setPlaybookOpen(false)}
-              >
-                <Icon name="close" size={15} />
-              </button>
-            </div>
-          </div>
-          {chat.playbookError ? (
-            <p className="chat-guidance-panel__empty chat-audit-panel__empty--error" role="alert">
-              {chat.playbookError}
-            </p>
-          ) : null}
-          <div className="chat-playbook-grid">
-            {chat.playbookChapters.map((chapter) => {
-              const checked = chat.playbookConfig?.enabledChapterIds.includes(chapter.id) ?? false
-              return (
-                <label
-                  key={chapter.id}
-                  className={`chat-playbook-card ${checked ? 'is-enabled' : ''}`}
-                >
-                  <input
-                    type="checkbox"
-                    checked={checked}
-                    onChange={() => void chat.handleTogglePlaybookChapter(chapter.id)}
-                  />
-                  <div className="chat-playbook-card__body">
-                    <div className="chat-playbook-card__title-row">
-                      <strong>{chapter.title}</strong>
-                      <span className="chat-playbook-card__meta">
-                        {chapter.category} · ~{chapter.tokenEstimate}t
-                      </span>
-                    </div>
-                    <p>{chapter.summary}</p>
-                  </div>
-                </label>
-              )
-            })}
-          </div>
-        </section>
-      ) : null}
-
-      {chat.projectMapPreview && activeProject && activeProject.exists ? (
-        <section
-          className="chat-guidance-panel card chat-map-preview"
-          aria-label="Project architecture map preview"
-          data-testid="project-map-preview"
-        >
-          <div className="chat-guidance-panel__head">
-            <div className="chat-guidance-panel__titles">
-              <p className="eyebrow">AGENTS.md preview</p>
-              <h2>
-                Architecture map ({chat.projectMapPreview.scriptCount} scripts,{' '}
-                {chat.projectMapPreview.moduleCount} modules
-                {chat.projectMapPreview.includedStudioSummary ? ', + Studio' : ''})
-              </h2>
-            </div>
-            <div className="chat-guidance-panel__actions">
-              <button
-                type="button"
-                className="btn btn--primary btn--small"
-                data-testid="apply-project-map-btn"
-                onClick={() => void chat.handleApplyProjectMap()}
-                disabled={chat.applyingMap}
-              >
-                <Icon name="check" size={14} />
-                {chat.applyingMap ? 'Applying…' : 'Apply to AGENTS.md'}
-              </button>
-              <button
-                type="button"
-                className="btn btn--ghost btn--small"
-                onClick={() => chat.setProjectMapPreview(null)}
-              >
-                Cancel
-              </button>
-            </div>
-          </div>
-          <pre className="chat-guidance-panel__content">{chat.projectMapPreview.markdown}</pre>
-        </section>
-      ) : null}
-
-      {chat.auditOpen && activeProject && activeProject.exists ? (
-        <section
-          className="chat-audit-panel card"
-          aria-label="Permission audit"
-          data-testid="permission-audit-panel"
-        >
-          <div className="chat-audit-panel__head">
-            <div className="chat-audit-panel__titles">
-              <p className="eyebrow">Permission audit</p>
-              <h2>Recent decisions</h2>
-              <p className="chat-audit-panel__sub">
-                {chat.auditEntries.length} recorded decision
-                {chat.auditEntries.length === 1 ? '' : 's'} for {chat.activeProjectLabel}
-              </p>
-            </div>
-            <div className="chat-audit-panel__actions">
-              <button
-                type="button"
-                className="btn btn--secondary btn--small"
-                onClick={() => void chat.loadPermissionAudit(chat.projectId)}
-                disabled={chat.auditLoading}
-                aria-busy={chat.auditLoading}
-              >
-                <Icon name="refresh" size={14} />
-                Refresh
-              </button>
-              <button
-                type="button"
-                className="btn btn--ghost btn--small"
-                onClick={() => chat.setAuditOpen(false)}
-              >
-                Close
-              </button>
-            </div>
-          </div>
-          {chat.auditLoading && chat.auditEntries.length === 0 ? (
-            <p className="chat-audit-panel__empty">Loading permission audit…</p>
-          ) : chat.auditError ? (
-            <p className="chat-audit-panel__empty chat-audit-panel__empty--error" role="alert">
-              {chat.auditError}
-            </p>
-          ) : chat.auditEntries.length === 0 ? (
-            <p className="chat-audit-panel__empty">
-              No permission decisions recorded yet. Approvals and rejections will appear here.
-            </p>
-          ) : (
-            <div className="chat-audit-panel__table-wrap">
-              <table className="chat-audit-table">
-                <thead>
-                  <tr>
-                    <th scope="col">Title</th>
-                    <th scope="col">Decision</th>
-                    <th scope="col">Option chosen</th>
-                    <th scope="col">When</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {chat.auditEntries.map((entry) => {
-                    const badge = auditBadge(entry)
-                    return (
-                      <tr key={entry.id}>
-                        <td className="chat-audit-table__title" title={entry.title}>
-                          {entry.title}
-                        </td>
-                        <td>
-                          <StatusPill tone={badge.tone}>{badge.label}</StatusPill>
-                        </td>
-                        <td className="chat-audit-table__option">
-                          {entry.selectedOptionName ?? '—'}
-                        </td>
-                        <td
-                          className="chat-audit-table__time"
-                          title={new Date(entry.createdAt).toLocaleString()}
-                        >
-                          {formatRelativeTime(entry.createdAt)}
-                        </td>
-                      </tr>
-                    )
-                  })}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </section>
-      ) : null}
 
       {activeProject && !activeProject.exists ? (
         <div className="chat-inline-warning" role="alert">
@@ -658,13 +403,6 @@ export function ChatView({
         </section>
       ) : (
         <section className="chat-panel chat-panel--center" aria-label="Conversation">
-          {chat.sessionNotice ? (
-            <div className="chat-quiet-notice" role="status">
-              <Icon name="check" size={14} />
-              <span>{chat.sessionNotice}</span>
-            </div>
-          ) : null}
-
           {chat.detail?.state === 'error' ? (
             <div
               className="chat-history-banner chat-history-banner--danger chat-history-banner--reconnect"
@@ -689,6 +427,7 @@ export function ChatView({
               className="chat-timeline"
               ref={chat.timelineRef}
               onScroll={chat.handleTimelineScroll}
+              onWheel={chat.handleTimelineWheel}
               data-testid="chat-timeline"
             >
               {chat.displayParts.length === 0 ? (
@@ -739,25 +478,27 @@ export function ChatView({
                   ) : null}
                 </div>
               ) : (
-                <ChatTimeline
-                  parts={chat.displayParts}
-                  agentName={chat.sessionAgentName}
-                  projectPath={activeProject?.path ?? null}
-                  sessionState={chat.detail?.state ?? (chat.sending ? 'starting' : 'ready')}
-                  sending={chat.sending}
-                  optimisticPhase={chat.optimisticTurn?.phase ?? null}
-                  liveStreamPartIds={chat.liveStreamPartIds}
-                  onStreamTick={chat.scrollTimelineToBottom}
-                  pendingPermissionId={chat.pendingPermissionId}
-                  onRespondPermission={chat.handleRespondPermission}
-                  changesLocked={chat.changesLocked}
-                  changeBusy={chat.changeAction !== null}
-                  changeErrors={chat.changeErrors}
-                  onChangeAction={chat.handleChangeAction}
-                  onEditMessage={chat.handleEditMessage}
-                  onRetryMessage={chat.handleRetryMessage}
-                  projectId={activeProject?.id ?? null}
-                />
+                <div className="chat-timeline__inner" ref={chat.timelineContentRef}>
+                  <ChatTimeline
+                    parts={chat.displayParts}
+                    agentName={chat.sessionAgentName}
+                    projectPath={activeProject?.path ?? null}
+                    sessionState={chat.detail?.state ?? (chat.sending ? 'starting' : 'ready')}
+                    sending={chat.sending}
+                    optimisticPhase={chat.optimisticTurn?.phase ?? null}
+                    liveStreamPartIds={chat.liveStreamPartIds}
+                    onStreamTick={chat.scrollTimelineToBottom}
+                    pendingPermissionId={chat.pendingPermissionId}
+                    onRespondPermission={chat.handleRespondPermission}
+                    changesLocked={chat.changesLocked}
+                    changeBusy={chat.changeAction !== null}
+                    changeErrors={chat.changeErrors}
+                    onChangeAction={chat.handleChangeAction}
+                    onEditMessage={chat.handleEditMessage}
+                    onRetryMessage={chat.handleRetryMessage}
+                    projectId={activeProject?.id ?? null}
+                  />
+                </div>
               )}
             </div>
             {chat.isAwayFromBottom && chat.displayParts.length > 0 ? (
@@ -812,6 +553,13 @@ export function ChatView({
           />
         </section>
       )}
+      {chat.activeToolModal !== null && activeProject && activeProject.exists ? (
+        <ChatToolsDialog
+          chat={chat}
+          activeProject={activeProject}
+          onOpenCodeFile={onOpenCodeFile}
+        />
+      ) : null}
     </div>
   )
 }

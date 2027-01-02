@@ -20,6 +20,7 @@ import {
   isFeatureEnabled,
   useProjectEnvironment
 } from '../lib/environment'
+import { pushToast } from '../lib/toast'
 import '../styles/views-quiet-studio.css'
 
 interface StudioViewProps {
@@ -136,8 +137,6 @@ export function StudioView({
   )
   const [loading, setLoading] = useState(false)
   const [statusError, setStatusError] = useState<string | null>(null)
-  const [actionError, setActionError] = useState<string | null>(null)
-  const [notice, setNotice] = useState<string | null>(null)
   const [busyAction, setBusyAction] = useState<string | null>(null)
   const [thumbTesterOpen, setThumbTesterOpen] = useState(false)
   const [promoOpen, setPromoOpen] = useState(false)
@@ -180,24 +179,22 @@ export function StudioView({
 
   async function handleOpenPlaceInStudio(): Promise<void> {
     if (!projectId || sceneBusy || !rojoEnabled) return
-    setActionError(null)
-    setNotice(null)
     setSceneBusy('open')
     try {
       const res = await window.roblue.scene.openInStudio(projectId)
       if (!res.ok) {
-        setActionError(res.error)
+        pushToast({ message: res.error, tone: 'danger' })
         return
       }
       setSceneStatus(res.value.status)
-      setNotice(res.value.message)
+      pushToast({ message: res.value.message, tone: 'success' })
       const studioRes = await window.roblue.studio.status(projectId, true)
       if (studioRes.ok) {
         setStatus(studioRes.value)
         patchStudioCache(projectId, { status: studioRes.value })
       }
     } catch (caught) {
-      setActionError(errorMessage(caught))
+      pushToast({ message: errorMessage(caught), tone: 'danger' })
     } finally {
       if (mountedRef.current) setSceneBusy(null)
     }
@@ -205,21 +202,20 @@ export function StudioView({
 
   async function handleCreatePlaceFile(): Promise<void> {
     if (!projectId || sceneBusy) return
-    setActionError(null)
-    setNotice(null)
     setSceneBusy('create')
     try {
       const res = await window.roblue.scene.createPlace(projectId)
       if (!res.ok) {
-        setActionError(res.error)
+        pushToast({ message: res.error, tone: 'danger' })
         return
       }
       setSceneStatus(res.value)
-      setNotice(
-        `Created official Roblox Studio Baseplate at ${res.value.placeFileRelativePath ?? 'place/'}.`
-      )
+      pushToast({
+        message: `Created official Roblox Studio Baseplate at ${res.value.placeFileRelativePath ?? 'place/'}.`,
+        tone: 'success'
+      })
     } catch (caught) {
-      setActionError(errorMessage(caught))
+      pushToast({ message: errorMessage(caught), tone: 'danger' })
     } finally {
       if (mountedRef.current) setSceneBusy(null)
     }
@@ -227,6 +223,8 @@ export function StudioView({
 
   const projectIdRef = useRef(projectId)
   projectIdRef.current = projectId
+  const statusRef = useRef<StudioCockpitStatus | null>(status)
+  statusRef.current = status
   const mountedRef = useRef(true)
   const busyActionRef = useRef<string | null>(null)
   busyActionRef.current = busyAction
@@ -427,7 +425,11 @@ export function StudioView({
       if (!mountedRef.current || projectIdRef.current !== id) return
       if (requestSeq !== statusRequestSeqRef.current) return
       if (!result.ok) {
-        setStatusError(result.error)
+        if (statusRef.current) {
+          pushToast({ message: result.error, tone: 'danger' })
+        } else {
+          setStatusError(result.error)
+        }
         return
       }
       setStatusError(null)
@@ -438,7 +440,12 @@ export function StudioView({
         projectIdRef.current === id &&
         requestSeq === statusRequestSeqRef.current
       ) {
-        setStatusError(errorMessage(caught))
+        const message = errorMessage(caught)
+        if (statusRef.current) {
+          pushToast({ message, tone: 'danger' })
+        } else {
+          setStatusError(message)
+        }
       }
     } finally {
       if (requestSeq === statusRequestSeqRef.current) {
@@ -466,8 +473,6 @@ export function StudioView({
     const aux = projectId ? studioConsoleAux.get(projectId) : undefined
     setLoading(false)
     setStatusError(null)
-    setActionError(null)
-    setNotice(null)
     setBusyAction(null)
     busyActionRef.current = null
     actionTokenRef.current += 1
@@ -607,8 +612,6 @@ export function StudioView({
     actionTokenRef.current = actionToken
     busyActionRef.current = key
     setBusyAction(key)
-    setActionError(null)
-    setNotice(null)
     const isCurrent = (): boolean =>
       mountedRef.current &&
       projectIdRef.current === targetProjectId &&
@@ -619,13 +622,13 @@ export function StudioView({
         return null
       }
       if (!result.ok) {
-        setActionError(result.error)
+        pushToast({ message: result.error, tone: 'danger' })
         return null
       }
       return result.value
     } catch (caught) {
       if (isCurrent()) {
-        setActionError(errorMessage(caught))
+        pushToast({ message: errorMessage(caught), tone: 'danger' })
       }
       return null
     } finally {
@@ -639,7 +642,6 @@ export function StudioView({
   }
 
   function handleRefresh(): void {
-    setActionError(null)
     setStatusError(null)
     void fetchStatus('refresh')
   }
@@ -653,7 +655,7 @@ export function StudioView({
     if (!mountedRef.current || projectIdRef.current !== targetProjectId) return
     if (value) {
       applyStatus(value)
-      setNotice('Rojo server started.')
+      pushToast({ message: 'Rojo server started.', tone: 'success' })
     } else {
       void fetchStatus('poll')
     }
@@ -668,7 +670,7 @@ export function StudioView({
     if (!mountedRef.current || projectIdRef.current !== targetProjectId) return
     if (value) {
       applyStatus(value)
-      setNotice('Rojo server stopped.')
+      pushToast({ message: 'Rojo server stopped.', tone: 'success' })
     }
   }
 
@@ -851,49 +853,6 @@ export function StudioView({
         </section>
       ) : (
         <>
-          {statusError ? (
-            <div className="notice notice--danger git-banner" role="alert">
-              <Icon name="alert" size={15} />
-              <span>{statusError}</span>
-              <button
-                type="button"
-                className="global-error__close"
-                aria-label="Dismiss Studio status error"
-                onClick={() => setStatusError(null)}
-              >
-                <Icon name="close" size={14} />
-              </button>
-            </div>
-          ) : null}
-          {actionError ? (
-            <div className="notice notice--danger git-banner" role="alert">
-              <Icon name="alert" size={15} />
-              <span>{actionError}</span>
-              <button
-                type="button"
-                className="global-error__close"
-                aria-label="Dismiss Studio action error"
-                onClick={() => setActionError(null)}
-              >
-                <Icon name="close" size={14} />
-              </button>
-            </div>
-          ) : null}
-          {notice ? (
-            <div className="notice notice--info git-banner" role="status">
-              <Icon name="check" size={15} />
-              <span>{notice}</span>
-              <button
-                type="button"
-                className="global-error__close"
-                aria-label="Dismiss Studio notice"
-                onClick={() => setNotice(null)}
-              >
-                <Icon name="close" size={14} />
-              </button>
-            </div>
-          ) : null}
-
           <div className="studio-grid">
             <section
               className="card studio-card u-col-span-full"

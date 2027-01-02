@@ -293,7 +293,7 @@ export function GitHubPanel({
           </div>
         ) : (
           <div className="u-stack-md u-mt-sm">
-            <div className="u-row-wrap">
+            <div className="github-auth-group">
               <input
                 type="text"
                 value={oauthClientId}
@@ -302,7 +302,7 @@ export function GitHubPanel({
                 aria-label="GitHub OAuth Client ID"
                 spellCheck={false}
                 autoComplete="off"
-                className="u-input-grow"
+                className="ro-field"
                 disabled={authBusy}
               />
               <button
@@ -365,7 +365,7 @@ export function GitHubPanel({
               </div>
             ) : null}
 
-            <div className="u-row-wrap">
+            <div className="github-auth-group">
               <input
                 type="password"
                 value={patInput}
@@ -374,7 +374,7 @@ export function GitHubPanel({
                 aria-label="GitHub Personal Access Token"
                 spellCheck={false}
                 autoComplete="new-password"
-                className="u-input-grow"
+                className="ro-field"
                 disabled={authBusy}
               />
               <button

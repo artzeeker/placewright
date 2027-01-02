@@ -84,6 +84,7 @@ interface SettingsViewProps {
   onRefreshMcp?: (refresh?: boolean) => Promise<void>
   onOpenSetupWizard?: () => void
   onAgentsChanged?: () => Promise<void>
+  onTabChange?: (tab: SettingsTab) => void
 }
 
 function updatePhaseMeta(phase: AppUpdateStatus['phase'] | undefined): {
@@ -142,7 +143,8 @@ export function SettingsView({
   mcpServers = [],
   onRefreshMcp,
   onOpenSetupWizard,
-  onAgentsChanged
+  onAgentsChanged,
+  onTabChange
 }: SettingsViewProps): React.JSX.Element {
   const [tab, setTab] = useState<SettingsTab>(initialTab)
   useEffect(() => {
@@ -503,7 +505,10 @@ export function SettingsView({
             aria-selected={tab === item.id}
             data-testid={`settings-tab-${item.id}`}
             className={`settings-tab ${tab === item.id ? 'is-active' : ''}`}
-            onClick={() => setTab(item.id)}
+            onClick={() => {
+              setTab(item.id)
+              onTabChange?.(item.id)
+            }}
           >
             {item.label}
           </button>

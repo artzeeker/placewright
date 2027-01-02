@@ -31,6 +31,7 @@ import { useConfirmDialog } from './components/ConfirmDialog'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import { ProjectsView } from './components/ProjectsView'
 import { MarketExplorerModal } from './components/MarketExplorerModal'
+import { McpDialog } from './components/McpDialog'
 import { PhoneCompanionModal } from './components/PhoneCompanionModal'
 import { PromoStudioModal } from './components/PromoStudioModal'
 import { ScaffoldWizard } from './components/ScaffoldWizard'
@@ -39,11 +40,13 @@ import { SetupPipeline } from './components/SetupPipeline'
 import { StatusBar } from './components/StatusBar'
 import { StudioDialog } from './components/StudioDialog'
 import { ThumbnailTesterModal } from './components/ThumbnailTesterModal'
+import { ToastHost } from './components/ToastHost'
 import { TopTabBar, type AppView, type SettingsTab } from './components/TopTabBar'
 import { useStudioChromeState } from './hooks/useStudioChromeState'
 import { getStudioCache, patchStudioCache } from './lib/studioCache'
 import { refreshEnvironment } from './lib/environment'
 import { applyDocumentTheme } from './lib/theme'
+import { pushToast } from './lib/toast'
 
 // WorkspaceView pulls in Monaco (~7 MB), so load it lazily.
 const WorkspaceView = lazy(() =>
@@ -95,10 +98,16 @@ export default function App() {
   const [activeProjectId, setActiveProjectId] = useState('')
   const [overrideInput, setOverrideInput] = useState('')
   const [busyAction, setBusyAction] = useState<string | null>(null)
-  const [error, setError] = useState<string | null>(null)
+  const setError = useCallback((next: string | null | ((current: string | null) => string | null)) => {
+    const message = typeof next === 'function' ? next(null) : next
+    if (message) {
+      pushToast({ message, tone: 'danger' })
+    }
+  }, [])
   const [loading, setLoading] = useState(true)
   const [scaffoldOpen, setScaffoldOpen] = useState(false)
   const [environmentOpen, setEnvironmentOpen] = useState(false)
+  const [mcpOpen, setMcpOpen] = useState(false)
   const [studioOpen, setStudioOpen] = useState(false)
   const [thumbTesterOpen, setThumbTesterOpen] = useState(false)
   const [promoStudioOpen, setPromoStudioOpen] = useState(false)
@@ -217,7 +226,7 @@ export default function App() {
     return () => {
       cancelled = true
     }
-  }, [])
+  }, [setError])
 
   useEffect(() => {
     let cancelled = false
@@ -267,7 +276,7 @@ export default function App() {
         autoInstallAfterDownloadRef.current = false
       }
     })
-  }, [])
+  }, [setError])
 
   useEffect(() => {
     void window.roblue.app.setUnsavedChanges(codeDirty).catch(() => undefined)
@@ -377,6 +386,11 @@ export default function App() {
     },
     [confirmLeaveDirtyCode, view]
   )
+
+  const handleOpenMcpSettings = useCallback(() => {
+    setMcpOpen(false)
+    void handleOpenSettings('integrations')
+  }, [handleOpenSettings])
 
   const handleBackFromSettings = useCallback((): void => {
     if (returnView !== 'starter' && !activeProjectIdRef.current) {
@@ -1122,7 +1136,7 @@ export default function App() {
     void loadProjects().catch((caught) => {
       setError(toMessage(caught))
     })
-  }, [loadProjects])
+  }, [loadProjects, setError])
 
   const handleCodeRequestHandled = useCallback(() => {
     setRequestedCodeFile(null)
@@ -1165,7 +1179,7 @@ export default function App() {
       setReturnView('starter')
       setView('starter')
     },
-    [loadProjects, refreshMcpServers]
+    [loadProjects, refreshMcpServers, setError]
   )
 
   const refreshActiveEnvironment = useCallback((): void => {
@@ -1262,21 +1276,6 @@ export default function App() {
               : ''
         }`}
       >
-        {error ? (
-          <div className="global-error" role="alert">
-            <Icon name="alert" size={17} />
-            <span>{error}</span>
-            <button
-              type="button"
-              className="global-error__close"
-              aria-label="Dismiss error"
-              onClick={() => setError(null)}
-            >
-              <Icon name="close" size={15} />
-            </button>
-          </div>
-        ) : null}
-
         {showUpdateBanner && updateStatus ? (
           <div
             className={`update-banner update-banner--${updateStatus.phase}`}
@@ -1422,6 +1421,7 @@ export default function App() {
                 onSetGitFeatureAgent={(cfg) => void handleSetFeatureAgent('git', cfg)}
                 onGoStarter={() => void handleNavigate('starter')}
                 onGoSettings={() => void handleOpenSettings('agents')}
+                onOpenMcp={() => setMcpOpen(true)}
                 onDirtyChange={setCodeDirty}
                 onAutoStartConsumed={handleAutoStartConsumed}
                 onInitialChatDraftConsumed={handleRequestedChatDraftConsumed}
@@ -1494,6 +1494,7 @@ export default function App() {
               mcpServers={mcpServers}
               onRefreshMcp={refreshMcpServers}
               onOpenSetupWizard={handleOpenSetupWizard}
+              onTabChange={setSettingsTab}
               onAgentsChanged={async () => {
                 const [settingsRes, agentsRes] = await Promise.all([
                   window.roblue.settings.get(),
@@ -1526,7 +1527,9 @@ export default function App() {
         updateStatus={updateStatus}
         studioChrome={studioChrome}
         studioOpen={studioOpen}
+        mcpOpen={mcpOpen}
         onOpenStudio={() => setStudioOpen((open) => !open)}
+        onOpenMcp={() => setMcpOpen((open) => !open)}
         onOpenSettings={(tab) => void handleOpenSettings(tab)}
         onOpenEnvironment={() => setEnvironmentOpen(true)}
         onOpenGit={() => {
@@ -1562,6 +1565,7 @@ export default function App() {
           onOpenPromoStudio={() => setPromoStudioOpen(true)}
           onOpenMarket={() => setMarketOpen(true)}
           onOpenCompanion={() => setCompanionOpen(true)}
+          onOpenMcp={() => setMcpOpen(true)}
         />
       ) : null}
 
@@ -1569,7 +1573,7 @@ export default function App() {
         <ErrorBoundary scope="studio">
           <StudioDialog
             project={activeProject}
-            suppressEscape={thumbTesterOpen || promoStudioOpen || paletteOpen}
+            suppressEscape={thumbTesterOpen || promoStudioOpen || paletteOpen || mcpOpen}
             onClose={() => setStudioOpen(false)}
             onGoProjects={() => {
               setStudioOpen(false)
@@ -1613,6 +1617,15 @@ export default function App() {
         />
       ) : null}
 
+      {mcpOpen ? (
+        <McpDialog
+          servers={mcpServers}
+          onClose={() => setMcpOpen(false)}
+          onRefresh={refreshMcpServers}
+          onOpenSettings={handleOpenMcpSettings}
+        />
+      ) : null}
+
       {marketOpen ? (
         <MarketExplorerModal
           onClose={() => setMarketOpen(false)}
@@ -1649,6 +1662,7 @@ export default function App() {
       ) : null}
 
       {confirmDialog}
+      <ToastHost />
     </div>
   )
 }

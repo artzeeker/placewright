@@ -26,6 +26,7 @@ interface CommandPaletteProps {
   onOpenPromoStudio?: () => void
   onOpenMarket?: () => void
   onOpenCompanion?: () => void
+  onOpenMcp?: () => void
 }
 
 interface PaletteCommand {
@@ -63,7 +64,8 @@ export function CommandPalette({
   onOpenThumbnailTester,
   onOpenPromoStudio,
   onOpenMarket,
-  onOpenCompanion
+  onOpenCompanion,
+  onOpenMcp
 }: CommandPaletteProps): React.JSX.Element {
   const activeProjectId = activeProject?.id ?? ''
   const environment = useProjectEnvironment(activeProjectId)
@@ -269,6 +271,18 @@ export function CommandPalette({
             icon: 'panelRight' as IconName,
             hint: 'Ctrl B',
             run: onToggleRightPane
+          }
+        ]
+      : []),
+    ...(onOpenMcp
+      ? [
+          {
+            id: 'nav-mcp',
+            group: 'Workspace',
+            title: 'MCP servers',
+            keywords: 'mcp model context protocol servers tools roblox studio',
+            icon: 'plug' as IconName,
+            run: onOpenMcp
           }
         ]
       : []),

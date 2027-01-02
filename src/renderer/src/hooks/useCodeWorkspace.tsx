@@ -27,13 +27,9 @@ import {
   isFeatureEnabled,
   useProjectEnvironment
 } from '../lib/environment'
+import { pushToast } from '../lib/toast'
 
 export type ExplorerMode = 'files' | 'search'
-
-export interface ToolNotice {
-  tone: 'info' | 'warning' | 'error'
-  message: string
-}
 
 export interface RevealTarget {
   path: string
@@ -305,14 +301,12 @@ export function useCodeWorkspace({
   const [activePath, setActivePath] = useState<string | null>(initialCache.activePath)
   const [editorRevision, setEditorRevision] = useState(0)
   const [saving, setSaving] = useState(false)
-  const [saveError, setSaveError] = useState<string | null>(null)
   const [saveNotice, setSaveNotice] = useState<string | null>(null)
   const [conflict, setConflict] = useState<ConflictState | null>(null)
   const [cursor, setCursor] = useState({ line: 1, column: 1 })
   const [crudForm, setCrudForm] = useState<CrudFormState | null>(null)
   const [crudBusy, setCrudBusy] = useState(false)
   const [crudError, setCrudError] = useState<string | null>(null)
-  const [explorerError, setExplorerError] = useState<string | null>(null)
   const [explorerMode, setExplorerMode] = useState<ExplorerMode>('files')
   const [quickOpenOpen, setQuickOpenOpen] = useState(false)
   const [quickOpenQuery, setQuickOpenQuery] = useState('')
@@ -327,7 +321,6 @@ export function useCodeWorkspace({
   const [linting, setLinting] = useState(false)
   const [lintResult, setLintResult] = useState<SeleneLintResult | null>(null)
   const [problemsExpanded, setProblemsExpanded] = useState(true)
-  const [toolNotice, setToolNotice] = useState<ToolNotice | null>(null)
   const [pendingReveal, setPendingReveal] = useState<RevealTarget | null>(null)
 
   const { confirm, dialog: confirmDialog } = useConfirmDialog()
@@ -420,9 +413,7 @@ export function useCodeWorkspace({
       next[index] = { ...next[index], dirty: nextDirty }
       return next
     })
-    if (nextDirty) {
-      setSaveError(null)
-    } else {
+    if (!nextDirty) {
       setConflict((previous) => (previous?.path === path ? null : previous))
     }
   }, [])
@@ -497,7 +488,6 @@ export function useCodeWorkspace({
     setActivePath(path)
     onFileOpenedRef.current?.()
     setConflict((previous) => (previous?.path === path ? previous : null))
-    setSaveError(null)
     setSaveNotice(null)
   }
 
@@ -515,7 +505,6 @@ export function useCodeWorkspace({
       captureActiveDraft()
       setActivePath(path)
       setConflict((previous) => (previous && previous.path !== path ? null : previous))
-      setSaveError(null)
       setSaveNotice(null)
     }
 
@@ -590,7 +579,6 @@ export function useCodeWorkspace({
       })
       if (activePathRef.current === path) {
         setConflict((previous) => (previous?.path === path ? null : previous))
-        setSaveError(null)
         setSaveNotice(null)
         setEditorRevision((revision) => revision + 1)
       }
@@ -678,7 +666,6 @@ export function useCodeWorkspace({
       if (activePathRef.current === path) {
         setEditorRevision((revision) => revision + 1)
         setConflict((previous) => (previous?.path === path ? null : previous))
-        setSaveError(null)
         setSaveNotice(null)
       }
     } catch (caught) {
@@ -724,7 +711,6 @@ export function useCodeWorkspace({
     const saveProjectId = pid
     savingRef.current = true
     setSaving(true)
-    setSaveError(null)
 
     try {
       const result = await window.roblue.files.write(
@@ -740,7 +726,7 @@ export function useCodeWorkspace({
         if (!force && isDiskConflictError(result.error)) {
           setConflict({ path, message: result.error })
         } else {
-          setSaveError(result.error)
+          pushToast({ message: result.error, tone: 'danger' })
         }
         return
       }
@@ -788,7 +774,6 @@ export function useCodeWorkspace({
         })
       )
       setSaveNotice(`Saved ${new Date(saved.modifiedAt).toLocaleTimeString()}`)
-      setSaveError(null)
       setConflict((previous) => (previous?.path === path ? null : previous))
       onFilesMutatedRef.current?.()
     } catch (caught) {
@@ -797,7 +782,7 @@ export function useCodeWorkspace({
         if (!force && isDiskConflictError(message)) {
           setConflict({ path, message })
         } else {
-          setSaveError(message)
+          pushToast({ message, tone: 'danger' })
         }
       }
     } finally {
@@ -850,7 +835,6 @@ export function useCodeWorkspace({
       )
     )
     setSaveNotice(null)
-    setSaveError(null)
     setConflict((previous) => (previous?.path === path ? null : previous))
   }
 
@@ -930,7 +914,6 @@ export function useCodeWorkspace({
       activePathRef.current = nextActive
       setActivePath(nextActive)
       setConflict(null)
-      setSaveError(null)
       setSaveNotice(null)
     }
   }
@@ -1006,7 +989,6 @@ export function useCodeWorkspace({
     const active = activePathRef.current
     const baseDir = active ? parentDirectory(active) : ''
     setCrudError(null)
-    setExplorerError(null)
     setCrudForm({ kind, value: baseDir ? `${baseDir}/` : '' })
   }
 
@@ -1015,7 +997,6 @@ export function useCodeWorkspace({
       return
     }
     setCrudError(null)
-    setExplorerError(null)
     setCrudForm({
       kind: 'rename',
       value: node.path,
@@ -1056,7 +1037,6 @@ export function useCodeWorkspace({
 
     setCrudBusy(true)
     setCrudError(null)
-    setExplorerError(null)
     try {
       if (form.kind === 'createFile') {
         const result = await window.roblue.files.createFile(pid, raw, '')
@@ -1150,14 +1130,13 @@ export function useCodeWorkspace({
     if (projectIdRef.current !== pid || savingRef.current) {
       return
     }
-    setExplorerError(null)
     try {
       const result = await window.roblue.files.delete(pid, node.path)
       if (projectIdRef.current !== pid) {
         return
       }
       if (!result.ok) {
-        setExplorerError(result.error)
+        pushToast({ message: result.error, tone: 'danger' })
         return
       }
       recentWritesRef.current.set(normalizeRelativePath(node.path), Date.now())
@@ -1177,14 +1156,13 @@ export function useCodeWorkspace({
         activePathRef.current = nextActive
         setActivePath(nextActive)
         setConflict(null)
-        setSaveError(null)
         setSaveNotice(null)
       }
       setTreeTick((tick) => tick + 1)
       onFilesMutatedRef.current?.()
     } catch (caught) {
       if (projectIdRef.current === pid) {
-        setExplorerError(errorMessage(caught, 'Could not delete entry.'))
+        pushToast({ message: errorMessage(caught, 'Could not delete entry.'), tone: 'danger' })
       }
     }
   }
@@ -1256,7 +1234,6 @@ export function useCodeWorkspace({
       setConflict((previous) =>
         previous && cleanTabs.some((tab) => tab.path === previous.path) ? null : previous
       )
-      setSaveError(null)
     }
   }, [])
 
@@ -1301,7 +1278,6 @@ export function useCodeWorkspace({
             activePathRef.current = nextActive
             setActivePath(nextActive)
             setConflict((previous) => (previous?.path === path ? null : previous))
-            setSaveError(null)
             setSaveNotice(null)
           }
         }
@@ -1339,7 +1315,6 @@ export function useCodeWorkspace({
         setEditorRevision((revision) => revision + 1)
       }
       setConflict((previous) => (previous?.path === path ? null : previous))
-      setSaveError(null)
       setSaveNotice(null)
     }
   }
@@ -1558,18 +1533,17 @@ export function useCodeWorkspace({
     const content = editor.getValue()
     formattingRef.current = true
     setFormatting(true)
-    setToolNotice(null)
     try {
       const result = await window.roblue.files.formatStylua(pid, path, content)
       if (projectIdRef.current !== pid || activePathRef.current !== path) {
         return
       }
       if (!result.ok) {
-        setToolNotice({ tone: 'warning', message: result.error })
+        pushToast({ tone: 'warning', message: result.error })
         return
       }
       if (!result.value.changed) {
-        setToolNotice({ tone: 'info', message: 'Already formatted with StyLua.' })
+        pushToast({ tone: 'info', message: 'Already formatted with StyLua.' })
         return
       }
       const currentEditor = editorRef.current
@@ -1579,10 +1553,10 @@ export function useCodeWorkspace({
       currentEditor.applyFormat(result.value.formatted)
       captureActiveDraft()
       handleEditorDirtyChange(path, true)
-      setToolNotice({ tone: 'info', message: 'Formatted with StyLua.' })
+      pushToast({ tone: 'success', message: 'Formatted with StyLua.' })
     } catch (caught) {
       if (projectIdRef.current === pid) {
-        setToolNotice({
+        pushToast({
           tone: 'warning',
           message: errorMessage(caught, 'StyLua could not format this file.')
         })
@@ -1602,7 +1576,6 @@ export function useCodeWorkspace({
     }
     lintingRef.current = true
     setLinting(true)
-    setToolNotice(null)
     try {
       const result = await window.roblue.files.lintSelene(pid)
       if (projectIdRef.current !== pid) {
@@ -1610,24 +1583,26 @@ export function useCodeWorkspace({
       }
       if (!result.ok) {
         setLintResult(null)
-        setToolNotice({ tone: 'warning', message: result.error })
+        pushToast({ tone: 'warning', message: result.error })
         return
       }
       const value = result.value
       setLintResult(value)
       if (!value.available) {
+        if (value.message) {
+          pushToast({ tone: 'info', message: value.message })
+        }
         return
       }
       if (value.diagnostics.length > 0 || value.message) {
         setProblemsExpanded(true)
-        setToolNotice(null)
       } else {
-        setToolNotice({ tone: 'info', message: 'Selene found no problems.' })
+        pushToast({ tone: 'success', message: 'Selene found no problems.' })
       }
     } catch (caught) {
       if (projectIdRef.current === pid) {
         setLintResult(null)
-        setToolNotice({
+        pushToast({
           tone: 'warning',
           message: errorMessage(caught, 'Selene could not lint this project.')
         })
@@ -1750,14 +1725,12 @@ export function useCodeWorkspace({
     setActivePath(restored.activePath)
     setEditorRevision((revision) => revision + 1)
     setSaving(false)
-    setSaveError(null)
     setSaveNotice(null)
     setConflict(null)
     setCursor({ line: 1, column: 1 })
     setCrudForm(null)
     setCrudBusy(false)
     setCrudError(null)
-    setExplorerError(null)
     setExplorerMode('files')
     setQuickOpenOpen(false)
     setQuickOpenQuery('')
@@ -1783,7 +1756,6 @@ export function useCodeWorkspace({
     setLinting(false)
     setLintResult(null)
     setProblemsExpanded(true)
-    setToolNotice(null)
     setPendingReveal(null)
   }, [projectId])
 
@@ -2189,7 +2161,6 @@ export function useCodeWorkspace({
     editorRevision,
     editorRef,
     saving,
-    saveError,
     saveNotice,
     conflict,
     conflictIsActive,
@@ -2202,8 +2173,6 @@ export function useCodeWorkspace({
     crudBusy,
     crudError,
     crudInputRef,
-    explorerError,
-    setExplorerError,
     searchInputRef,
     searchQuery,
     setSearchQuery,
@@ -2218,8 +2187,6 @@ export function useCodeWorkspace({
     setLintResult,
     problemsExpanded,
     setProblemsExpanded,
-    toolNotice,
-    setToolNotice,
     formatEnabled,
     lintEnabled,
     formatBlockedMessage,

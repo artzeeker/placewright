@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type {
   AgentDetection,
   AgentId,
@@ -192,6 +192,9 @@ export function GitRightPane({
   const { statusResult, status } = git
   const [stagedOpen, setStagedOpen] = useState(true)
   const [unstagedOpen, setUnstagedOpen] = useState(true)
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false)
+  const [stashesModalOpen, setStashesModalOpen] = useState(false)
+  const moreWrapRef = useRef<HTMLDivElement>(null)
   const graphLayout = useMemo(
     () => layoutCommitGraph(git.history?.commits ?? []),
     [git.history?.commits]
@@ -200,6 +203,47 @@ export function GitRightPane({
     () => new Map(graphLayout.rows.map((row) => [row.hash, row])),
     [graphLayout.rows]
   )
+
+  useEffect(() => {
+    if (!moreMenuOpen) {
+      return
+    }
+    const handlePointerDown = (event: MouseEvent): void => {
+      if (
+        moreWrapRef.current &&
+        event.target instanceof Node &&
+        !moreWrapRef.current.contains(event.target)
+      ) {
+        setMoreMenuOpen(false)
+      }
+    }
+    const handleKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        setMoreMenuOpen(false)
+      }
+    }
+    document.addEventListener('mousedown', handlePointerDown)
+    window.addEventListener('keydown', handleKeyDown)
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown)
+      window.removeEventListener('keydown', handleKeyDown)
+    }
+  }, [moreMenuOpen])
+
+  useEffect(() => {
+    if (!stashesModalOpen) {
+      return
+    }
+    const handleKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        setStashesModalOpen(false)
+      }
+    }
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [stashesModalOpen])
 
   if (git.loading && !statusResult) {
     return (
@@ -255,46 +299,6 @@ export function GitRightPane({
 
   return (
     <div className="git-pane git-view">
-      {git.error ? (
-        <div className="notice notice--danger git-banner" role="alert">
-          <span>{git.error}</span>
-          <button
-            type="button"
-            className="global-error__close"
-            aria-label="Dismiss Git error"
-            onClick={() => git.setError(null)}
-          >
-            <Icon name="close" size={13} />
-          </button>
-        </div>
-      ) : null}
-      {git.actionError ? (
-        <div className="notice notice--danger git-banner" role="alert">
-          <span>{git.actionError}</span>
-          <button
-            type="button"
-            className="global-error__close"
-            aria-label="Dismiss Git action error"
-            onClick={() => git.setActionError(null)}
-          >
-            <Icon name="close" size={13} />
-          </button>
-        </div>
-      ) : null}
-      {git.notice ? (
-        <div className="notice notice--info git-banner" role="status">
-          <span>{git.notice}</span>
-          <button
-            type="button"
-            className="global-error__close"
-            aria-label="Dismiss Git notice"
-            onClick={() => git.setNotice(null)}
-          >
-            <Icon name="close" size={13} />
-          </button>
-        </div>
-      ) : null}
-
       <div className="git-pane__toolbar" data-testid="git-toolbar">
         <div className="git-pane__branch-row">
           <span
@@ -308,16 +312,71 @@ export function GitRightPane({
           {status.behind > 0 ? (
             <span className="git-track git-track--behind">↓{status.behind}</span>
           ) : null}
-          <button
-            type="button"
-            className="icon-btn code-explorer__icon-sm"
-            aria-label="Refresh Git"
-            title="Refresh Git status"
-            onClick={git.handleRefresh}
-            disabled={git.busy}
-          >
-            <Icon name="refresh" size={13} />
-          </button>
+          <div className="git-pane__branch-actions">
+            <button
+              type="button"
+              className="icon-btn code-explorer__icon-sm"
+              aria-label="Refresh Git"
+              title="Refresh Git status"
+              onClick={git.handleRefresh}
+              disabled={git.busy}
+            >
+              <Icon name="refresh" size={13} />
+            </button>
+            <div className="git-pane__more-wrap" ref={moreWrapRef}>
+              <button
+                type="button"
+                className="icon-btn code-explorer__icon-sm git-pane__more-btn"
+                aria-label="More Git actions"
+                aria-haspopup="menu"
+                aria-expanded={moreMenuOpen}
+                data-testid="git-more-btn"
+                title="More Git actions"
+                onClick={() => setMoreMenuOpen((open) => !open)}
+              >
+                <Icon name="more" size={13} />
+                {git.stashes.length > 0 ? (
+                  <span className="git-pane__more-dot" aria-hidden="true" />
+                ) : null}
+              </button>
+              {moreMenuOpen ? (
+                <div
+                  className="git-more-menu"
+                  role="menu"
+                  aria-label="More Git actions"
+                  data-testid="git-more-menu"
+                >
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="git-more-menu__item"
+                    disabled={git.busy}
+                    onClick={() => {
+                      setMoreMenuOpen(false)
+                      git.setStashFormOpen(true)
+                      setStashesModalOpen(true)
+                    }}
+                  >
+                    <Icon name="plus" size={13} />
+                    <span>Stash changes…</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="git-more-menu__item"
+                    onClick={() => {
+                      setMoreMenuOpen(false)
+                      git.setStashFormOpen(false)
+                      setStashesModalOpen(true)
+                    }}
+                  >
+                    <Icon name="database" size={13} />
+                    <span>Manage stashes ({git.stashes.length})</span>
+                  </button>
+                </div>
+              ) : null}
+            </div>
+          </div>
         </div>
         <div className="git-pane__sync-row">
           <select
@@ -585,112 +644,6 @@ export function GitRightPane({
                   </div>
                 </div>
               ) : null}
-
-              <section className="git-stashes" data-testid="git-stashes" aria-label="Stashes">
-                <div className="git-stashes__head">
-                  <button
-                    type="button"
-                    className="git-stashes__toggle"
-                    aria-expanded={git.stashesOpen}
-                    onClick={() => git.setStashesOpen((open) => !open)}
-                  >
-                    <Icon name={git.stashesOpen ? 'chevronDown' : 'chevronRight'} size={13} />
-                    <span>
-                      Stashes <span className="git-stashes__count">({git.stashes.length})</span>
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn--secondary btn--small"
-                    onClick={() => git.setStashFormOpen((open) => !open)}
-                    disabled={git.busy}
-                  >
-                    Stash
-                  </button>
-                </div>
-                {git.stashFormOpen ? (
-                  <form
-                    className="git-stash-form"
-                    data-testid="git-stash-form"
-                    onSubmit={(event) => {
-                      event.preventDefault()
-                      void git.handleStashPush()
-                    }}
-                  >
-                    <input
-                      type="text"
-                      aria-label="Stash message"
-                      placeholder="Stash message (optional)"
-                      value={git.stashMessage}
-                      onChange={(event) => git.setStashMessage(event.target.value)}
-                      disabled={git.busy}
-                    />
-                    <label className="git-stash-form__check">
-                      <input
-                        type="checkbox"
-                        checked={git.stashIncludeUntracked}
-                        onChange={(event) => git.setStashIncludeUntracked(event.target.checked)}
-                        disabled={git.busy}
-                      />
-                      Include untracked
-                    </label>
-                    <div className="git-stash-form__actions">
-                      <button
-                        type="button"
-                        className="btn btn--ghost btn--small"
-                        onClick={() => {
-                          git.setStashFormOpen(false)
-                          git.setStashMessage('')
-                          git.setStashIncludeUntracked(false)
-                        }}
-                      >
-                        Cancel
-                      </button>
-                      <button type="submit" className="btn btn--primary btn--small" disabled={git.busy}>
-                        Save stash
-                      </button>
-                    </div>
-                  </form>
-                ) : null}
-                {git.stashesOpen ? (
-                  <div className="git-stash-list" data-testid="git-stash-list">
-                    {git.stashes.length === 0 ? (
-                      <p className="git-hint">No stashes.</p>
-                    ) : (
-                      git.stashes.map((stash) => (
-                        <div
-                          key={stash.ref}
-                          className="git-stash-row"
-                          data-testid={`git-stash-row-${stash.index}`}
-                        >
-                          <div className="git-stash-row__body">
-                            <span className="git-stash-row__ref">{stash.ref}</span>
-                            <span className="git-stash-row__message">{stash.message || 'WIP'}</span>
-                          </div>
-                          <div className="git-stash-row__actions">
-                            <button
-                              type="button"
-                              className="btn btn--ghost btn--small"
-                              onClick={() => void git.handleStashPop(stash)}
-                              disabled={git.busy}
-                            >
-                              Pop
-                            </button>
-                            <button
-                              type="button"
-                              className="btn btn--ghost btn--small git-stash-row__drop"
-                              onClick={() => void git.handleStashDrop(stash)}
-                              disabled={git.busy}
-                            >
-                              Drop
-                            </button>
-                          </div>
-                        </div>
-                      ))
-                    )}
-                  </div>
-                ) : null}
-              </section>
             </div>
 
             <div className="git-commit-dock" data-testid="git-commit-dock">
@@ -968,6 +921,137 @@ export function GitRightPane({
           />
         )}
       </div>
+
+      {stashesModalOpen ? (
+        <div
+          className="git-stashes-backdrop"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) {
+              setStashesModalOpen(false)
+            }
+          }}
+        >
+          <section
+            className="git-stashes-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Stashes"
+            data-testid="git-stashes-dialog"
+          >
+            <header className="git-stashes-dialog__head">
+              <h3>
+                Stashes <span className="git-stashes__count">({git.stashes.length})</span>
+              </h3>
+              <div className="git-stashes-dialog__actions">
+                <button
+                  type="button"
+                  className="btn btn--secondary btn--small"
+                  disabled={git.busy}
+                  onClick={() => git.setStashFormOpen((open) => !open)}
+                >
+                  <Icon name="plus" size={12} />
+                  New stash
+                </button>
+                <button
+                  type="button"
+                  className="icon-btn"
+                  aria-label="Close stashes dialog"
+                  title="Close (Esc)"
+                  onClick={() => setStashesModalOpen(false)}
+                >
+                  <Icon name="close" size={14} />
+                </button>
+              </div>
+            </header>
+            <div className="git-stashes-dialog__body">
+              {git.stashFormOpen ? (
+                <form
+                  className="git-stash-form"
+                  data-testid="git-stash-form"
+                  onSubmit={(event) => {
+                    event.preventDefault()
+                    void git.handleStashPush()
+                  }}
+                >
+                  <input
+                    type="text"
+                    aria-label="Stash message"
+                    placeholder="Stash message (optional)"
+                    value={git.stashMessage}
+                    onChange={(event) => git.setStashMessage(event.target.value)}
+                    disabled={git.busy}
+                  />
+                  <label className="git-stash-form__check">
+                    <input
+                      type="checkbox"
+                      checked={git.stashIncludeUntracked}
+                      onChange={(event) => git.setStashIncludeUntracked(event.target.checked)}
+                      disabled={git.busy}
+                    />
+                    Include untracked
+                  </label>
+                  <div className="git-stash-form__actions">
+                    <button
+                      type="button"
+                      className="btn btn--ghost btn--small"
+                      onClick={() => {
+                        git.setStashFormOpen(false)
+                        git.setStashMessage('')
+                        git.setStashIncludeUntracked(false)
+                      }}
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      className="btn btn--primary btn--small"
+                      disabled={git.busy}
+                    >
+                      Save stash
+                    </button>
+                  </div>
+                </form>
+              ) : null}
+              <div className="git-stash-list" data-testid="git-stash-list">
+                {git.stashes.length === 0 ? (
+                  <p className="git-hint">No stashes.</p>
+                ) : (
+                  git.stashes.map((stash) => (
+                    <div
+                      key={stash.ref}
+                      className="git-stash-row"
+                      data-testid={`git-stash-row-${stash.index}`}
+                    >
+                      <div className="git-stash-row__body">
+                        <span className="git-stash-row__ref">{stash.ref}</span>
+                        <span className="git-stash-row__message">{stash.message || 'WIP'}</span>
+                      </div>
+                      <div className="git-stash-row__actions">
+                        <button
+                          type="button"
+                          className="btn btn--ghost btn--small"
+                          onClick={() => void git.handleStashPop(stash)}
+                          disabled={git.busy}
+                        >
+                          Pop
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn--ghost btn--small git-stash-row__drop"
+                          onClick={() => void git.handleStashDrop(stash)}
+                          disabled={git.busy}
+                        >
+                          Drop
+                        </button>
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          </section>
+        </div>
+      ) : null}
     </div>
   )
 }

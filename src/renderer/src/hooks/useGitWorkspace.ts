@@ -27,6 +27,7 @@ import {
   useProjectEnvironment
 } from '../lib/environment'
 import { useConfirmDialog } from '../components/ConfirmDialog'
+import { pushToast } from '../lib/toast'
 
 export type GitPaneTab = 'changes' | 'history' | 'branches' | 'remotes' | 'github'
 export type ChangeSection = 'staged' | 'unstaged'
@@ -253,8 +254,6 @@ export function useGitWorkspace({
   const [loading, setLoading] = useState(false)
   const [historyLoading, setHistoryLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [actionError, setActionError] = useState<string | null>(null)
-  const [notice, setNotice] = useState<string | null>(null)
   const [busyAction, setBusyAction] = useState<string | null>(null)
   const [commitMessage, setCommitMessage] = useState('')
   const [selectedRemote, setSelectedRemote] = useState('')
@@ -287,6 +286,7 @@ export function useGitWorkspace({
   const projectEpochRef = useRef(0)
   const mountedRef = useRef(true)
   const manualRemoteRef = useRef(false)
+  const statusResultRef = useRef<GitStatusResult | null>(null)
   const onDiffOpenedRef = useRef(onDiffOpened)
   onDiffOpenedRef.current = onDiffOpened
   const onGitSummaryChangeRef = useRef(onGitSummaryChange)
@@ -333,6 +333,15 @@ export function useGitWorkspace({
 
   const statusResult =
     statusState && statusState.projectId === projectId ? statusState.value : null
+  statusResultRef.current = statusResult
+
+  const notifyNotice = useCallback((message: string): void => {
+    pushToast({ message, tone: 'success' })
+  }, [])
+
+  const notifyActionError = useCallback((message: string): void => {
+    pushToast({ message, tone: 'danger' })
+  }, [])
   const history = historyState && historyState.projectId === projectId ? historyState.value : null
   const branches =
     branchesState && branchesState.projectId === projectId ? branchesState.value : []
@@ -386,8 +395,6 @@ export function useGitWorkspace({
     setLoading(Boolean(nextProjectId && project?.exists))
     setHistoryLoading(false)
     setError(null)
-    setActionError(null)
-    setNotice(null)
     setBusyAction(null)
     setCommitMessage(draft?.commitMessage ?? '')
     setSelectedRemote('')
@@ -482,11 +489,20 @@ export function useGitWorkspace({
           failures.push(stashesRes.error)
         }
         if (failures.length > 0) {
-          setError(failures[0])
+          if (statusResultRef.current) {
+            notifyActionError(failures[0])
+          } else {
+            setError(failures[0])
+          }
         }
       } catch (caught) {
         if (active()) {
-          setError(errorMessage(caught))
+          const message = errorMessage(caught)
+          if (statusResultRef.current) {
+            notifyActionError(message)
+          } else {
+            setError(message)
+          }
         }
       } finally {
         if (active()) {
@@ -498,7 +514,7 @@ export function useGitWorkspace({
     return () => {
       cancelled = true
     }
-  }, [projectId, projectExists, refreshTick])
+  }, [projectId, projectExists, refreshTick, notifyActionError])
 
   useEffect(() => {
     if (!projectId || !projectExists || statusResult?.status.isRepo !== true) return
@@ -517,13 +533,22 @@ export function useGitWorkspace({
         const result = await window.roblue.git.history(projectId, limit)
         if (!active()) return
         if (!result.ok) {
-          setError((previous) => previous ?? result.error)
+          if (statusResultRef.current) {
+            notifyActionError(result.error)
+          } else {
+            setError((previous) => previous ?? result.error)
+          }
           return
         }
         setHistoryState({ projectId, value: result.value })
       } catch (caught) {
         if (active()) {
-          setError((previous) => previous ?? errorMessage(caught))
+          const message = errorMessage(caught)
+          if (statusResultRef.current) {
+            notifyActionError(message)
+          } else {
+            setError((previous) => previous ?? message)
+          }
         }
       } finally {
         if (active()) {
@@ -535,7 +560,7 @@ export function useGitWorkspace({
     return () => {
       cancelled = true
     }
-  }, [projectId, projectExists, statusResult?.status.isRepo, refreshTick, effectiveHistoryLimit])
+  }, [projectId, projectExists, statusResult?.status.isRepo, refreshTick, effectiveHistoryLimit, notifyActionError])
 
   useEffect(() => {
     if (!projectId || !diffTarget) {
@@ -672,8 +697,6 @@ export function useGitWorkspace({
     busyTokenRef.current = token
     busyRef.current = true
     setBusyAction(key)
-    setActionError(null)
-    setNotice(null)
     const active = (): boolean =>
       mountedRef.current &&
       activeProjectIdRef.current === startedProjectId &&
@@ -682,14 +705,14 @@ export function useGitWorkspace({
       const result = await task()
       if (!active()) return null
       if (!result.ok) {
-        setActionError(result.error)
+        notifyActionError(result.error)
         return { ok: false, error: result.error }
       }
       return { ok: true, value: result.value }
     } catch (caught) {
       if (!active()) return null
       const message = errorMessage(caught)
-      setActionError(message)
+      notifyActionError(message)
       return { ok: false, error: message }
     } finally {
       if (busyTokenRef.current === token) {
@@ -702,7 +725,6 @@ export function useGitWorkspace({
   }
 
   function handleRefresh(): void {
-    setActionError(null)
     triggerRefresh()
   }
 
@@ -721,7 +743,7 @@ export function useGitWorkspace({
     const result = await perform('init', () => window.roblue.git.init(pid))
     if (!result?.ok || !isActiveProject(pid)) return
     setStatusState({ projectId: pid, value: result.value })
-    setNotice('Git repository initialized.')
+    notifyNotice('Git repository initialized.')
     onProjectsChanged?.()
     triggerRefresh()
   }
@@ -761,19 +783,18 @@ export function useGitWorkspace({
   async function handleReopenInStudio(): Promise<void> {
     if (!projectId || sceneBusy) return
     setSceneBusy(true)
-    setActionError(null)
     try {
       const res = await window.roblue.scene.openInStudio(projectId)
       if (!res.ok) {
-        setActionError(res.error)
+        notifyActionError(res.error)
         return
       }
       if (mountedRef.current) {
         setSceneStatus(res.value.status)
-        setNotice(res.value.message)
+        notifyNotice(res.value.message)
       }
     } catch (caught) {
-      setActionError(errorMessage(caught))
+      notifyActionError(errorMessage(caught))
     } finally {
       if (mountedRef.current) setSceneBusy(false)
     }
@@ -805,7 +826,7 @@ export function useGitWorkspace({
     )
     if (!result || !result.ok || !isActiveProject(pid)) return
     updateCommitMessage(result.value.message)
-    setNotice(`Drafted commit message using ${result.value.agentName}.`)
+    notifyNotice(`Drafted commit message using ${result.value.agentName}.`)
   }
 
   async function handleAiCommit(): Promise<void> {
@@ -813,7 +834,7 @@ export function useGitWorkspace({
     const currentStatus = statusResult?.status
     if (!pid || !currentStatus || busy) return
     if (currentStatus.conflictedCount > 0) {
-      setActionError('Resolve merge conflicts before running AI Commit.')
+      notifyActionError('Resolve merge conflicts before running AI Commit.')
       return
     }
     const gitAgentId = featureAgentConfig?.agentId ?? (activeAgentId || undefined)
@@ -859,7 +880,7 @@ export function useGitWorkspace({
     updateCommitMessage('')
     setDiffTarget(null)
     if (amend) setAmendLastCommit(false)
-    setNotice(`AI commit created with ${draft.agentName}.`)
+    notifyNotice(`AI commit created with ${draft.agentName}.`)
     triggerRefresh()
   }
 
@@ -888,7 +909,7 @@ export function useGitWorkspace({
     if (amend) {
       setAmendLastCommit(false)
     }
-    setNotice(amend ? 'Last commit amended.' : 'Commit created.')
+    notifyNotice(amend ? 'Last commit amended.' : 'Commit created.')
     triggerRefresh()
   }
 
@@ -917,7 +938,7 @@ export function useGitWorkspace({
     setStashMessage('')
     setStashIncludeUntracked(false)
     setDiffTarget(null)
-    setNotice('Stashed changes.')
+    notifyNotice('Stashed changes.')
     await refreshStashes(pid)
   }
 
@@ -930,7 +951,7 @@ export function useGitWorkspace({
     if (!result?.ok || !isActiveProject(pid)) return
     setStatusState({ projectId: pid, value: result.value })
     setDiffTarget(null)
-    setNotice(`Restored ${stash.ref}.`)
+    notifyNotice(`Restored ${stash.ref}.`)
     await refreshStashes(pid)
   }
 
@@ -950,7 +971,7 @@ export function useGitWorkspace({
     )
     if (!result?.ok || !isActiveProject(pid)) return
     setStashesState({ projectId: pid, value: result.value })
-    setNotice(`Dropped ${stash.ref}.`)
+    notifyNotice(`Dropped ${stash.ref}.`)
   }
 
   async function handleCreateBranch(name: string, switchTo: boolean): Promise<boolean> {
@@ -965,7 +986,7 @@ export function useGitWorkspace({
       setLastPullRequest(null)
       manualRemoteRef.current = false
     }
-    setNotice(switchTo ? `Created and switched to ${name}.` : `Created branch ${name}.`)
+    notifyNotice(switchTo ? `Created and switched to ${name}.` : `Created branch ${name}.`)
     triggerRefresh()
     return true
   }
@@ -980,7 +1001,7 @@ export function useGitWorkspace({
     setStatusState({ projectId: pid, value: result.value })
     setLastPullRequest(null)
     manualRemoteRef.current = false
-    setNotice(`Switched to ${name}.`)
+    notifyNotice(`Switched to ${name}.`)
     triggerRefresh()
     return true
   }
@@ -1003,7 +1024,7 @@ export function useGitWorkspace({
     setStatusState({ projectId: pid, value: result.value })
     setLastPullRequest(null)
     manualRemoteRef.current = false
-    setNotice(`Deleted branch ${name}.`)
+    notifyNotice(`Deleted branch ${name}.`)
     triggerRefresh()
   }
 
@@ -1024,7 +1045,7 @@ export function useGitWorkspace({
         manualRemoteRef.current
       )
     )
-    setNotice(`Added remote ${name}.`)
+    notifyNotice(`Added remote ${name}.`)
     triggerRefresh()
     return true
   }
@@ -1057,7 +1078,7 @@ export function useGitWorkspace({
     if (github?.repo?.remoteName === name) {
       setLastPullRequest(null)
     }
-    setNotice(`Removed remote ${name}.`)
+    notifyNotice(`Removed remote ${name}.`)
     triggerRefresh()
   }
 
@@ -1068,7 +1089,7 @@ export function useGitWorkspace({
     const result = await perform('fetch', () => window.roblue.git.fetch(pid, remote))
     if (!result?.ok || !isActiveProject(pid)) return
     setStatusState({ projectId: pid, value: result.value.status })
-    setNotice(`Fetched from ${remote}.`)
+    notifyNotice(`Fetched from ${remote}.`)
     triggerRefresh()
   }
 
@@ -1078,7 +1099,7 @@ export function useGitWorkspace({
     const result = await perform('pull', () => window.roblue.git.pull(pid))
     if (!result?.ok || !isActiveProject(pid)) return
     setStatusState({ projectId: pid, value: result.value.status })
-    setNotice('Pulled latest changes.')
+    notifyNotice('Pulled latest changes.')
     triggerRefresh()
   }
 
@@ -1093,7 +1114,7 @@ export function useGitWorkspace({
     )
     if (!result?.ok || !isActiveProject(pid)) return
     setStatusState({ projectId: pid, value: result.value.status })
-    setNotice(`Pushed ${branch} to ${remote}.`)
+    notifyNotice(`Pushed ${branch} to ${remote}.`)
     triggerRefresh()
   }
 
@@ -1116,7 +1137,7 @@ export function useGitWorkspace({
     if (!result?.ok || !isActiveProject(pid)) return
     setStatusState({ projectId: pid, value: result.value.status })
     setLastPullRequest(result.value)
-    setNotice(
+    notifyNotice(
       result.value.created
         ? `Pull request created${result.value.number ? ` #${result.value.number}` : ''}.`
         : 'An open pull request already exists for this branch.'
@@ -1140,7 +1161,7 @@ export function useGitWorkspace({
     if (!result?.ok || !isActiveProject(pid)) return false
     setStatusState({ projectId: pid, value: result.value.status })
     setLastPullRequest(null)
-    setNotice(`Published to ${result.value.url}.`)
+    notifyNotice(`Published to ${result.value.url}.`)
     triggerRefresh()
     return true
   }
@@ -1151,11 +1172,11 @@ export function useGitWorkspace({
     try {
       const result = await window.roblue.git.openGitHub(pid, url)
       if (!result.ok && isActiveProject(pid)) {
-        setActionError(result.error)
+        notifyActionError(result.error)
       }
     } catch (caught) {
       if (isActiveProject(pid)) {
-        setActionError(errorMessage(caught))
+        notifyActionError(errorMessage(caught))
       }
     }
   }
@@ -1171,7 +1192,7 @@ export function useGitWorkspace({
     if (!result?.ok || !isActiveProject(pid)) return
     setStatusState({ projectId: pid, value: result.value })
     setDiffTarget(null)
-    setNotice(`${label} continued.`)
+    notifyNotice(`${label} continued.`)
     triggerRefresh()
   }
 
@@ -1193,7 +1214,7 @@ export function useGitWorkspace({
     if (!result?.ok || !isActiveProject(pid)) return
     setStatusState({ projectId: pid, value: result.value })
     setDiffTarget(null)
-    setNotice(`${label} aborted.`)
+    notifyNotice(`${label} aborted.`)
     triggerRefresh()
   }
 
@@ -1203,7 +1224,7 @@ export function useGitWorkspace({
     const name = identityName.trim()
     const email = identityEmail.trim()
     if (!name || !email) {
-      setActionError('Enter a Git author name and email.')
+      notifyActionError('Enter a Git author name and email.')
       return
     }
     const result = await perform('identity', () =>
@@ -1211,7 +1232,7 @@ export function useGitWorkspace({
     )
     if (!result?.ok || !isActiveProject(pid)) return
     setShowIdentityForm(false)
-    setNotice(`Git identity saved as ${name} <${email}>.`)
+    notifyNotice(`Git identity saved as ${name} <${email}>.`)
   }
 
   async function handleDiscard(entry: GitFileEntry): Promise<void> {
@@ -1235,7 +1256,7 @@ export function useGitWorkspace({
     if (diffTarget?.path === entry.path) {
       setDiffTarget(null)
     }
-    setNotice(
+    notifyNotice(
       untracked ? `Deleted ${entry.path}.` : `Discarded changes to ${entry.path}.`
     )
   }
@@ -1309,10 +1330,6 @@ export function useGitWorkspace({
     historyLoading,
     error,
     setError,
-    actionError,
-    setActionError,
-    notice,
-    setNotice,
     busy,
     busyAction,
     activeRemote,

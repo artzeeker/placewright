@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef, useState } from 'react'
+import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type {
   AgentMessagePart,
   ChangeFileEntry,
@@ -225,6 +225,12 @@ const AgentMessage = memo(function AgentMessage({
     }
   }, [])
 
+  useLayoutEffect(() => {
+    if (isLiveCreated) {
+      onStreamTickRef.current?.()
+    }
+  }, [displayedLen, isLiveCreated])
+
   useEffect(() => {
     const snapImmediate =
       !isLiveCreated ||
@@ -239,7 +245,6 @@ const AgentMessage = memo(function AgentMessage({
       if (displayedLenRef.current !== part.text.length) {
         displayedLenRef.current = part.text.length
         setDisplayedLen(part.text.length)
-        onStreamTickRef.current?.()
       }
       return
     }
@@ -261,7 +266,6 @@ const AgentMessage = memo(function AgentMessage({
         displayedLenRef.current = target.length
         setDisplayedLen(target.length)
         rafRef.current = null
-        onStreamTickRef.current?.()
         return
       }
       const dt = now - lastFrameRef.current
@@ -269,7 +273,6 @@ const AgentMessage = memo(function AgentMessage({
       const next = computeNextRevealLength(target, displayedLenRef.current, dt)
       displayedLenRef.current = next
       setDisplayedLen(next)
-      onStreamTickRef.current?.()
       if (next < target.length) {
         rafRef.current = requestAnimationFrame(step)
       } else {

@@ -266,21 +266,6 @@ export function CodeExplorerPane({
           </div>
 
           <div className="code-explorer__body">
-            {code.explorerError ? (
-              <div className="notice notice--danger" role="alert">
-                <Icon name="alert" size={15} />
-                <span>{code.explorerError}</span>
-                <button
-                  type="button"
-                  className="global-error__close"
-                  aria-label="Dismiss explorer error"
-                  onClick={() => code.setExplorerError(null)}
-                >
-                  <Icon name="close" size={13} />
-                </button>
-              </div>
-            ) : null}
-
             {code.crudForm ? (
               <form className="explorer-crud" onSubmit={(event) => void code.submitCrud(event)}>
                 <label className="explorer-crud__label" htmlFor="explorer-crud-input">
